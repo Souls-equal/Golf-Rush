@@ -65,6 +65,17 @@ clubTuning         ─► maxSpeed × club.speed, baseLoft + club.loftAdd
 applyScatter       ─► direction tournée d'un angle dans ±club.scatter (0 = putter)
 ```
 
+En vol, à chaque tick (`session.tickSession`) :
+
+```
+altitude  = y(balle) − y(dernier repos)          (le sol local)
+driftByWind(vitesse, vent, WIND, altitude, 0.05) ─► vitesse + vent × gain × altitude/fullHeight
+```
+
+Une balle au sol ne dévie donc jamais ; une balle à `fullHeight` prend tout le
+vent, et un arc haut reste plus longtemps en l'air — la sensibilité au vent suit
+la hauteur, exactement comme demandé.
+
 `launchVelocity` (`src/core/swing.js`) sépare les deux choses que le joueur
 contrôle :
 
@@ -177,9 +188,11 @@ src/config.js            réglages, matériaux, maps — le seul fichier à édi
 src/core/swing.js        puissance + trajectoire   (pur)
 src/core/terrain.js      réaction des blocs        (pur)
 src/core/round.js        carnet de score           (pur)
+src/core/wind.js         vent : cap, rafales, poussée (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
+src/game/wind.js         vent du monde : horloge, annonces, particules blanches
 src/game/charge.js       clic maintenu → puissance (garde : club + près de sa balle)
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
 src/game/identity.js     une couleur par joueur (nametag + flèche)
@@ -195,7 +208,7 @@ src/utils/               scheduler en ticks, maths, texte
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/world.test.js` (16 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (18 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que
   `/gr practice` **n'écrit aucun bloc**, joue un trou complet (construction en
@@ -205,8 +218,9 @@ src/utils/               scheduler en ticks, maths, texte
   parcours pose une flèche HUD vers le tee suivant (effacée au départ suivant),
   qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
   interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
-  et qu'aucune erreur interne n'est journalisée. C'est le test qui attrape les
-  erreurs d'API.
+  que les clubs sont distribués **renommés** (`customDisplayName`), que le vent
+  ne pousse qu'en l'air et que ses particules sont blanches, et qu'aucune erreur
+  interne n'est journalisée. C'est le test qui attrape les erreurs d'API.
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic. D'où la
@@ -216,6 +230,13 @@ boucle `/gr set` décrite dans le README.
 
 - **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
   spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
+- **Le vent est global et sans relief** : un seul état pour le monde, et la
+  hauteur est mesurée depuis la dernière position de repos de la balle, pas
+  depuis le sol réel sous elle (lire le sol coûterait un `getBlock` de plus par
+  tick et mentirait sur un chunk non chargé).
+- **Les particules sont visibles par tous** (`playParticleEffect` sans
+  `clientPredictedBy`) : autour d'un joueur en course, tout le monde voit le
+  vent qui le traverse, ce qui est le but — c'est un signe commun.
 - **Les clubs sont des items Bloxd** : `getHeldItem` répond `{name, amount}` et
   le mapping est un simple nom → club. Si un monde retire ces items,
   `/gr clubs give` les rend (`giveItem`, `findItem`) ; sans `findItem`,

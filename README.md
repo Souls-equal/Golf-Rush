@@ -59,8 +59,15 @@ puissance, de l'arc et de la précision du coup.
 
 ```
 /gr clubs          ← la liste, l'item et ce que fait chaque club
-/gr clubs give     ← reçoit les clubs manquants (api.giveItem)
+/gr clubs give     ← reçoit les clubs manquants
+/gr clubs rename   ← remplace les items nus déjà possédés par les clubs nommés
 ```
+
+Les items distribués sont **renommés** : `giveItem(joueur, item, 1, attributes)`
+avec `attributes = { customDisplayName: "Putter", customDescription: "…" }`.
+Sans ça, l'inventaire affiche « Iron Hoe » et le joueur ne sait pas qu'il tient
+un club. `/gr clubs rename` retire l'item nu (`removeItemName`) et redonne la
+version nommée, pour les inventaires remplis avant cette version.
 
 Les quatre clubs sont aussi **donnés automatiquement** à l'arrivée (20 ticks
 après le join) s'ils manquent dans l'inventaire — via `api.findItem`, pour ne
@@ -77,6 +84,27 @@ Frapper la balle d'un adversaire reste possible, mais seulement depuis sa
 propre balle : c'est la balle la plus proche dans le rayon de frappe qui prend
 le coup (et le score va à son propriétaire).
 
+## Le vent
+
+Un seul vent pour tout le monde (c'est une course : le même temps pour tous).
+Il tourne toutes les 45 s, s'annonce en clair, et **pousse la balle en l'air** —
+d'autant plus qu'elle est haute : au sol, aucune poussée ; à 16 blocs, la
+poussée maximale. Un wedge (arc très haut) est donc bien plus sensible qu'un
+putter qui roule.
+
+```
+/gr wind        ← direction (boussole), vitesse, état
+/gr wind now    ← provoque une rafale immédiate (propriétaire)
+/gr wind off    ← coupe le vent et les particules
+/gr wind on     ← le remet
+```
+
+La seule indication **visible** est une volée de **particules blanches** autour
+de chaque joueur en course : elles naissent en amont et traversent l'espace du
+joueur dans le sens du vent (`playParticleEffect`, texture `drift`). Les réglages
+sont dans `WIND` (`src/config.js`) : `minSpeed`/`maxSpeed`, `changeMs`,
+`turnDeg`, `gain` (accélération), `fullHeight` et le bloc `particles`.
+
 **Aucun téléport après un coup** : se déplacer vite jusqu'à sa balle fait
 partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
 braquée sur la balle et `/gr status` donne la distance.
@@ -91,7 +119,8 @@ du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 | `/gr stop` · `/gr again` | abandonner · rejouer |
 | `/gr status` | trou, coups, distance au trou, chrono |
 | `/gr ball` | ramener sa balle à ses pieds (+1 coup) |
-| `/gr clubs` | les quatre clubs, leur item, et `give` pour les recevoir |
+| `/gr clubs` | les quatre clubs, leur item, et `give` / `rename` |
+| `/gr wind` | direction et vitesse du vent (`now`, `off`, `on` pour le propriétaire) |
 | `/gr top` · `/gr pb` | classement de la session · records personnels |
 | `/gr practice` | mode entraînement : rien n'est construit, rien n'est compté |
 

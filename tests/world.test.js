@@ -52,6 +52,10 @@ function createWorld() {
     entitySettings: [],
     directionArrows: [],
     directionCleared: [],
+    particles: [],
+    givenItems: [],
+    removedItems: [],
+    random: 0.5,
     spawnedWith: [],
   };
 
@@ -139,11 +143,23 @@ function createWorld() {
       const index = found.items.indexOf(itemName);
       return index < 0 ? null : index;
     },
-    giveItem(playerId, itemName, amount) {
+    giveItem(playerId, itemName, amount, attributes) {
       const found = state.players.get(playerId);
       if (!found) return 0;
       found.items.push(itemName);
+      state.givenItems.push({ playerId, itemName, attributes: attributes || null });
       return amount || 1;
+    },
+    removeItemName(playerId, itemName, amount) {
+      const found = state.players.get(playerId);
+      if (!found) return;
+      const index = found.items.indexOf(itemName);
+      if (index >= 0) found.items.splice(index, 1);
+      state.removedItems.push({ playerId, itemName, amount });
+    },
+    /* --- particules --- */
+    playParticleEffect(opts) {
+      state.particles.push(opts);
     },
     setHealth() {},
     applyEffect() {},
@@ -221,8 +237,14 @@ function createWorld() {
     },
   };
 
+  /* `Math.random` contrôlé : le vent est tiré au hasard, les tests doivent
+   * savoir dans quel sens il souffle. */
+  const math = Object.create(Math);
+  math.random = () => state.random;
+
   const sandbox = {
     api,
+    Math: math,
     /* Horloge contrôlée : c'est elle qui décide la puissance d'un coup. */
     Date: { now: () => state.clock },
   };
@@ -557,6 +579,73 @@ test("walking away mid-charge cancels the shot without a stroke", () => {
   assert.deepEqual(Array.from(world.api.getVelocity(ball.id)), [0, 0, 0], "the ball must not move");
   world.callbacks.playerCommand("p1", "/gr status");
   assert.match(world.text(), /0 stroke/);
+});
+
+test("clubs are given renamed, with a display name and a description", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.setItems("p1", []); /* empty inventory: nothing to skip */
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(25); /* the give waits 20 ticks */
+
+  const given = world.state.givenItems.filter((entry) => entry.playerId === "p1");
+  assert.equal(given.length, 4, "the four clubs must be given");
+  const names = given.map((entry) => entry.attributes && entry.attributes.customDisplayName).sort();
+  assert.deepEqual(names, ["Driver", "Iron", "Putter", "Wedge"]);
+  for (const entry of given) {
+    assert.ok(entry.attributes.customDescription.length > 10, "no description on " + entry.itemName);
+  }
+  /* The item itself stays the Bloxd item: renaming must not break the mapping. */
+  assert.deepEqual(given.map((entry) => entry.itemName).sort(), ["Homing Beacon", "Iron Hammer", "Iron Hoe", "Wrench"]);
+
+  /* Old plain items can be reissued as named clubs. */
+  world.callbacks.playerCommand("p1", "/gr clubs rename");
+  assert.ok(world.state.removedItems.length >= 4, "the plain items were not replaced");
+  assert.match(world.text(), /Clubs renamed/);
+});
+
+test("the wind pushes the ball in the air, never on the ground", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+
+  const ball = world.ballOf("p1");
+  const rest = world.api.getPosition(ball.id);
+
+  /* `Math.random = 0.5` → 180°, i.e. a wind blowing toward -X (west). */
+  assert.match(world.text(), /Wind: toward the west/);
+
+  /* On the ground: no push at all. */
+  world.api.setVelocity(ball.id, 5, 0, 0);
+  world.api.setPosition(ball.id, rest[0], rest[1], rest[2]);
+  world.tick(1);
+  let v = Array.from(world.api.getVelocity(ball.id));
+  assert.equal(v[0], 5, "a rolling ball must not be pushed by the wind");
+
+  /* Sixteen blocks up: full push, toward -X only. */
+  world.api.setVelocity(ball.id, 5, 0, 0);
+  world.api.setPosition(ball.id, rest[0], rest[1] + 16, rest[2]);
+  world.tick(1);
+  v = Array.from(world.api.getVelocity(ball.id));
+  assert.ok(v[0] < 5, "the wind must slow the ball going against it: " + v[0]);
+  assert.ok(Math.abs(v[1]) < 1e-9, "the wind must not change the arc");
+
+  /* White particles carried by the wind: the only visible sign of it. */
+  assert.ok(world.state.particles.length > 0, "no wind particles");
+  const burst = world.state.particles[world.state.particles.length - 1];
+  assert.equal(burst.texture, "drift");
+  assert.ok(burst.dir1[0] < 0, "the particles must follow the wind");
+  assert.equal(Array.from(burst.colorGradients[0].minColor).slice(0, 3).join(","), "255,255,255");
+
+  /* `/gr wind off` stops both the push and the particles. */
+  world.callbacks.playerCommand("p1", "/gr wind off");
+  const before = world.state.particles.length;
+  world.tick(10);
+  assert.equal(world.state.particles.length, before, "particles must stop when the wind is off");
 });
 
 test("each club gives its own power and arc", () => {
