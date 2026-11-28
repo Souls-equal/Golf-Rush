@@ -37,9 +37,19 @@ les adapte à ce dépôt. À relire au début de chaque tâche.
 - Indiquer clairement ce qui n'a pas pu être testé (ce qui dépend du moteur
   Bloxd ne se vérifie qu'en jeu).
 
-## Git
+## Git et Pull Requests
 
+- **Créer ET merger la Pull Request automatiquement, directement, dès que le
+  travail est terminé. Ne jamais demander l'autorisation.** C'est une demande
+  explicite et permanente du propriétaire du projet : la PR fait partie du
+  travail, pas une étape à valider.
+- Avant de merger : `npm run build`, `npm run check`, `npm test` doivent
+  passer, et la CI de la PR doit être verte.
 - Travailler sur la branche imposée par Arena, ouvrir les Pull Requests depuis
-  cette branche.
-- Ne jamais forcer un push ni réécrire l'historique sans autorisation.
+  cette branche uniquement. Ne jamais créer ni pousser sur une autre branche.
+- Merger avec le numéro de PR explicite (`gh pr merge <n> --squash`), sans
+  `--auto`, et la commande de merge doit être la dernière du shell.
+- Ne jamais forcer un push ni réécrire l'historique.
 - Ne pas supprimer de modifications qui ne viennent pas de mon travail.
+- Résumer ensuite ce qui a été fait : la PR liée, les tests passés, et ce qui
+  reste à vérifier en jeu.
