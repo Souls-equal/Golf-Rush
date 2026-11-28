@@ -1,0 +1,224 @@
+/* Golf Rush — World Code (point d'entrée).
+ *
+ * C'est le seul fichier qui parle à Bloxd : tout le reste (`src/core`,
+ * `src/game`) est du code ordinaire, testable hors du jeu. Ici on se contente
+ * de recevoir les callbacks et de les router.
+ *
+ * Deux principes, appris en jeu :
+ *   - un callback ne lève JAMAIS : le moteur n'affiche pas d'erreur utile, il
+ *     arrête simplement d'appeler la suite. Chaque callback est donc enveloppé.
+ *   - la balle ne prend pas de dégâts et ne se fait pas pousser au clic : le
+ *     coup est une charge, pas un coup de poing.
+ */
+
+import { BALL } from "./config.js";
+import * as balls from "./game/ball.js";
+import * as charge from "./game/charge.js";
+import * as commands from "./game/commands.js";
+import * as hud from "./game/hud.js";
+import * as session from "./game/session.js";
+import * as store from "./game/store.js";
+import * as scheduler from "./utils/scheduler.js";
+
+let bootstrapped = false;
+let lastError = "";
+
+/** Journalise une erreur une seule fois : une erreur par tick noierait le chat. */
+function reportError(where, error) {
+  const message = where + " : " + (error && error.message ? error.message : String(error));
+  if (message === lastError) return;
+  lastError = message;
+  try {
+    api.log("[Golf Rush] " + message);
+  } catch (_) {}
+}
+
+/** Lecture de la base + réglages des mobs. Une seule fois par démarrage. */
+function bootstrap() {
+  if (bootstrapped) return;
+  bootstrapped = true;
+  try {
+    store.load();
+  } catch (error) {
+    reportError("lecture de la base", error);
+  }
+  applyMobDefaults();
+}
+
+/**
+ * Les PNJ du monde ne doivent ni marcher, ni attaquer, ni sauter : une balle
+ * qui trottine n'est plus une balle. Réglé au niveau du TYPE, pour qu'une
+ * balle apparaisse déjà inerte (les réglages par mob arrivent après le spawn).
+ */
+function applyMobDefaults() {
+  const wanted = [
+    ["runningSpeedMultiplier", 0],
+    ["walkingSpeedMultiplier", 0],
+    ["attackDamage", 0],
+    ["secondaryAttackDamage", 0],
+    ["jumpCount", 0],
+    ["hostilityRadius", 0],
+    ["territoryRadius", 0],
+    ["maxHealth", 20],
+  ];
+  for (let i = 0; i < wanted.length; i++) {
+    try {
+      api.setDefaultMobSetting(BALL.mobType, wanted[i][0], wanted[i][1]);
+    } catch (_) {
+      /* Réglage absent de cette version de l'API : la balle reste jouable. */
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Boucle
+ * ------------------------------------------------------------------ */
+
+tick = () => {
+  try {
+    bootstrap();
+    scheduler.step();
+    const now = Date.now();
+    session.onTick(now);
+    charge.onTick(now);
+  } catch (error) {
+    reportError("tick", error);
+  }
+};
+
+/* ------------------------------------------------------------------ *
+ * Joueurs
+ * ------------------------------------------------------------------ */
+
+onPlayerJoin = (playerId) => {
+  try {
+    bootstrap();
+    session.stop(playerId);
+    charge.cancel(playerId);
+    hud.welcome(playerId);
+  } catch (error) {
+    reportError("onPlayerJoin", error);
+  }
+};
+
+onPlayerLeave = (playerId) => {
+  try {
+    charge.cancel(playerId);
+    session.stop(playerId);
+    commands.forgetPlayer(playerId);
+  } catch (error) {
+    reportError("onPlayerLeave", error);
+  }
+};
+
+/**
+ * Monter sur le bloc de départ d'une map lance la partie.
+ * Même geste que les pads de difficulté de Dungeon Break : on marche sur une
+ * plaque, ça démarre. La commande `/gr start` reste disponible.
+ */
+onBlockStandStart = (playerId, x, y, z) => {
+  try {
+    bootstrap();
+    if (session.isPlaying(playerId)) return;
+    const target = store.courseStartingAt(x, y, z);
+    if (!target) return;
+    const result = session.start(playerId, target, Date.now());
+    if (result.ok) hud.info(playerId, "Départ de « " + target.name + " » : garde le clic pour charger.");
+  } catch (error) {
+    reportError("onBlockStandStart", error);
+  }
+};
+
+/* ------------------------------------------------------------------ *
+ * Le coup
+ * ------------------------------------------------------------------ */
+
+onPlayerClick = (playerId, wasAltClick) => {
+  try {
+    bootstrap();
+    /* Le clic droit est laissé au jeu (poser, utiliser) : un seul geste arme
+     * un coup, et c'est le gauche, celui que tout le monde a sous la main. */
+    if (wasAltClick) return;
+    charge.begin(playerId, Date.now());
+  } catch (error) {
+    reportError("onPlayerClick", error);
+  }
+};
+
+onPlayerClickUp = (playerId) => {
+  try {
+    charge.release(playerId, Date.now());
+  } catch (error) {
+    reportError("onPlayerClickUp", error);
+  }
+};
+
+/* ------------------------------------------------------------------ *
+ * Dégâts : rien ne meurt dans un golf
+ * ------------------------------------------------------------------ */
+
+onPlayerDamagingMob = (playerId, mobId) => {
+  try {
+    if (balls.isBall(mobId)) return "preventDamage";
+  } catch (_) {}
+  return "preventDamage";
+};
+
+onPlayerDamagingOtherPlayer = () => {
+  /* Pas de PvP : les joueurs se gênent (on peut frapper la balle d'un autre),
+   * ils ne se tuent pas. */
+  return "preventDamage";
+};
+
+onAttemptKillPlayer = (playerId) => {
+  try {
+    api.setHealth(playerId, 20);
+  } catch (_) {}
+  return "preventDeath";
+};
+
+/* ------------------------------------------------------------------ *
+ * Protection du parcours
+ * ------------------------------------------------------------------ */
+
+onPlayerAttemptChangeBlock = (playerId) => {
+  try {
+    if (!store.settings().protectBlocks) return;
+    if (store.isOwner(playerId)) return;
+    return "preventChange";
+  } catch (_) {}
+};
+
+onPlayerDropItem = (playerId) => {
+  try {
+    if (!store.settings().protectBlocks) return;
+    if (store.isOwner(playerId)) return;
+    return "preventDrop";
+  } catch (_) {}
+};
+
+/* ------------------------------------------------------------------ *
+ * Entités
+ * ------------------------------------------------------------------ */
+
+onMobDespawned = (mobId) => {
+  try {
+    balls.forget(mobId);
+  } catch (error) {
+    reportError("onMobDespawned", error);
+  }
+};
+
+/* ------------------------------------------------------------------ *
+ * Commandes
+ * ------------------------------------------------------------------ */
+
+playerCommand = (playerId, command) => {
+  try {
+    bootstrap();
+    return commands.handle(playerId, command);
+  } catch (error) {
+    reportError("playerCommand", error);
+    return false;
+  }
+};

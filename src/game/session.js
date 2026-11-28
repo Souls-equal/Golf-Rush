@@ -1,0 +1,622 @@
+/* La partie en cours, joueur par joueur.
+ *
+ * Une session, c'est : un joueur, une map, une balle, un carnet de score.
+ * Tout le monde joue en même temps (c'est une course), donc chaque session
+ * avance seule : personne n'attend personne, et un joueur qui s'arrête ne
+ * bloque rien.
+ *
+ * La boucle par tick, et c'est tout le moteur :
+ *   1. lire la position et la vitesse de la balle ;
+ *   2. lire le bloc sous la balle et laisser `terrain.js` corriger la vitesse
+ *      (sable, glace, slime) ou signaler un piège (eau, lave) ;
+ *   3. arrêter la balle quand elle est assez lente pendant assez de ticks ;
+ *   4. la faire tomber dans le trou si elle passe assez près, assez lentement.
+ *
+ * Aucune écriture de bloc : le terrain est celui que tu as construit.
+ */
+
+import { TERRAIN } from "../config.js";
+import { addPenalty, addStroke, advanceHole, completeHole, createRound, currentHole, holeCount, totals } from "../core/round.js";
+import { launchVelocity, speedOf } from "../core/swing.js";
+import { materialOf, reactToTerrain } from "../core/terrain.js";
+import { clamp, distance3, distanceXZ, formatDuration } from "../utils/math.js";
+import { say as sayChat, text as chatText } from "../utils/text.js";
+import { afterTicks } from "../utils/scheduler.js";
+import * as balls from "./ball.js";
+import * as course from "./course.js";
+import * as hud from "./hud.js";
+import * as store from "./store.js";
+
+const sessions = new Map();
+let tokenCounter = 0;
+let lastError = "";
+
+function report(error) {
+  const message = error && error.message ? error.message : String(error);
+  if (message === lastError) return;
+  lastError = message;
+  try {
+    api.log("[Golf Rush] " + message);
+  } catch (_) {}
+}
+
+export function settings() {
+  return store.settings();
+}
+
+export function get(playerId) {
+  return sessions.get(playerId) || null;
+}
+
+export function isPlaying(playerId) {
+  const session = sessions.get(playerId);
+  return !!session && session.state === "playing";
+}
+
+export function playerName(playerId) {
+  try {
+    const name = api.getEntityName(playerId);
+    if (name) return name;
+  } catch (_) {}
+  return String(playerId);
+}
+
+/* ------------------------------------------------------------------ *
+ * Démarrage et fin
+ * ------------------------------------------------------------------ */
+
+/**
+ * Lance une partie sur une map.
+ * @returns {{ok:boolean, reason?:string}}
+ */
+export function start(playerId, courseRef, nowMs) {
+  const target = courseRef || store.firstCourse();
+  if (!target) return { ok: false, reason: "aucune map définie" };
+  if (!target.holes || !target.holes.length) {
+    return { ok: false, reason: "la map « " + target.name + " » n'a aucun trou" };
+  }
+  const firstHole = target.holes[0];
+  if (!course.validHole(firstHole)) {
+    return { ok: false, reason: "le trou 1 de « " + target.name + " » n'a pas de départ ou de trou valide" };
+  }
+
+  stop(playerId);
+
+  const round = createRound(target.id, nowMs);
+  const session = {
+    playerId,
+    course: target,
+    round,
+    state: "playing",
+    ballId: null,
+    restTicks: 0,
+    cruise: 0,
+    moving: false,
+    lastSafe: null,
+    token: ++tokenCounter,
+    holeToken: 0,
+    spawnAttempts: 0,
+    startedAt: nowMs,
+  };
+  sessions.set(playerId, session);
+  placeOnHole(session, nowMs);
+  return { ok: true, session };
+}
+
+/** Abandonne la partie (et supprime la balle). */
+export function stop(playerId) {
+  const session = sessions.get(playerId);
+  if (!session) return false;
+  sessions.delete(playerId);
+  session.state = "stopped";
+  if (session.ballId) balls.despawn(session.ballId);
+  session.ballId = null;
+  return true;
+}
+
+export function activeCount() {
+  let count = 0;
+  sessions.forEach(function (session) {
+    if (session.state === "playing") count++;
+  });
+  return count;
+}
+
+/* ------------------------------------------------------------------ *
+ * Installation d'un trou
+ * ------------------------------------------------------------------ */
+
+function placeOnHole(session, nowMs) {
+  const hole = currentHole(session.round, session.course);
+  if (!course.validHole(hole)) {
+    hud.plainError(session.playerId, "Trou invalide : vérifie les coordonnées de départ et de trou.");
+    stop(session.playerId);
+    return;
+  }
+
+  session.round.holeStartedMs = nowMs;
+  session.restTicks = 0;
+  session.cruise = 0;
+  session.moving = false;
+  session.spawnAttempts = 0;
+  session.holeToken++;
+
+  if (session.ballId) {
+    balls.despawn(session.ballId);
+    session.ballId = null;
+  }
+
+  const spawn = course.teeSpawn(hole);
+  session.lastSafe = spawn.slice();
+  try {
+    api.setPosition(session.playerId, spawn[0], spawn[1], spawn[2]);
+  } catch (_) {}
+
+  spawnBall(session);
+  hud.holeStart(
+    session.playerId,
+    hole,
+    session.round.holeIndex,
+    holeCount(session.course),
+    session.course.name,
+    distanceXZ(spawn, course.holeCentre(hole)),
+  );
+}
+
+function spawnBall(session) {
+  const hole = currentHole(session.round, session.course);
+  const spawn = course.ballSpawn(hole);
+  if (!spawn) return;
+
+  const ballId = balls.spawn(spawn[0], spawn[1], spawn[2], session.playerId, playerName(session.playerId));
+  if (ballId) {
+    session.ballId = ballId;
+    session.cruise = 0;
+    session.restTicks = 0;
+    session.moving = false;
+    return;
+  }
+
+  session.spawnAttempts++;
+  if (session.spawnAttempts > 4) {
+    hud.plainError(session.playerId, "Impossible de faire apparaître la balle (limite de mobs du lobby ?).");
+    stop(session.playerId);
+    return;
+  }
+  const token = session.token;
+  afterTicks(function () {
+    const current = sessions.get(session.playerId);
+    if (!current || current.token !== token || current.state !== "playing") return;
+    spawnBall(current);
+  }, 6);
+}
+
+/* ------------------------------------------------------------------ *
+ * Frappe
+ * ------------------------------------------------------------------ */
+
+/**
+ * La balle la plus proche que ce joueur peut frapper.
+ * Le sien compte, mais aussi celui des autres : c'est la règle du jeu — on
+ * peut envoyer la balle d'un adversaire au fond d'un bunker.
+ * @returns {{session:object, ballId:string, distance:number}|null}
+ */
+export function nearestBall(playerId) {
+  let playerPos = null;
+  try {
+    playerPos = api.getPosition(playerId);
+  } catch (_) {
+    return null;
+  }
+  if (!playerPos) return null;
+
+  const range = Math.max(1, Number(settings().hitRange) || 5);
+  let best = null;
+  sessions.forEach(function (session) {
+    if (session.state !== "playing" || !session.ballId) return;
+    if (!balls.exists(session.ballId)) return;
+    let pos = null;
+    try {
+      pos = api.getPosition(session.ballId);
+    } catch (_) {
+      return;
+    }
+    if (!pos) return;
+    const distance = distance3(playerPos, pos);
+    if (distance > range) return;
+    const own = session.playerId === playerId ? -0.5 : 0;
+    if (!best || distance + own < best.sortKey) {
+      best = { session, ballId: session.ballId, distance, sortKey: distance + own };
+    }
+  });
+  return best;
+}
+
+/**
+ * Frappe une balle.
+ * Le coup est compté au PROPRIÉTAIRE de la balle, même si c'est un adversaire
+ * qui l'a poussée : c'est sa balle, c'est son score.
+ */
+export function strike(playerId, target, power, nowMs) {
+  if (!target) return { ok: false, reason: "aucune balle à portée" };
+  const session = target.session;
+  if (!session || session.state !== "playing") return { ok: false, reason: "cette balle n'est plus en jeu" };
+
+  let velocity = [0, 0, 0];
+  try {
+    velocity = api.getVelocity(target.ballId) || [0, 0, 0];
+  } catch (_) {
+    velocity = [0, 0, 0];
+  }
+  if (speedOf(velocity) > Math.max(2, (Number(settings().restSpeed) || 0.6) * 3)) {
+    return { ok: false, reason: "la balle bouge encore" };
+  }
+
+  let dir = null;
+  try {
+    const info = api.getPlayerFacingInfo(playerId);
+    dir = info && info.dir ? info.dir : null;
+  } catch (_) {
+    dir = null;
+  }
+  if (!dir) return { ok: false, reason: "visée illisible" };
+
+  const shot = launchVelocity(dir, clamp(power, 0, 1), settings());
+  try {
+    api.setVelocity(target.ballId, shot.vx, shot.vy, shot.vz);
+  } catch (error) {
+    report(error);
+    return { ok: false, reason: "le moteur a refusé la vitesse" };
+  }
+
+  addStroke(session.round);
+  /* Le nom de la balle porte le score : les adversaires voient l'avancement
+   * sans qu'aucun menu ne s'ouvre. */
+  balls.setLabel(target.ballId, playerName(session.playerId) + " · " + session.round.current);
+  session.moving = true;
+  session.restTicks = 0;
+  session.cruise = 0;
+
+  const hole = currentHole(session.round, session.course);
+  let ballPos = null;
+  try {
+    ballPos = api.getPosition(target.ballId);
+  } catch (_) {}
+
+  hud.sound(playerId, "hit1", 1, 1.1);
+  if (session.playerId !== playerId) {
+    /* Coup sur la balle d'un autre : les deux joueurs doivent le savoir. */
+    hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole));
+    sayChat(session.playerId, [
+      chatText("Balle frappée par " + playerName(playerId) + " ", "#ffaa33"),
+      chatText("· +1 coup (" + session.round.current + ")", "#bbbbbb"),
+    ]);
+    hud.sound(session.playerId, "beep", 0.6, 1.6);
+  } else {
+    hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole));
+  }
+
+  return { ok: true, session, shot };
+}
+
+/**
+ * Ramène la balle aux pieds du joueur, avec un coup de pénalité.
+ * Sert quand la balle est coincée dans un endroit d'où elle ne sortira pas
+ * (sous un escalier, dans un trou de construction) : plutôt que de laisser un
+ * joueur bloqué, il paie un coup et rejoue.
+ */
+export function bringBallToPlayer(playerId) {
+  const session = sessions.get(playerId);
+  if (!session || session.state !== "playing") return false;
+  let pos = null;
+  try {
+    pos = api.getPosition(playerId);
+  } catch (_) {
+    return false;
+  }
+  if (!pos) return false;
+  addPenalty(session.round);
+  respawnAt(session, [pos[0], pos[1], pos[2]]);
+  return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * La boucle
+ * ------------------------------------------------------------------ */
+
+let tickCounter = 0;
+
+export function onTick(nowMs) {
+  if (sessions.size === 0) return;
+  /* Toutes les deux secondes : une session dont le joueur n'est plus dans le
+   * lobby est supprimée. Sans ça, un départ brutal laisse une balle fantôme
+   * que personne ne peut plus frapper. */
+  tickCounter++;
+  if (tickCounter % 10 === 0) rescueFallingPlayers();
+  if (tickCounter % 40 === 0) {
+    sessions.forEach(function (session, playerId) {
+      try {
+        if (typeof api.playerIsInGame === "function" && !api.playerIsInGame(playerId)) stop(playerId);
+      } catch (_) {}
+    });
+  }
+  const list = Array.from(sessions.values());
+  for (let i = 0; i < list.length; i++) {
+    try {
+      tickSession(list[i], nowMs);
+    } catch (error) {
+      report(error);
+    }
+  }
+}
+
+function tickSession(session, nowMs) {
+  if (session.state !== "playing") return;
+  if (!session.ballId) return;
+
+  if (!balls.exists(session.ballId)) {
+    /* Le moteur a retiré la balle (trop loin, nettoyage) : on la remet au
+     * dernier point sûr, sans pénalité — ce n'est pas la faute du joueur. */
+    hud.lostBall(session.playerId);
+    respawnAt(session, session.lastSafe);
+    return;
+  }
+
+  const hole = currentHole(session.round, session.course);
+  const config = settings();
+  let pos = null;
+  let velocity = null;
+  try {
+    pos = api.getPosition(session.ballId);
+    velocity = api.getVelocity(session.ballId) || [0, 0, 0];
+  } catch (_) {
+    return;
+  }
+  if (!pos) return;
+
+  const speed = speedOf(velocity);
+  const centre = course.holeCentre(hole);
+  const ground = course.groundUnder(pos);
+  const material = materialOf(ground, TERRAIN);
+
+  /* Piège : eau ou lave sous la balle. */
+  if (material && material.hazard) {
+    penalise(session, material.hazard);
+    return;
+  }
+
+  /* Chute sous le niveau du trou : la balle est perdue. */
+  const floorY = hole && Array.isArray(hole.hole) ? hole.hole[1] : pos[1];
+  if (pos[1] < floorY - Math.max(3, Number(config.fallDepth) || 12)) {
+    penalise(session, "fall");
+    return;
+  }
+
+  /* Le trou, avant tout le reste : une balle qui arrive doucement dedans ne
+   * doit pas être déclarée « arrêtée » à côté. */
+  if (centre) {
+    const distance = distance3(pos, centre);
+    if (distance <= Math.max(0.5, Number(config.captureRadius) || 1.8) && speed <= Math.max(0.5, Number(config.captureSpeed) || 3.5)) {
+      sink(session, nowMs);
+      return;
+    }
+  }
+
+  if (speed > Math.max(0.05, Number(config.restSpeed) || 0.6)) {
+    session.moving = true;
+    session.restTicks = 0;
+    const reaction = reactToTerrain({ vx: velocity[0], vy: velocity[1], vz: velocity[2] }, material, config, session.cruise);
+    session.cruise = reaction.cruise;
+    if (reaction.changed) {
+      try {
+        api.setVelocity(session.ballId, reaction.vx, reaction.vy, reaction.vz);
+      } catch (_) {}
+    }
+    return;
+  }
+
+  session.restTicks++;
+  if (session.restTicks < Math.max(1, Number(config.restTicks) || 8)) return;
+  if (!session.moving) return;
+
+  session.moving = false;
+  onRest(session, pos, hole, nowMs);
+}
+
+function onRest(session, pos, hole, nowMs) {
+  session.lastSafe = [pos[0], pos[1], pos[2]];
+  session.cruise = 0;
+
+  const sum = totals(session.round, session.course, nowMs);
+  if (session.round.current > 0) {
+    hud.ballResting(session.playerId, session.round.current, course.distanceToHole(pos, hole), hole && hole.par);
+  }
+
+  /* Suivre la balle : sans ça, un trou de 200 blocs oblige à marcher plus
+   * longtemps qu'à viser. `autoFollowDistance: 0` rend la marche obligatoire. */
+  const follow = Number(settings().autoFollowDistance) || 0;
+  if (follow <= 0) return;
+  let playerPos = null;
+  try {
+    playerPos = api.getPosition(session.playerId);
+  } catch (_) {}
+  if (!playerPos) return;
+  if (distanceXZ(playerPos, pos) < follow) return;
+
+  const stand = course.safeStand(pos);
+  if (!stand) return;
+  try {
+    api.setPosition(session.playerId, stand[0], stand[1] + 1, stand[2]);
+    hud.sound(session.playerId, "cloth2", 0.5, 1.4);
+  } catch (_) {}
+}
+
+/**
+ * Rattrape un joueur passé sous le parcours (chute dans le vide, trou dans le
+ * sol, téléportation ratée). Sans ça, il reste à y = -400 à regarder sa balle.
+ * Un appel toutes les 10 ticks : le coût est négligeable et la chute, elle,
+ * dure moins d'une seconde.
+ */
+function rescueFallingPlayers() {
+  const config = settings();
+  sessions.forEach(function (session) {
+    if (session.state !== "playing") return;
+    const hole = currentHole(session.round, session.course);
+    if (!hole || !Array.isArray(hole.hole)) return;
+    let pos = null;
+    try {
+      pos = api.getPosition(session.playerId);
+    } catch (_) {
+      return;
+    }
+    if (!pos) return;
+    if (pos[1] > hole.hole[1] - Math.max(8, (Number(config.fallDepth) || 12) * 2)) return;
+    const stand = course.safeStand(session.lastSafe) || course.teeSpawn(hole);
+    if (!stand) return;
+    try {
+      api.setPosition(session.playerId, stand[0], stand[1] + 1, stand[2]);
+      hud.info(session.playerId, "Tu es tombé hors du parcours : retour au dernier point sûr.");
+    } catch (_) {}
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * Pénalités, trou, fin de parcours
+ * ------------------------------------------------------------------ */
+
+function respawnAt(session, position) {
+  if (session.ballId) balls.despawn(session.ballId);
+  session.ballId = null;
+  session.moving = false;
+  session.restTicks = 0;
+  session.cruise = 0;
+
+  const hole = currentHole(session.round, session.course);
+  const target = position || course.ballSpawn(hole) || [0, 64, 0];
+  const ballId = balls.spawn(target[0], target[1] + 0.3, target[2], session.playerId, playerName(session.playerId));
+  if (ballId) {
+    session.ballId = ballId;
+    return true;
+  }
+  session.spawnAttempts++;
+  const token = session.token;
+  afterTicks(function () {
+    const current = sessions.get(session.playerId);
+    if (!current || current.token !== token || current.state !== "playing") return;
+    respawnAt(current, position);
+  }, 6);
+  return false;
+}
+
+function penalise(session, kind) {
+  addPenalty(session.round);
+  hud.hazard(session.playerId, kind, session.round.current);
+  const target = session.lastSafe || course.ballSpawn(currentHole(session.round, session.course));
+  respawnAt(session, target);
+}
+
+function sink(session, nowMs) {
+  const hole = currentHole(session.round, session.course);
+  session.state = "sinking";
+  session.holeToken++;
+  const token = session.holeToken;
+
+  let pos = null;
+  try {
+    pos = session.ballId ? api.getPosition(session.ballId) : null;
+  } catch (_) {}
+
+  const centre = course.holeCentre(hole);
+  if (session.ballId) {
+    try {
+      api.setVelocity(session.ballId, 0, 0, 0);
+    } catch (_) {}
+    if (centre) {
+      try {
+        api.setPosition(session.ballId, centre[0], centre[1], centre[2]);
+      } catch (_) {}
+    }
+  }
+
+  const result = completeHole(session.round, hole && hole.par);
+  const sum = totals(session.round, session.course, nowMs);
+  if (result) {
+    hud.sunk(session.playerId, result, sum, session.round.holeIndex, holeCount(session.course));
+  }
+
+  /* Le trou suivant n'arrive pas dans le même tick : la balle doit être vue
+   * dans le trou avant de disparaître. */
+  afterTicks(function () {
+    const current = sessions.get(session.playerId);
+    /* `holeToken` et non `token` : c'est le trou qui change entre-temps, pas
+     * la partie. Comparer au jeton de partie laissait le rappel se déclencher
+     * pour un autre trou — ou jamais. */
+    if (!current || current.holeToken !== token || current.state !== "sinking") return;
+    nextHole(current);
+  }, 34);
+}
+
+function nextHole(session) {
+  session.state = "playing";
+  const hasNext = advanceHole(session.round, session.course);
+  if (hasNext) {
+    placeOnHole(session, Date.now());
+  } else {
+    finish(session);
+  }
+}
+
+function finish(session) {
+  const nowMs = Date.now();
+  const sum = totals(session.round, session.course, nowMs);
+  session.state = "finished";
+  if (session.ballId) {
+    balls.despawn(session.ballId);
+    session.ballId = null;
+  }
+
+  const name = playerName(session.playerId);
+  const best = store.recordPersonalBest(session.playerId, session.course.id, name, sum.timeMs, sum.strokes);
+  store.addResult({
+    playerId: session.playerId,
+    name,
+    courseId: session.course.id,
+    courseName: session.course.name,
+    timeMs: sum.timeMs,
+    strokes: sum.strokes,
+    toPar: sum.toPar,
+  });
+
+  hud.finished(session.playerId, session.round, session.course, sum, best);
+  hud.finishAnnounce(name, session.course.name, sum, best);
+}
+
+/* ------------------------------------------------------------------ *
+ * Diagnostic
+ * ------------------------------------------------------------------ */
+
+/** Ligne d'état pour `/gr status`. */
+export function describe(playerId, nowMs) {
+  const session = sessions.get(playerId);
+  if (!session) return null;
+  const hole = currentHole(session.round, session.course);
+  let distance = 0;
+  if (session.ballId) {
+    try {
+      distance = course.distanceToHole(api.getPosition(session.ballId), hole);
+    } catch (_) {}
+  }
+  const sum = totals(session.round, session.course, nowMs);
+  return {
+    course: session.course.name,
+    holeIndex: session.round.holeIndex,
+    holeCount: holeCount(session.course),
+    strokes: session.round.current,
+    par: hole ? hole.par : 0,
+    distance,
+    state: session.state,
+    timeMs: sum.timeMs,
+    time: formatDuration(sum.timeMs),
+    total: sum,
+  };
+}
