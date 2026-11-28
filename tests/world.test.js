@@ -50,6 +50,8 @@ function createWorld() {
     /* What players are told to look at: `groundArrowPath` and name tags. */
     clientOptions: [],
     entitySettings: [],
+    directionArrows: [],
+    directionCleared: [],
     spawnedWith: [],
   };
 
@@ -168,6 +170,14 @@ function createWorld() {
     },
     setClientOptions(playerId, options) {
       for (const key in options) state.clientOptions.push([playerId, key, options[key]]);
+    },
+    /* HUD chevron: `setDirectionArrow(playerId, id, position, text,
+     * showDistance, style)`. It persists until cleared. */
+    setDirectionArrow(playerId, id, position, text, showDistance, style) {
+      state.directionArrows.push({ playerId, id, position, text, showDistance, style });
+    },
+    clearDirectionArrow(playerId, id) {
+      state.directionCleared.push([playerId, id]);
     },
     updateEntityNodeMeshAttachment(id, node, type, opts) {
       state.attachments.push([id, node, type, opts]);
@@ -440,6 +450,79 @@ test("a click with no ball in reach breaks nothing and says so", () => {
   world.state.clock += 500;
   world.callbacks.onPlayerClickUp("p1");
   assert.match(world.text(), /No ball in reach/);
+});
+
+test("the player is never teleported to the ball after a shot", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+
+  const ball = world.ballOf("p1");
+  /* Hit from close, so the ball is in reach of the click. */
+  const ballPos = world.api.getPosition(ball.id);
+  world.api.setPosition("p1", ballPos[0] + 1, 21, ballPos[2]);
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  world.state.clock += 900;
+  world.callbacks.onPlayerClickUp("p1");
+  assert.match(world.text(), /Shot 1/);
+
+  /* The ball lands 300 blocks away, the player stays where they are: walking
+   * to the ball is part of the game, there is no auto-follow teleport. */
+  world.api.setVelocity(ball.id, 0, 0, 0);
+  world.api.setPosition(ball.id, 300.5, 21, 300.5);
+  world.api.setPosition("p1", 0.5, 21, 0.5);
+  world.tick(20);
+
+  const player = world.api.getPosition("p1");
+  assert.deepEqual(player, [0.5, 21, 0.5], "the player must walk, not be teleported");
+});
+
+test("finishing points a HUD arrow at the next tee, cleared on the next round", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+  world.callbacks.playerCommand("p1", "/gr tee");
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.callbacks.playerCommand("p1", "/gr holepos");
+  world.callbacks.playerCommand("p1", "/gr add 3");
+  world.callbacks.playerCommand("p1", "/gr start links");
+  world.tick(5);
+
+  const ball = world.ballOf("p1");
+  world.api.setVelocity(ball.id, 0, 0, 0);
+  world.api.setPosition(ball.id, 10.5, 20.5, 10.5);
+  world.tick(2);
+  world.tick(40);
+  assert.match(world.text(), /Course complete/);
+
+  /* The next course in the list is `main`: the arrow must point at its first
+   * tee, with the course name as label and the distance shown. */
+  const arrow = world.state.directionArrows.pop();
+  assert.ok(arrow, "no HUD arrow after the course");
+  assert.equal(arrow.id, "golfrush.next");
+  assert.equal(arrow.text, "Main Course");
+  assert.equal(arrow.showDistance, true);
+  /* `vm` arrays have another prototype: compare the values. */
+  assert.equal(Array.from(arrow.position).join(","), "1040.5,70.05,1710.5");
+  assert.match(world.text(), /Next: Main Course/);
+
+  /* Starting again clears the persistent arrow. */
+  world.callbacks.playerCommand("p1", "/gr start links");
+  assert.ok(
+    world.state.directionCleared.some((entry) => entry[0] === "p1" && entry[1] === "golfrush.next"),
+    "the end-of-course arrow was not cleared on the next round",
+  );
+
+  /* Leaving clears it too. */
+  const cleared = world.state.directionCleared.length;
+  world.callbacks.playerCommand("p1", "/gr leave");
+  assert.ok(world.state.directionCleared.length > cleared);
 });
 
 test("the ball spawn point is random, in a circle, and always in air", () => {

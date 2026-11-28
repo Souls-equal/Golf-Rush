@@ -42,9 +42,15 @@ sur le bloc de départ du trou 1 et la course commence.
 | Viser vers le haut / le bas | change la hauteur de l'arc (vers le bas = putt à plat) |
 | S'approcher d'une autre balle | permet de la frapper aussi (le coup compte pour son propriétaire) |
 | Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
+| Finir le parcours | une flèche d'écran pointe vers le tee du parcours suivant |
 
-Le joueur est téléporté à sa balle quand elle s'arrête, s'il en est loin
-(`autoFollowDistance`, 0 pour l'obliger à marcher).
+**Aucun téléport après un coup** : se déplacer vite jusqu'à sa balle fait
+partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
+braquée sur la balle et `/gr status` donne la distance.
+
+Quand le parcours est fini, une **flèche d'écran** (`setDirectionArrow`, avec le
+nom du parcours suivant et la distance) pointe vers le départ où aller — celui
+du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 
 | Commande | Effet |
 | --- | --- |
@@ -180,7 +186,6 @@ réglage en jeu :
 | `ballSpawnRadius` | rayon du cercle où apparaît la balle | 3 |
 | `shotEstimate` | portée d'un coup plein, pour les pars | 90 |
 | `sandDrag` / `iceGlide` / `bounceImpulse` | matériaux | 0.93 / 0.997 / 7 |
-| `autoFollowDistance` | téléport à la balle | 14 |
 | `penalty` | coups par pénalité | 1 |
 | `protectBlocks` | protège le parcours des joueurs | true |
 
