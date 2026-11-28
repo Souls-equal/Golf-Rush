@@ -15,9 +15,10 @@
  * Aucune écriture de bloc : le terrain est celui que tu as construit.
  */
 
-import { TERRAIN } from "../config.js";
+import { TERRAIN, WIND } from "../config.js";
 import { addPenalty, addStroke, advanceHole, completeHole, createRound, currentHole, holeCount, totals } from "../core/round.js";
 import { applyScatter, clubTuning, launchVelocity, speedOf } from "../core/swing.js";
+import { TICK_SECONDS, driftByWind } from "../core/wind.js";
 import { materialOf, reactToTerrain } from "../core/terrain.js";
 import { clamp, distance3, distanceXZ, formatDuration } from "../utils/math.js";
 import { say as sayChat, text as chatText } from "../utils/text.js";
@@ -28,6 +29,7 @@ import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as identity from "./identity.js";
 import * as store from "./store.js";
+import * as wind from "./wind.js";
 
 const sessions = new Map();
 let tokenCounter = 0;
@@ -118,6 +120,15 @@ export function stop(playerId) {
   hud.clearGroundArrow(playerId);
   hud.clearDirectionArrow(playerId, hud.NEXT_ARROW_ID);
   return true;
+}
+
+/** Les joueurs en cours de partie : seuls eux reçoivent les particules. */
+export function playingPlayerIds() {
+  const ids = [];
+  sessions.forEach(function (session) {
+    if (session.state === "playing") ids.push(session.playerId);
+  });
+  return ids;
 }
 
 export function activeCount() {
@@ -502,9 +513,23 @@ function tickSession(session, nowMs) {
     session.restTicks = 0;
     const reaction = reactToTerrain({ vx: velocity[0], vy: velocity[1], vz: velocity[2] }, material, config, session.cruise);
     session.cruise = reaction.cruise;
-    if (reaction.changed) {
+
+    /* Le vent ne pousse que la balle en l'air, et d'autant plus qu'elle est
+     * haute : la hauteur est mesurée au-dessus de la dernière position de
+     * repos (le sol local). Une balle qui roule ne dévie donc pas. */
+    const reference = session.lastSafe && Number.isFinite(session.lastSafe[1]) ? session.lastSafe[1] : pos[1];
+    const altitude = Math.max(0, pos[1] - reference);
+    const drifted = driftByWind(
+      { vx: reaction.vx, vy: reaction.vy, vz: reaction.vz },
+      wind.vector(),
+      WIND,
+      altitude,
+      TICK_SECONDS,
+    );
+
+    if (reaction.changed || drifted.changed) {
       try {
-        api.setVelocity(session.ballId, reaction.vx, reaction.vy, reaction.vz);
+        api.setVelocity(session.ballId, drifted.vx, drifted.vy, drifted.vz);
       } catch (_) {}
     }
     return;
@@ -718,8 +743,10 @@ export function describe(playerId, nowMs) {
   }
   const sum = totals(session.round, session.course, nowMs);
   const club = clubs.held(playerId);
+  const weather = wind.state();
   return {
     course: session.course.name,
+    wind: weather,
     tutorial: !!session.tutorial,
     club: club ? club.name : null,
     clubItem: club ? club.item : null,

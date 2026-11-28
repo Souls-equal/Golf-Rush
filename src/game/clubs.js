@@ -95,9 +95,48 @@ export function giveMissing(playerId) {
     const club = CLUBS[i];
     try {
       if (api.findItem(playerId, club.item) !== null) continue;
-      const added = api.giveItem(playerId, club.item, 1);
+      const added = api.giveItem(playerId, club.item, 1, attributesOf(club));
       if (added > 0) given++;
     } catch (_) {}
   }
   return given;
+}
+
+/**
+ * Le nom affiché et la description de l'item.
+ *
+ * Un club qui s'appelle « Iron Hoe » dans l'inventaire ne dit rien au joueur :
+ * `giveItem` accepte un objet `attributes` (`customDisplayName`,
+ * `customDescription`) qui renomme l'item à la distribution. C'est ce qui fait
+ * qu'on tient un « Putter », pas une houe.
+ */
+export function attributesOf(club) {
+  return {
+    customDisplayName: club.name,
+    customDescription: club.description,
+  };
+}
+
+/**
+ * Ré-attribue les quatre clubs avec leur nom : retire l'item nu et redonne la
+ * version nommée. Nécessaire pour les inventaires remplis avant cette version,
+ * où `giveMissing` ne fait rien (l'item est déjà là, il porte juste le nom
+ * d'origine).
+ *
+ * @returns {number} nombre de clubs renommés
+ */
+export function reissue(playerId) {
+  if (!playerId || typeof api.giveItem !== "function" || typeof api.removeItemName !== "function") return 0;
+  let renamed = 0;
+  for (let i = 0; i < CLUBS.length; i++) {
+    const club = CLUBS[i];
+    try {
+      if (typeof api.findItem === "function" && api.findItem(playerId, club.item) !== null) {
+        api.removeItemName(playerId, club.item, 1);
+      }
+      const added = api.giveItem(playerId, club.item, 1, attributesOf(club));
+      if (added > 0) renamed++;
+    } catch (_) {}
+  }
+  return renamed;
 }

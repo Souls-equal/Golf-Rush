@@ -212,6 +212,17 @@ export function ballResting(playerId, strokes, distanceToHole, par) {
   ]);
 }
 
+/** The wind turned: one line for everyone, direction and speed. */
+export function windChanged(direction, speed, previousDirection) {
+  sayAll([
+    bold("[Golf Rush] ", COLOURS.title),
+    text(previousDirection ? "Wind turns: " : "Wind: ", COLOURS.info),
+    bold("toward the " + direction, COLOURS.stroke),
+    text(" · " + speed + " b/s", COLOURS.info),
+    text(" · higher shots drift more", COLOURS.info),
+  ]);
+}
+
 export function hazard(playerId, kind, strokes) {
   const what = kind === "lava" ? "lava" : kind === "water" ? "water" : "the void";
   warn(playerId, [

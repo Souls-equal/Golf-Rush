@@ -22,6 +22,7 @@ import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
+import * as wind from "./wind.js";
 import * as tutorial from "./tutorial.js";
 
 /* Per-player build draft: the last tee and hole blocks marked, waiting for
@@ -67,6 +68,7 @@ function showHelp(playerId) {
     [t("/gr stop", c.stroke), t("  leave the round", c.info), t("   ·  ", c.info), t("/gr again", c.stroke), t("  replay the same course", c.info)],
     [t("/gr status", c.stroke), t("  hole, strokes, distance, time", c.info)],
     [t("/gr ball", c.stroke), t("  bring my ball to me (+1 stroke)", c.info), t("   ·  ", c.info), t("/gr clubs", c.stroke), t("  the clubs and their items", c.info)],
+    [t("/gr wind", c.stroke), t("  current wind", c.info), t("   ·  ", c.info), t("/gr wind now", c.stroke), t("  force a gust (owner)", c.info), t("   ·  ", c.info), t("/gr wind off", c.stroke), t(" | ", c.info), t("on", c.stroke), t(" (owner)", c.info)],
     [t("/gr top", c.stroke), t("  session leaderboard", c.info), t("   ·  ", c.info), t("/gr pb", c.stroke), t("  my records", c.info)],
     [bold("Build a course", c.title)],
     [t("/gr new <id> [name]", c.stroke), t("  create a course", c.info), t("   ·  ", c.info), t("/gr use <id>", c.stroke), t("  select it", c.info)],
@@ -76,7 +78,7 @@ function showHelp(playerId) {
     [t("/gr autopar", c.stroke), t("  recompute every par from the distances", c.info)],
     [t("/gr dump", c.stroke), t("  the table to paste into src/config.js", c.info)],
     [bold("Tuning", c.title), t("  /gr set <key> <value>", c.stroke), t("  (owner)", c.info), t("   ·  ", c.info), t("/gr settings", c.stroke), t("  current values", c.info)],
-    [bold("Clubs", c.title), t("  hold ", c.info), t("Iron Hoe", c.stroke), t(" Putter · ", c.info), t("Iron Hammer", c.stroke), t(" Iron · ", c.info), t("Homing Beacon", c.stroke), t(" Driver · ", c.info), t("Wrench", c.stroke), t(" Wedge · ", c.info), t("/gr clubs", c.stroke)],
+    [bold("Clubs", c.title), t("  hold ", c.info), t("Iron Hoe", c.stroke), t(" Putter · ", c.info), t("Iron Hammer", c.stroke), t(" Iron · ", c.info), t("Homing Beacon", c.stroke), t(" Driver · ", c.info), t("Wrench", c.stroke), t(" Wedge · ", c.info), t("/gr clubs", c.stroke), t(" (give / rename)", c.info)],
     [bold("Shot: ", c.info), t("club in hand + next to your ball", c.stroke), t(", then hold ", c.info), t("left click", c.stroke), t(" to charge, ", c.info), t("release", c.stroke), t(" to shoot. ", c.info), t("Aim with the camera: look up for a high arc, down for a flat putt.", c.info)],
   ];
   hud.help(playerId, rows);
@@ -228,7 +230,7 @@ function recomputePars(playerId) {
  * club they are missing (`api.giveItem`), so a new player can play without an
  * admin opening an inventory.
  */
-function showClubs(playerId, give) {
+function showClubs(playerId, give, rename) {
   const list = clubs.all();
   const held = clubs.held(playerId);
   const rows = [[bold("Clubs — hold the item to swing", hud.COLOURS.title)]];
@@ -247,10 +249,55 @@ function showClubs(playerId, give) {
     rows.push([
       text("  Clubs missing from your inventory: ", hud.COLOURS.info),
       bold(String(added), added > 0 ? hud.COLOURS.good : hud.COLOURS.info),
-      text(added > 0 ? " added." : " none (or the inventory API is unavailable).", hud.COLOURS.info),
+      text(added > 0 ? " added (named and described)." : " none (or the inventory API is unavailable).", hud.COLOURS.info),
+    ]);
+  }
+  if (rename) {
+    const renamed = clubs.reissue(playerId);
+    rows.push([
+      text("  Clubs renamed in your inventory: ", hud.COLOURS.info),
+      bold(String(renamed), renamed > 0 ? hud.COLOURS.good : hud.COLOURS.info),
+      text(renamed > 0 ? " — the plain items were replaced by named clubs." : " none (the inventory API is unavailable).", hud.COLOURS.info),
     ]);
   }
   hud.help(playerId, rows);
+}
+
+/**
+ * `/gr wind` : l'état du vent. `/gr wind on|off` le coupe (propriétaire),
+ * `/gr wind now` provoque une rafale immédiate (propriétaire) — pratique pour
+ * vérifier la déviation sans attendre 45 s.
+ */
+function showWind(playerId, argument) {
+  const verb = String(argument || "").toLowerCase();
+  if (verb === "on" || verb === "off") {
+    if (!ownerOnly(playerId)) return;
+    wind.setEnabled(verb === "on", Date.now());
+    hud.info(playerId, [
+      text("Wind ", hud.COLOURS.info),
+      bold(verb === "on" ? "on" : "off", verb === "on" ? hud.COLOURS.good : hud.COLOURS.warn),
+      text(verb === "on" ? " — shots in the air will drift again." : " — shots fly straight and particles stop.", hud.COLOURS.info),
+    ]);
+    return;
+  }
+  if (verb === "now") {
+    if (!ownerOnly(playerId)) return;
+    const fresh = wind.gust(Date.now());
+    hud.info(playerId, [
+      text("Gust forced: ", hud.COLOURS.info),
+      bold("toward the " + fresh.direction, hud.COLOURS.stroke),
+      text(" · " + Math.round(fresh.speed * 10) / 10 + " b/s", hud.COLOURS.info),
+    ]);
+    return;
+  }
+
+  const info = wind.state();
+  hud.info(playerId, [
+    bold("Wind ", hud.COLOURS.title),
+    text(info.enabled ? "toward the " + info.direction : "off", info.enabled ? hud.COLOURS.stroke : hud.COLOURS.warn),
+    text(info.enabled ? " · " + Math.round(info.speed * 10) / 10 + " b/s · higher shots drift more" : " · shots fly straight", hud.COLOURS.info),
+  ]);
+  say(playerId, [text("  /gr wind now", hud.COLOURS.stroke), text("  force a gust (owner)   ·  ", hud.COLOURS.info), text("/gr wind off", hud.COLOURS.stroke), text(" | ", hud.COLOURS.info), text("on", hud.COLOURS.stroke), text(" (owner)", hud.COLOURS.info)]);
 }
 
 function showRanking(playerId) {
@@ -344,6 +391,7 @@ export function handle(playerId, raw) {
           bold(info.course, hud.COLOURS.title),
           text(" · practice · " + info.strokes + " stroke(s) this ball", hud.COLOURS.stroke),
           text(" · " + (info.club ? info.club + " in hand" : "no club in hand"), info.club ? hud.COLOURS.good : hud.COLOURS.warn),
+        text(info.wind && info.wind.enabled ? " · wind " + Math.round(info.wind.speed * 10) / 10 + " b/s " + info.wind.direction : " · no wind", hud.COLOURS.info),
           text(" · " + Math.round(info.distance) + " blocks to the ball", hud.COLOURS.info),
           text(" · " + info.time, hud.COLOURS.info),
         ]);
@@ -358,6 +406,7 @@ export function handle(playerId, raw) {
         text(" · " + info.time, hud.COLOURS.info),
         text(" · total " + info.total.strokes + " (" + formatToPar(info.total.toPar) + ")", hud.COLOURS.info),
         text(" · " + (info.club ? info.club + " in hand" : "no club in hand"), info.club ? hud.COLOURS.good : hud.COLOURS.warn),
+        text(info.wind && info.wind.enabled ? " · wind " + Math.round(info.wind.speed * 10) / 10 + " b/s " + info.wind.direction : " · no wind", hud.COLOURS.info),
       ]);
       return true;
     }
@@ -385,9 +434,14 @@ export function handle(playerId, raw) {
       showCourses(playerId);
       return true;
 
+    case "wind":
+    case "vent":
+      showWind(playerId, argument);
+      return true;
+
     case "clubs":
     case "club":
-      showClubs(playerId, (argument || "").toLowerCase() === "give");
+      showClubs(playerId, (argument || "").toLowerCase() === "give", (argument || "").toLowerCase() === "rename");
       return true;
 
     case "new": {

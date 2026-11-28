@@ -20,6 +20,7 @@ import * as hud from "./game/hud.js";
 import * as identity from "./game/identity.js";
 import * as session from "./game/session.js";
 import * as store from "./game/store.js";
+import * as wind from "./game/wind.js";
 import * as scheduler from "./utils/scheduler.js";
 import { text } from "./utils/text.js";
 
@@ -82,6 +83,10 @@ tick = () => {
     bootstrap();
     scheduler.step();
     const now = Date.now();
+    /* Le vent tourne même sans joueur en course : il doit exister avant le
+     * premier coup. Les particules, elles, ne concernent que les joueurs en
+     * partie (autour d'un spectateur, ce serait du bruit). */
+    wind.onTick(now, session.playingPlayerIds());
     session.onTick(now);
     charge.onTick(now);
   } catch (error) {
@@ -99,6 +104,12 @@ onPlayerJoin = (playerId) => {
     session.stop(playerId);
     charge.cancel(playerId);
     hud.welcome(playerId);
+    const weather = wind.state();
+    if (weather.enabled && weather.speed > 0) {
+      hud.info(playerId, [
+        text("Wind: toward the " + weather.direction + " at " + Math.round(weather.speed * 10) / 10 + " b/s · higher shots drift more.", hud.COLOURS.info),
+      ]);
+    }
     /* One club of each kind, a few ticks later: a player who joins must be
      * able to swing without an admin opening their inventory. `giveMissing`
      * does nothing when the item is already there. */

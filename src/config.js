@@ -202,6 +202,41 @@ export const TERRAIN = {
 };
 
 /* ------------------------------------------------------------------ *
+ * Wind
+ * ------------------------------------------------------------------ *
+ * One wind for the whole world — it is a race, everyone must play the same
+ * weather. It turns every `changeMs`, announces itself, and pushes the ball
+ * while it is IN THE AIR: the higher the ball, the stronger the push
+ * (`fullHeight` = altitude at which the effect is maximal).
+ *
+ * The wind is deliberately gentle: it must change where a shot lands, not ruin
+ * it. `gain` is the horizontal acceleration, in blocks/s², per block/s of wind.
+ */
+export const WIND = {
+  enabled: true,
+  /* Wind speed range, in blocks/second. */
+  minSpeed: 1.5,
+  maxSpeed: 9,
+  /* A new gust every 45 s. */
+  changeMs: 45000,
+  /* Maximum direction change at each gust, in degrees. */
+  turnDeg: 50,
+  /* Acceleration = wind speed × gain × height factor. */
+  gain: 0.12,
+  /* Height above the last rest position where the effect is full. */
+  fullHeight: 16,
+  /* White particles carried by the wind around each player in a round. */
+  particles: {
+    everyTicks: 5, // 4 bursts per second
+    count: 7,
+    radius: 7,
+    height: 3,
+    lifeTime: [0.9, 1.8],
+    size: [0.06, 0.16],
+  },
+};
+
+/* ------------------------------------------------------------------ *
  * Courses
  * ------------------------------------------------------------------ *
  * A course is a list of holes. A hole is two blocks and a par:
