@@ -151,6 +151,7 @@ export function welcome(playerId, tutorialRunning) {
     text(" to charge, release to shoot. ", COLOURS.info),
     text("/gr help", COLOURS.stroke),
     text(" for commands.", COLOURS.info),
+    text(" Hold a club (Putter, Iron, Driver, Wedge) to swing.", COLOURS.info),
     text(tutorialRunning ? " Follow your arrow to the ball." : "", COLOURS.info),
   ]);
 }
@@ -187,10 +188,11 @@ export function tutorialRest(playerId, strokes) {
   ]);
 }
 
-export function shot(playerId, index, power, velocity, distanceToHole) {
+export function shot(playerId, index, power, velocity, distanceToHole, clubName) {
   const powerPercent = Math.round(power * 100);
   const speed = roundNumber(velocity.speed, 0);
   say(playerId, [
+    text(clubName ? clubName + " · " : "", COLOURS.title),
     text("Shot " + index + " ", COLOURS.stroke),
     text("· " + powerPercent + "%", powerPercent > 85 ? COLOURS.good : COLOURS.info),
     text(" · " + speed + " b/s", COLOURS.info),

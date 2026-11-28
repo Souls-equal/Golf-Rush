@@ -17,6 +17,7 @@
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
+import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
@@ -65,7 +66,7 @@ function showHelp(playerId) {
     [t("/gr practice", c.stroke), t("  practice here, nothing is built, nothing is scored", c.info)],
     [t("/gr stop", c.stroke), t("  leave the round", c.info), t("   ·  ", c.info), t("/gr again", c.stroke), t("  replay the same course", c.info)],
     [t("/gr status", c.stroke), t("  hole, strokes, distance, time", c.info)],
-    [t("/gr ball", c.stroke), t("  bring my ball to me (+1 stroke)", c.info)],
+    [t("/gr ball", c.stroke), t("  bring my ball to me (+1 stroke)", c.info), t("   ·  ", c.info), t("/gr clubs", c.stroke), t("  the clubs and their items", c.info)],
     [t("/gr top", c.stroke), t("  session leaderboard", c.info), t("   ·  ", c.info), t("/gr pb", c.stroke), t("  my records", c.info)],
     [bold("Build a course", c.title)],
     [t("/gr new <id> [name]", c.stroke), t("  create a course", c.info), t("   ·  ", c.info), t("/gr use <id>", c.stroke), t("  select it", c.info)],
@@ -75,7 +76,8 @@ function showHelp(playerId) {
     [t("/gr autopar", c.stroke), t("  recompute every par from the distances", c.info)],
     [t("/gr dump", c.stroke), t("  the table to paste into src/config.js", c.info)],
     [bold("Tuning", c.title), t("  /gr set <key> <value>", c.stroke), t("  (owner)", c.info), t("   ·  ", c.info), t("/gr settings", c.stroke), t("  current values", c.info)],
-    [bold("Shot: ", c.info), t("hold left click", c.stroke), t(" to charge, ", c.info), t("release", c.stroke), t(" to shoot. ", c.info), t("Aim with the camera: look up for a high arc, down for a flat putt.", c.info)],
+    [bold("Clubs", c.title), t("  hold ", c.info), t("Iron Hoe", c.stroke), t(" Putter · ", c.info), t("Iron Hammer", c.stroke), t(" Iron · ", c.info), t("Homing Beacon", c.stroke), t(" Driver · ", c.info), t("Wrench", c.stroke), t(" Wedge · ", c.info), t("/gr clubs", c.stroke)],
+    [bold("Shot: ", c.info), t("club in hand + next to your ball", c.stroke), t(", then hold ", c.info), t("left click", c.stroke), t(" to charge, ", c.info), t("release", c.stroke), t(" to shoot. ", c.info), t("Aim with the camera: look up for a high arc, down for a flat putt.", c.info)],
   ];
   hud.help(playerId, rows);
 }
@@ -221,6 +223,36 @@ function recomputePars(playerId) {
   hud.help(playerId, rows);
 }
 
+/**
+ * The four clubs, their item and what they do. `give` hands the player any
+ * club they are missing (`api.giveItem`), so a new player can play without an
+ * admin opening an inventory.
+ */
+function showClubs(playerId, give) {
+  const list = clubs.all();
+  const held = clubs.held(playerId);
+  const rows = [[bold("Clubs — hold the item to swing", hud.COLOURS.title)]];
+  for (let i = 0; i < list.length; i++) {
+    const club = list[i];
+    const current = held && held.id === club.id;
+    rows.push([
+      text("  " + club.name + (current ? " (in hand)" : ""), current ? hud.COLOURS.good : hud.COLOURS.stroke),
+      text("  " + club.item, hud.COLOURS.title),
+      text("  · " + club.description, hud.COLOURS.info),
+    ]);
+  }
+  rows.push([text("  Each club sets the power and the arc; aim with the camera. No club in hand, no swing.", hud.COLOURS.info)]);
+  if (give) {
+    const added = clubs.giveMissing(playerId);
+    rows.push([
+      text("  Clubs missing from your inventory: ", hud.COLOURS.info),
+      bold(String(added), added > 0 ? hud.COLOURS.good : hud.COLOURS.info),
+      text(added > 0 ? " added." : " none (or the inventory API is unavailable).", hud.COLOURS.info),
+    ]);
+  }
+  hud.help(playerId, rows);
+}
+
 function showRanking(playerId) {
   const state = scratchFor(playerId);
   const active = session.get(playerId);
@@ -311,6 +343,7 @@ export function handle(playerId, raw) {
         hud.info(playerId, [
           bold(info.course, hud.COLOURS.title),
           text(" · practice · " + info.strokes + " stroke(s) this ball", hud.COLOURS.stroke),
+          text(" · " + (info.club ? info.club + " in hand" : "no club in hand"), info.club ? hud.COLOURS.good : hud.COLOURS.warn),
           text(" · " + Math.round(info.distance) + " blocks to the ball", hud.COLOURS.info),
           text(" · " + info.time, hud.COLOURS.info),
         ]);
@@ -324,6 +357,7 @@ export function handle(playerId, raw) {
         text(" · " + Math.round(info.distance) + " blocks to the hole", hud.COLOURS.info),
         text(" · " + info.time, hud.COLOURS.info),
         text(" · total " + info.total.strokes + " (" + formatToPar(info.total.toPar) + ")", hud.COLOURS.info),
+        text(" · " + (info.club ? info.club + " in hand" : "no club in hand"), info.club ? hud.COLOURS.good : hud.COLOURS.warn),
       ]);
       return true;
     }
@@ -349,6 +383,11 @@ export function handle(playerId, raw) {
     case "maps":
     case "courses":
       showCourses(playerId);
+      return true;
+
+    case "clubs":
+    case "club":
+      showClubs(playerId, (argument || "").toLowerCase() === "give");
       return true;
 
     case "new": {

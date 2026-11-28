@@ -128,6 +128,23 @@ function createWorld() {
     isPlayerCrouching() {
       return false;
     },
+    /* --- inventaire : les clubs sont des items tenus --- */
+    getHeldItem(playerId) {
+      const found = state.players.get(playerId);
+      return found && found.held ? { name: found.held, amount: 1 } : null;
+    },
+    findItem(playerId, itemName) {
+      const found = state.players.get(playerId);
+      if (!found) return null;
+      const index = found.items.indexOf(itemName);
+      return index < 0 ? null : index;
+    },
+    giveItem(playerId, itemName, amount) {
+      const found = state.players.get(playerId);
+      if (!found) return 0;
+      found.items.push(itemName);
+      return amount || 1;
+    },
     setHealth() {},
     applyEffect() {},
 
@@ -217,7 +234,24 @@ function createWorld() {
     state,
     callbacks: sandbox,
     addPlayer(id, name, pos) {
-      state.players.set(id, { name, pos: pos.slice(), vel: [0, 0, 0], facing: [0, 0, 1] });
+      state.players.set(id, {
+        name,
+        pos: pos.slice(),
+        vel: [0, 0, 0],
+        facing: [0, 0, 1],
+        /* Holding the Iron by default keeps every other test about golf, not
+         * about inventory. */
+        held: "Iron Hammer",
+        items: ["Iron Hammer", "Iron Hoe", "Homing Beacon", "Wrench"],
+      });
+    },
+    setHeld(playerId, itemName) {
+      const found = state.players.get(playerId);
+      if (found) found.held = itemName;
+    },
+    setItems(playerId, items) {
+      const found = state.players.get(playerId);
+      if (found) found.items = items.slice();
     },
     addFloor(x0, x1, z0, z1, y, block) {
       for (let x = x0; x <= x1; x++) {
@@ -392,9 +426,13 @@ test("hitting someone else's ball counts the stroke for its owner", () => {
   assert.equal(mobs.length, 2, "one ball per player");
   const ballId = mobs[0];
   const otherId = mobs[1];
-  /* Bob's ball far away: the only ball in reach is Alice's. */
-  world.api.setPosition(otherId, 400, 21, 400);
-  world.api.setPosition("p2", world.api.getPosition(ballId)[0], 21, world.api.getPosition(ballId)[2]);
+  /* Bob stands one block from Alice's ball and three from his own: charging
+   * needs his own ball in reach, and the NEAREST ball is Alice's, so the
+   * stroke is hers. That is the rule: you swing from your ball, and whichever
+   * ball is closest takes the hit. */
+  world.api.setPosition(ballId, 10.5, 21, 10.5);
+  world.api.setPosition(otherId, 10.5, 21, 13.5);
+  world.api.setPosition("p2", 10.5, 21, 9.5);
   const before = world.text().length;
   world.callbacks.onPlayerClick("p2", false, 0, 0, 0, "Air", null);
   world.state.clock += 400;
@@ -449,7 +487,114 @@ test("a click with no ball in reach breaks nothing and says so", () => {
   world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
   world.state.clock += 500;
   world.callbacks.onPlayerClickUp("p1");
-  assert.match(world.text(), /No ball in reach/);
+  assert.match(world.text(), /Walk to your ball/);
+});
+
+test("no charge without a club in hand", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+
+  const ball = world.ballOf("p1");
+  const pos = world.api.getPosition(ball.id);
+  world.api.setPosition("p1", pos[0] + 1, 21, pos[2]);
+
+  /* A block in hand is not a club: the bar must not start. */
+  world.setHeld("p1", "Dirt");
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  assert.equal(world.state.bars.filter((bar) => bar[0] === "start").length, 0, "the bar started without a club");
+  assert.match(world.text(), /Hold a club/);
+
+  /* The same click with a club works. */
+  world.setHeld("p1", "Iron Hoe");
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  assert.equal(world.state.bars.filter((bar) => bar[0] === "start").length, 1, "the bar did not start with a club");
+});
+
+test("no charge when the player is not next to their own ball", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+
+  const ball = world.ballOf("p1");
+  world.api.setPosition(ball.id, 15.5, 21, 15.5);
+  world.api.setPosition("p1", 0.5, 21, 0.5);
+
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  assert.equal(world.state.bars.filter((bar) => bar[0] === "start").length, 0, "the bar started from 20 blocks away");
+  assert.match(world.text(), /Walk to your ball/);
+
+  /* The hint is rate-limited: a second click right away stays quiet. */
+  const before = world.text().length;
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  assert.equal(world.text().length, before);
+});
+
+test("walking away mid-charge cancels the shot without a stroke", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+
+  const ball = world.ballOf("p1");
+  const pos = world.api.getPosition(ball.id);
+  world.api.setPosition("p1", pos[0] + 1, 21, pos[2]);
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  world.state.clock += 900;
+
+  world.api.setPosition("p1", 0.5, 21, 30.5);
+  world.callbacks.onPlayerClickUp("p1");
+
+  assert.match(world.text(), /Shot cancelled/);
+  assert.deepEqual(Array.from(world.api.getVelocity(ball.id)), [0, 0, 0], "the ball must not move");
+  world.callbacks.playerCommand("p1", "/gr status");
+  assert.match(world.text(), /0 stroke/);
+});
+
+test("each club gives its own power and arc", () => {
+  const shoot = (item) => {
+    const world = createWorld();
+    world.addFloor(-20, 20, -20, 40, 20, "Grass");
+    world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+    world.callbacks.onPlayerJoin("p1");
+    world.callbacks.playerCommand("p1", "/gr practice");
+    world.tick(5);
+    const ball = world.ballOf("p1");
+    const pos = world.api.getPosition(ball.id);
+    world.api.setPosition("p1", pos[0] + 1, 21, pos[2]);
+    world.setHeld("p1", item);
+    world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+    world.state.clock += 900;
+    world.callbacks.onPlayerClickUp("p1");
+    const v = Array.from(world.api.getVelocity(ball.id));
+    const speed = Math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
+    return { speed, loft: speed > 0 ? v[1] / speed : 0, text: world.text() };
+  };
+
+  const putter = shoot("Iron Hoe");
+  const iron = shoot("Iron Hammer");
+  const driver = shoot("Homing Beacon");
+  const wedge = shoot("Wrench");
+
+  /* Power: driver > iron > putter. */
+  assert.ok(driver.speed > iron.speed && iron.speed > putter.speed, "club power order is wrong: " + [driver.speed, iron.speed, putter.speed]);
+
+  /* Arc: the putter rolls (almost no climb), the wedge goes steeply up. */
+  assert.ok(putter.loft < 0.1, "the putter must keep the ball low: " + putter.loft);
+  assert.ok(wedge.loft > 0.6, "the wedge must send the ball high: " + wedge.loft);
+  assert.ok(wedge.loft > iron.loft && iron.loft > putter.loft, "arc order is wrong");
+
+  /* The club is named in the shot line: the player must see what they used. */
+  assert.match(putter.text, /Putter · Shot 1/);
+  assert.match(wedge.text, /Wedge · Shot 1/);
 });
 
 test("the player is never teleported to the ball after a shot", () => {

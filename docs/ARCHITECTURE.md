@@ -54,6 +54,17 @@ onPlayerClickUp ─► puissance = minPower + (1-minPower)·(durée/chargeMs)
                    setVelocity(balle, vx, vy, vz)
 ```
 
+Le **club tenu** entre dans l'équation avant la trajectoire
+(`src/game/clubs.js` + `clubTuning` / `applyScatter` dans `src/core/swing.js`) :
+
+```
+getHeldItem(joueur) → { name } ─► club (Iron Hoe / Iron Hammer / Homing Beacon / Wrench)
+charge.begin       ─► refusé si pas de club, ou si la balle DU JOUEUR est hors
+                      de `hitRange` (message d'aide, 1×/4 s)
+clubTuning         ─► maxSpeed × club.speed, baseLoft + club.loftAdd
+applyScatter       ─► direction tournée d'un angle dans ±club.scatter (0 = putter)
+```
+
 `launchVelocity` (`src/core/swing.js`) sépare les deux choses que le joueur
 contrôle :
 
@@ -168,7 +179,8 @@ src/core/terrain.js      réaction des blocs        (pur)
 src/core/round.js        carnet de score           (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
-src/game/charge.js       clic maintenu → puissance
+src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
+src/game/charge.js       clic maintenu → puissance (garde : club + près de sa balle)
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
 src/game/identity.js     une couleur par joueur (nametag + flèche)
 src/game/tutorial.js     mode entraînement, ne construit RIEN
@@ -183,7 +195,7 @@ src/utils/               scheduler en ticks, maths, texte
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/world.test.js` (12 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (16 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que
   `/gr practice` **n'écrit aucun bloc**, joue un trou complet (construction en
@@ -191,6 +203,8 @@ src/utils/               scheduler en ticks, maths, texte
   la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
   dans l'air, qu'un coup ne téléporte **jamais** le joueur, que la fin de
   parcours pose une flèche HUD vers le tee suivant (effacée au départ suivant),
+  qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
+  interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
   et qu'aucune erreur interne n'est journalisée. C'est le test qui attrape les
   erreurs d'API.
 
@@ -202,6 +216,12 @@ boucle `/gr set` décrite dans le README.
 
 - **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
   spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
+- **Les clubs sont des items Bloxd** : `getHeldItem` répond `{name, amount}` et
+  le mapping est un simple nom → club. Si un monde retire ces items,
+  `/gr clubs give` les rend (`giveItem`, `findItem`) ; sans `findItem`,
+  l'attribution automatique au join est désactivée pour ne pas dupliquer.
+- **Frapper la balle d'un autre joueur** suppose qu'elle soit la plus proche
+  dans le rayon de frappe : on ne charge que depuis sa propre balle.
 - **Une seule balle possible : blanche.** Tous les joueurs partagent le même
   mob ; l'identité passe par le nametag (`nameTagInfo`) et la flèche au sol
   (`groundArrowPath`), tous deux propres à chaque joueur.

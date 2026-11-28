@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { launchVelocity, powerFromHold, speedOf } from "../src/core/swing.js";
+import { applyScatter, clubTuning, launchVelocity, powerFromHold, speedOf } from "../src/core/swing.js";
+import { CLUBS } from "../src/config.js";
 
 const TUNING = { chargeMs: 800, minPower: 0.2, maxSpeed: 30, baseLoft: 0.3, aimLoft: 0.55 };
 
@@ -61,4 +62,40 @@ test("speedOf tolère une vitesse absente", () => {
   assert.equal(speedOf(undefined), 0);
   assert.equal(speedOf([0, 0, 0]), 0);
   assert.equal(speedOf([3, 4, 0]), 5);
+});
+
+const CLUB_TUNING = { chargeMs: 900, minPower: 0.12, maxSpeed: 55, baseLoft: 0.3, aimLoft: 0.55 };
+
+test("le club règle la vitesse et l'arc, sans toucher au reste", () => {
+  const putter = clubTuning(CLUB_TUNING, CLUBS.find((club) => club.id === "putter"));
+  const driver = clubTuning(CLUB_TUNING, CLUBS.find((club) => club.id === "driver"));
+  const wedge = clubTuning(CLUB_TUNING, CLUBS.find((club) => club.id === "wedge"));
+
+  assert.ok(putter.maxSpeed < driver.maxSpeed);
+  assert.equal(putter.chargeMs, CLUB_TUNING.chargeMs);
+  assert.equal(putter.minPower, CLUB_TUNING.minPower);
+  assert.equal(driver.maxSpeed, 55 * 1.2);
+  /* Le putter est plat : l'arc tombe au plancher de `launchVelocity`. */
+  assert.ok(putter.baseLoft <= 0.02 + 1e-9);
+  assert.ok(wedge.baseLoft > CLUB_TUNING.baseLoft);
+  /* Sans club, on retrouve exactement les réglages du monde. */
+  const none = clubTuning(CLUB_TUNING, null);
+  assert.equal(none.maxSpeed, CLUB_TUNING.maxSpeed);
+  assert.equal(none.baseLoft, CLUB_TUNING.baseLoft);
+});
+
+test("la dispersion est nulle au putter et bornée ailleurs", () => {
+  const straight = applyScatter([0, 0, 1], 0);
+  assert.deepEqual(straight, [0, 0, 1]);
+
+  /* `rng = 1` pousse l'angle à sa borne : 5° vers la droite. */
+  const edge = applyScatter([0, 0, 1], 5, () => 1);
+  const angle = (Math.atan2(edge[0], edge[2]) * 180) / Math.PI;
+  assert.ok(Math.abs(angle - 5) < 1e-6, "dispersion attendue à 5°, obtenue " + angle);
+  assert.ok(Math.abs(edge[1]) < 1e-12, "la dispersion ne doit pas toucher l'arc");
+
+  /* Une direction quelconque reste de norme 1. */
+  const dir = applyScatter([0.3, 0.2, -0.9], 12, () => 0.5);
+  const length = Math.sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+  assert.ok(Math.abs(length - 1) < 1e-9);
 });
