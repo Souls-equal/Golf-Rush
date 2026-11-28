@@ -5,10 +5,17 @@ et il faut finir **le plus vite possible avec le moins de coups possible**. On
 peut frapper la balle d'un adversaire. Le terrain compte : le sable freine, la
 glace glisse, le slime renvoie, l'eau coûte un coup.
 
-Une balle est un mob `NPC` sans IA, coiffé d'un bloc de laine et doté d'un
-corps physique : c'est la seule chose dans Bloxd qui roule, rebondit et s'arrête
-toute seule. Le code **n'écrit aucun bloc** : le parcours est celui que tu
-construis.
+Une balle est un mob `NPC` sans IA, coiffé d'un bloc de **laine blanche** et
+doté d'un corps physique : c'est la seule chose dans Bloxd qui roule, rebondit
+et s'arrête toute seule. La balle ne change **jamais** de couleur : les joueurs
+se reconnaissent à leur **nametag** (nom, trou, coups, bordure colorée) et à la
+**flèche au sol** qui pointe vers leur balle, dans leur couleur.
+
+Le code **n'écrit aucun bloc**, nulle part : ni pour jouer, ni pour le tutoriel.
+Le parcours est celui que tu construis. Tout le texte vu en jeu est en anglais.
+
+**Le parcours livré fait 14 trous** (par 63), déjà dans `src/config.js` : marche
+sur le bloc de départ du trou 1 et la course commence.
 
 ---
 
@@ -17,8 +24,9 @@ construis.
 1. Ouvre le **World Code** (`F8` par défaut) dans ton monde.
 2. Colle l'intégralité de [`world-code/worldCode.js`](world-code/worldCode.js).
 3. Sauvegarde, entre dans le monde, tape `/gr help`.
-4. Pour tester tout de suite **sans rien construire** : `/gr demo`.
-   Un trou plat apparaît devant toi, 26 blocs devant, et la partie démarre.
+4. Pour tester tout de suite **sans rien construire** : `/gr practice`.
+   Une balle apparaît à côté de toi, une flèche la pointe, et rien n'est
+   construit : le tutoriel utilise le sol que tu as sous les pieds.
 
 > Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
 > à la main : `npm run build` l'écrase.
@@ -33,6 +41,7 @@ construis.
 | **Relâcher** | frappe la balle la plus proche, dans la direction de la caméra |
 | Viser vers le haut / le bas | change la hauteur de l'arc (vers le bas = putt à plat) |
 | S'approcher d'une autre balle | permet de la frapper aussi (le coup compte pour son propriétaire) |
+| Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
 
 Le joueur est téléporté à sa balle quand elle s'arrête, s'il en est loin
 (`autoFollowDistance`, 0 pour l'obliger à marcher).
@@ -44,7 +53,7 @@ Le joueur est téléporté à sa balle quand elle s'arrête, s'il en est loin
 | `/gr status` | trou, coups, distance au trou, chrono |
 | `/gr ball` | ramener sa balle à ses pieds (+1 coup) |
 | `/gr top` · `/gr pb` | classement de la session · records personnels |
-| `/gr demo` | trou d'essai (propriétaire) |
+| `/gr practice` | mode entraînement : rien n'est construit, rien n'est compté |
 
 ---
 
@@ -79,6 +88,28 @@ du lobby : elles survivent à un redémarrage même sans rebuild.
 Le **premier trou** d'une map sert de plaque de départ : monter sur son bloc
 lance la partie, sans commande (comme les pads de difficulté de Dungeon Break).
 Le parcours démarre alors tout seul pour le joueur qui passe dessus.
+
+### Où apparaît la balle
+
+Au départ de chaque trou, le joueur est téléporté au-dessus du bloc `tee`, puis
+la balle est posée **au hasard dans un cercle** autour de ce point
+(`ballSpawnRadius`, 3 blocs par défaut). Si la case tirée n'est pas de l'air —
+un mur, une marche, un buisson — le code **monte de 1 en Y** jusqu'à trouver de
+l'air (40 blocs au maximum, puis repli au centre du départ). La flèche au sol
+indique où elle est.
+
+### Recaculer les pars
+
+`/gr autopar` recalcule chaque par à partir de la distance réelle
+`tee → hole` et de la portée d'un coup plein (`shotEstimate`, 90 blocs) :
+
+```
+par = 2 + ceil(distance / shotEstimate), borné 3 → 7
+```
+
+Les 14 pars livrés viennent de ce calcul (42 blocs → par 3, 400 blocs → par 7).
+Une fois `maxSpeed` calibré en jeu, relance `/gr autopar` puis `/gr dump` si tu
+veux figer la table dans `src/config.js`.
 
 ### À la main
 
@@ -127,7 +158,7 @@ façon dont un mob réagit à une impulsion dépend du moteur. D'où la boucle d
 réglage en jeu :
 
 ```
-/gr demo                 ← terrain plat + cible à 26 blocs
+/gr practice              ← une balle à côté de toi, rien n'est construit
 /gr set maxSpeed 38      ← frappe plus fort
 /gr set chargeMs 1000    ← charge plus lente
 /gr set baseLoft 0.35    ← arc plus haut
@@ -139,13 +170,15 @@ réglage en jeu :
 | --- | --- | --- |
 | `chargeMs` | durée de maintien pour 100 % | 850 |
 | `minPower` | puissance d'un clic sec | 0.12 |
-| `maxSpeed` | vitesse (blocs/s) à 100 % | 34 |
+| `maxSpeed` | vitesse (blocs/s) à 100 % | 55 |
 | `baseLoft` | sinus de l'angle à l'horizontale | 0.30 |
 | `aimLoft` | influence de la visée verticale | 0.55 |
 | `hitRange` | portée du coup | 5 |
 | `restSpeed` / `restTicks` | seuil et durée d'arrêt | 0.6 / 8 |
 | `captureRadius` / `captureSpeed` | taille du trou / vitesse d'entrée | 1.8 / 3.5 |
-| `fallDepth` | chute = balle perdue | 12 |
+| `fallDepth` | chute = balle perdue | 25 |
+| `ballSpawnRadius` | rayon du cercle où apparaît la balle | 3 |
+| `shotEstimate` | portée d'un coup plein, pour les pars | 90 |
 | `sandDrag` / `iceGlide` / `bounceImpulse` | matériaux | 0.93 / 0.997 / 7 |
 | `autoFollowDistance` | téléport à la balle | 14 |
 | `penalty` | coups par pénalité | 1 |
@@ -177,11 +210,13 @@ L'architecture et les limites vérifiées de l'API sont dans
 Le code est testé de bout en bout contre une `api` simulée, mais trois choses
 ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 
-1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par `/gr demo` ;
+1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par `/gr practice`, puis `/gr autopar` ;
 2. **la friction du moteur** : si la balle s'arrête trop vite ou trop lentement,
    ajuste `restSpeed`/`restTicks` puis les matériaux ;
-3. **`setTargetedPlayerSettingForEveryone(ball, "canAttack", false)`** : empêche
-   le clic de repousser la balle. Si l'appel n'existe pas dans ta version, le
-   clic poussette simplement la balle de quelques centimètres avant la charge.
+3. **`setClientOption(playerId, "groundArrowPath", …)`** : flèche au sol côté
+   client (documentée depuis mai 2026). Si ta version l'ignore, la balle reste
+   jouable mais il faut la chercher à la vue — `/gr status` donne sa distance ;
+4. **le nametag riche** (`nameTagInfo` : contenu, sous-titre, bordure) : si un
+   champ est refusé, seule la décoration tombe, le nom reste.
 
 Signale ce qui se comporte mal : c'est le rôle des commandes `/gr`.

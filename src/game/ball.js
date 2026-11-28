@@ -1,26 +1,25 @@
-/* La balle : un mob sans IA, coiffé d'un bloc.
+/* The ball: a mob with no AI, wearing a white block.
  *
- * Bloxd n'a pas d'objet physique libre : un mesh ne bouge pas tout seul, un
- * item au sol ne roule pas. Un mob, si. C'est donc un `NPC` avec
- * `physicsOpts.collidesEntities:false` (il traverse joueurs et autres balles),
- * l'IA coupée, une échelle de 0.25 et un bloc de laine à la place de la tête.
+ * Bloxd has no free physical object: a mesh does not move on its own, a
+ * dropped item does not roll. A mob does. So the ball is an `NPC` with
+ * `physicsOpts.collidesEntities:false` (it passes through players and other
+ * balls), its AI off, a 0.25 scale and a white wool block for a head.
  *
- * Ce module ne connaît que les entités : qui possède quoi, comment on
- * l'habille, comment on la supprime. La physique et les trous sont dans
- * `src/game/session.js`.
+ * This module only knows about entities: who owns what, how a ball is dressed,
+ * how it is removed. Physics and holes live in `src/game/session.js`.
  */
 
 import { BALL } from "../config.js";
+import * as identity from "./identity.js";
 
-/* id de mob → id de joueur propriétaire. Une balle sans entrée ici n'est pas
- * une balle : c'est ce qui distingue nos mobs de tout autre mob du monde. */
+/* mob id → player id. A mob without an entry here is not a ball: that is what
+ * tells our mobs apart from any other mob in the world. */
 const ownerByBall = new Map();
-let colourCursor = 0;
 
 /**
- * Le nom de bloc existe-t-il ? `blockNameToBlockId` répond 0 (ou lève) pour un
- * nom inconnu, et un bloc inconnu attaché à un mob ne s'affiche pas du tout.
- * On retombe alors sur la laine blanche, qui existe à coup sûr.
+ * Does the block name exist? `blockNameToBlockId` answers 0 (or throws) for an
+ * unknown name, and an unknown block attached to a mob does not render at all.
+ * We fall back to white wool, which exists for sure.
  */
 function safeBlockName(name) {
   try {
@@ -29,23 +28,47 @@ function safeBlockName(name) {
       if (id) return name;
     }
   } catch (_) {
-    /* Nom inconnu : on garde le repli. */
+    /* Unknown name: keep the fallback. */
   }
   return "White Wool";
 }
 
-function nextColour() {
-  const list = BALL.colours && BALL.colours.length ? BALL.colours : ["White Wool"];
-  const name = list[colourCursor % list.length];
-  colourCursor++;
-  return safeBlockName(name);
+/**
+ * The name tag is the only place a player is told apart from another, so it
+ * carries everything that matters: who owns the ball, which hole, how many
+ * strokes, and a coloured glow matching their arrow.
+ *
+ * `NameTagInfo` accepts content, subtitle, colours and a border; every field is
+ * optional, but the whole call is in a try because one rejected field would
+ * otherwise take the entire tag down.
+ */
+function applyNameTag(ballId, name, subtitle, colour) {
+  if (!ballId) return false;
+  const tag = {
+    content: [{ str: name, style: { color: colour, fontWeight: "bold" } }],
+    backgroundColor: "#0d0d0d",
+    border: { colour: colour, style: "glow", applyTo: "nametag" },
+    healthbar: { display: "never" },
+  };
+  if (subtitle) {
+    tag.subtitle = [{ str: subtitle, style: { color: "#dddddd" } }];
+    tag.subtitleBackgroundColor = "#1b1b1b";
+  }
+  try {
+    api.setTargetedPlayerSettingForEveryone(ballId, "nameTagInfo", tag);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
-function dressUp(ballId, blockName, label) {
+function dressUp(ballId, name, subtitle) {
+  const colour = identity.colourOf(ownerByBall.get(ballId));
+
   try {
     api.setLifeformScale(ballId, BALL.scale);
   } catch (_) {
-    /* Échelle indisponible : la balle reste plus grosse, elle reste jouable. */
+    /* Scale unavailable: the ball is bigger, it is still playable. */
   }
   try {
     api.setMobAiState(ballId, "disabled", null);
@@ -53,67 +76,71 @@ function dressUp(ballId, blockName, label) {
   try {
     api.updateEntityNodeMeshAttachment(ballId, BALL.node, BALL.meshType, {
       autoRotate: false,
-      blockName,
+      blockName: safeBlockName(BALL.block),
       hideDist: 0,
       size: BALL.meshSize,
     });
   } catch (_) {
-    /* Attachement indisponible : le mob reste un PNJ, la balle est moche mais
-     * existe — et c'est mieux qu'une balle invisible. */
+    /* Attachment unavailable: the mob stays a plain NPC. Ugly, still a ball. */
   }
-  /* Un clic sur la balle ne doit pas la repousser : le coup part de la charge
-   * (`onPlayerClick`/`onPlayerClickUp`), pas d'un coup de poing. Sans ça,
-   * viser une balle la déplace avant même que la charge commence. */
+
+  /* A click must not shove the ball: the shot comes from the charge
+   * (`onPlayerClick`/`onPlayerClickUp`), not from a punch. `canAttack:false`
+   * also keeps the ball out of every "hit that mob" path. */
   try {
     api.setTargetedPlayerSettingForEveryone(ballId, "canAttack", false);
   } catch (_) {}
+  /* Keep sending the ball to every player at any distance: on a 200-block
+   * hole, a ball that only exists near you is a ball you cannot aim at. */
+  if (BALL.alwaysInInterest) {
+    try {
+      api.setTargetedPlayerSettingForEveryone(ballId, "alwaysInInterest", true);
+    } catch (_) {}
+  }
 
-  if (BALL.nameTag && label) setLabel(ballId, label);
+  applyNameTag(ballId, name, subtitle, colour);
 }
 
 /**
- * Fait apparaître une balle.
- * @returns {string|null} l'id du mob, ou null si le moteur a refusé.
+ * Spawn a ball.
+ * @returns {string|null} the mob id, or null if the engine refused.
  */
-export function spawn(x, y, z, playerId, label) {
-  const opts = {
-    playSoundOnSpawn: false,
-    physicsOpts: {
-      collidesEntities: false,
-      height: BALL.hitbox,
-      width: BALL.hitbox,
-    },
+export function spawn(x, y, z, playerId, name, subtitle) {
+  const physicsOpts = {
+    collidesEntities: false,
+    height: BALL.hitbox,
+    width: BALL.hitbox,
   };
 
   let ballId = null;
   try {
-    ballId = api.attemptSpawnMob(BALL.mobType, x, y, z, opts);
+    ballId = api.attemptSpawnMob(BALL.mobType, x, y, z, { playSoundOnSpawn: false, physicsOpts });
   } catch (error) {
     try {
-      api.log("[Golf Rush] spawn de la balle impossible : " + (error && error.message ? error.message : error));
+      api.log("[Golf Rush] ball spawn failed: " + (error && error.message ? error.message : error));
     } catch (_) {}
   }
 
-  /* Repli : certains mondes n'autorisent un mob que s'il est attribué à un
-   * joueur (`spawnerId`), d'autres l'inverse. On essaie les deux plutôt que de
-   * choisir, et le repli ne coûte qu'un appel en cas d'échec. */
+  /* Fallback: some worlds only allow a mob that is attributed to a player
+   * (`spawnerId`), others only the opposite. Try both rather than pick — the
+   * fallback costs one call, and only when the first failed. */
   if (!ballId && playerId) {
     try {
       ballId = api.attemptSpawnMob(BALL.mobType, x, y, z, {
         spawnerId: playerId,
         playSoundOnSpawn: false,
-        physicsOpts: opts.physicsOpts,
+        physicsOpts,
       });
     } catch (_) {}
   }
   if (!ballId) return null;
 
   ownerByBall.set(ballId, playerId);
-  dressUp(ballId, nextColour(), label);
+  dressUp(ballId, name || "Ball", subtitle);
   return ballId;
 }
 
-/** Supprime une balle. Sans effet si elle n'existe déjà plus. */
+/** Remove a ball. No effect if it is already gone. */
 export function despawn(ballId) {
   if (!ballId) return;
   ownerByBall.delete(ballId);
@@ -122,7 +149,7 @@ export function despawn(ballId) {
   } catch (_) {}
 }
 
-/** Le joueur à qui appartient cette balle, ou null. */
+/** The player who owns this ball, or null. */
 export function ownerOf(entityId) {
   if (!entityId) return null;
   const owner = ownerByBall.get(entityId);
@@ -133,7 +160,7 @@ export function isBall(entityId) {
   return !!entityId && ownerByBall.has(entityId);
 }
 
-/** La balle existe-t-elle encore côté moteur ? */
+/** Does the ball still exist on the engine side? */
 export function exists(ballId) {
   if (!ballId) return false;
   try {
@@ -144,25 +171,18 @@ export function exists(ballId) {
   }
 }
 
-/** Oublier une balle disparue (appelé par `onMobDespawned`). */
+/** Forget a ball that disappeared (called by `onMobDespawned`). */
 export function forget(ballId) {
   ownerByBall.delete(ballId);
 }
 
-/**
- * Texte au-dessus de la balle. C'est la seule information que les autres
- * joueurs voient d'une balle : « Alice · 4 » se lit sans ouvrir de menu, et
- * c'est ce qui rend la course lisible à plusieurs.
- */
-export function setLabel(ballId, label) {
+/** Update the name tag of a ball already spawned. */
+export function setLabel(ballId, name, subtitle) {
   if (!ballId) return false;
-  try {
-    api.setTargetedPlayerSettingForEveryone(ballId, "nameTagInfo", {
-      content: [{ str: label }],
-      healthbar: { display: "never" },
-    });
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return applyNameTag(ballId, name, subtitle, identity.colourOf(ownerByBall.get(ballId)));
+}
+
+/** The colour of a ball's owner, for arrows and messages. */
+export function colourOf(ballId) {
+  return identity.colourOf(ownerByBall.get(ballId));
 }

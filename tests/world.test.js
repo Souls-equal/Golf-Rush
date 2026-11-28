@@ -17,6 +17,8 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { firstAirCell, randomBallSpawn } from "../src/game/course.js";
+import { BALL, COURSES } from "../src/config.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = path.join(ROOT, "world-code", "worldCode.js");
@@ -45,6 +47,10 @@ function createWorld() {
     scales: [],
     attachments: [],
     defaultSettings: [],
+    /* What players are told to look at: `groundArrowPath` and name tags. */
+    clientOptions: [],
+    entitySettings: [],
+    spawnedWith: [],
   };
 
   const key = (x, y, z) => Math.floor(x) + "," + Math.floor(y) + "," + Math.floor(z);
@@ -139,9 +145,10 @@ function createWorld() {
     setDefaultMobSetting(type, setting, value) {
       state.defaultSettings.push([type, setting, value]);
     },
-    attemptSpawnMob(type, x, y, z) {
+    attemptSpawnMob(type, x, y, z, opts) {
       const id = "mob" + state.nextId++;
       state.mobs.set(id, { name: type, pos: [x, y, z], vel: [0, 0, 0], type });
+      state.spawnedWith.push([id, opts || null]);
       return id;
     },
     despawnMob(id) {
@@ -151,7 +158,17 @@ function createWorld() {
       state.scales.push([id, scale]);
     },
     setMobAiState() {},
-    setTargetedPlayerSettingForEveryone() {},
+    setTargetedPlayerSettingForEveryone(entityId, setting, value) {
+      state.entitySettings.push([entityId, setting, value]);
+    },
+    /* Client options: `groundArrowPath` is the ground arrow. A test that can
+     * read this list checks the arrow the player actually sees. */
+    setClientOption(playerId, option, value) {
+      state.clientOptions.push([playerId, option, value]);
+    },
+    setClientOptions(playerId, options) {
+      for (const key in options) state.clientOptions.push([playerId, key, options[key]]);
+    },
     updateEntityNodeMeshAttachment(id, node, type, opts) {
       state.attachments.push([id, node, type, opts]);
     },
@@ -200,8 +217,7 @@ function createWorld() {
     setBlock(x, y, z, block) {
       state.blocks.set(key(x, y, z), block);
     },
-    /** Première case portant ce bloc : c'est ainsi que le test retrouve le
-     * trou du terrain d'essai sans connaître ses coordonnées. */
+    /** First cell holding this block, by name. */
     findBlock(name) {
       for (const [k, v] of state.blocks) {
         if (v !== name) continue;
@@ -227,7 +243,7 @@ function createWorld() {
   };
 }
 
-test("le bundle se charge et définit tous les callbacks attendus", () => {
+test("the bundle loads and defines every expected callback", () => {
   const world = createWorld();
   for (const name of [
     "tick",
@@ -244,134 +260,177 @@ test("le bundle se charge et définit tous les callbacks attendus", () => {
     "onBlockStandStart",
     "playerCommand",
   ]) {
-    assert.equal(typeof world.callbacks[name], "function", "callback manquant : " + name);
+    assert.equal(typeof world.callbacks[name], "function", "missing callback: " + name);
   }
 });
 
-test("un trou complet : départ, charge, coup, trou, fin de parcours", () => {
+test("the ball is always white, carries a coloured name tag, and the player gets an arrow", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
-
   world.callbacks.onPlayerJoin("p1");
   world.tick(2);
-  assert.match(world.text(), /Bienvenue/);
+  assert.match(world.text(), /Welcome/);
 
-  /* `/gr demo` : construit la plateforme en plusieurs ticks puis démarre. */
-  world.callbacks.playerCommand("p1", "/gr demo");
-  world.tick(80);
+  const before = JSON.stringify(Array.from(world.state.blocks.entries()));
+  /* Practice mode: a real ball, a real arrow, and NOT a single block written. */
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(10);
+  assert.equal(JSON.stringify(Array.from(world.state.blocks.entries())), before, "/gr practice must not touch the world");
 
   const ball = world.ballOf("p1");
-  assert.ok(ball, "aucune balle n'a été créée par /gr demo");
-  assert.ok(world.text().includes("Trou 1/1"), "le départ du trou n'a pas été annoncé");
-  assert.ok(world.state.scales.length > 0, "l'échelle de la balle n'a pas été appliquée");
-  assert.ok(world.state.attachments.length > 0, "le bloc de la balle n'a pas été attaché");
+  assert.ok(ball, "practice mode did not spawn a ball");
 
-  /* Charge complète : 850 ms par défaut, on attend un peu plus. */
+  /* White, and only white: the player's identity never lives in the ball. */
+  assert.equal(BALL.block, "White Wool");
+  const attachment = world.state.attachments.find((item) => item[0] === ball.id);
+  assert.ok(attachment, "the ball has no head block");
+  assert.equal(attachment[3].blockName, "White Wool");
+
+  /* A physical body that passes through players, no AI, tiny. */
+  const spawnCall = world.state.spawnedWith.find((item) => item[0] === ball.id);
+  assert.equal(spawnCall[1].physicsOpts.collidesEntities, false);
+  assert.equal(spawnCall[1].physicsOpts.width, BALL.hitbox);
+  assert.equal(world.state.scales[0][1], BALL.scale);
+
+  /* The name tag carries the identity instead: owner, hole, strokes, colour. */
+  const tag = world.state.entitySettings.filter((item) => item[1] === "nameTagInfo").pop();
+  assert.ok(tag, "no name tag on the ball");
+  assert.equal(tag[2].content[0].str, "Alice");
+  assert.match(tag[2].subtitle[0].str, /Hole 1\/1 · 0 strokes/);
+  assert.match(tag[2].border.colour, /^#[0-9a-f]{6}$/i);
+
+  /* The ground arrow points at the ball, in the player's colour. */
+  const arrow = world.state.clientOptions.filter((item) => item[1] === "groundArrowPath").pop();
+  assert.ok(arrow, "no ground arrow path");
+  assert.equal(arrow[2].target[0], world.api.getPosition(ball.id)[0]);
+  assert.equal(arrow[2].colour, tag[2].border.colour);
+
+  /* Leaving clears the arrow: a leftover chevron across the map is a bug. */
+  world.callbacks.playerCommand("p1", "/gr leave");
+  const cleared = world.state.clientOptions.filter((item) => item[1] === "groundArrowPath").pop();
+  assert.equal(cleared[2], null);
+});
+
+test("a built hole: tee, charge, shot, hole, end of course", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+  world.callbacks.playerCommand("p1", "/gr tee"); /* standing on [0,20,0] */
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.callbacks.playerCommand("p1", "/gr holepos"); /* [10,20,10] */
+  world.callbacks.playerCommand("p1", "/gr add 3");
+  assert.match(world.text(), /Hole 1 added to links/);
+
+  world.callbacks.playerCommand("p1", "/gr dump");
+  assert.match(world.text(), /tee: \[0, 20, 0\]/);
+  assert.match(world.text(), /hole: \[10, 20, 10\]/);
+
+  /* Walking onto the tee block starts the round, with no command. */
+  world.callbacks.onBlockStandStart("p1", 0, 20, 0, "Grass");
+  world.tick(5);
+  assert.match(world.text(), /Starting "My course"/);
+  assert.match(world.text(), /Hole 1\/1/);
+  assert.equal(world.state.mobs.size, 1, "the tee must spawn a ball");
+
+  const ball = world.ballOf("p1");
+  /* The ball is scattered in a circle around the tee, but stays near it. */
+  const pos = ball.mob.pos;
+  assert.ok(Math.hypot(pos[0] - 0.5, pos[2] - 0.5) <= 3.5, "ball spawned outside the circle");
+
   world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
-  assert.equal(world.state.bars.filter((bar) => bar[0] === "start").length, 1, "la barre de charge n'a pas démarré");
+  assert.equal(world.state.bars.filter((bar) => bar[0] === "start").length, 1, "charge bar did not start");
   world.state.clock += 1000;
   world.callbacks.onPlayerClickUp("p1");
+  assert.ok(world.state.bars.some((bar) => bar[0] === "stop"), "charge bar was not removed");
+  assert.match(world.text(), /Shot 1/);
 
-  assert.ok(world.state.bars.some((bar) => bar[0] === "stop"), "la barre de charge n'a pas été retirée");
-  assert.match(world.text(), /Coup 1/, "le coup n'a pas été annoncé");
+  const velocity = world.api.getVelocity(ball.id);
+  const speed = Math.sqrt(velocity[0] ** 2 + velocity[1] ** 2 + velocity[2] ** 2);
+  assert.ok(speed > 25, "the ball was not hit hard enough: " + speed);
+  assert.ok(velocity[1] > 0, "the ball must climb (base loft)");
 
-  const afterShot = world.api.getVelocity(ball.id);
-  const speed = Math.sqrt(afterShot[0] ** 2 + afterShot[1] ** 2 + afterShot[2] ** 2);
-  assert.ok(speed > 25, "la balle n'a pas été frappée assez fort : " + speed);
-  assert.ok(afterShot[1] > 0, "la balle doit monter (le loft de base)");
-
-  /* On pose la balle sur le trou du terrain d'essai (la cible noire). */
-  const holeBlock = world.findBlock("Black Concrete");
-  assert.ok(holeBlock, "le terrain d'essai n'a pas posé de cible");
+  /* Drop it in the hole: the centre of the marked block. */
   world.api.setVelocity(ball.id, 0, 0, 0);
-  world.api.setPosition(ball.id, holeBlock[0] + 0.5, holeBlock[1] + 0.5, holeBlock[2] + 0.5);
+  world.api.setPosition(ball.id, 10.5, 20.5, 10.5);
   world.tick(2);
-  assert.match(world.text(), /Trou 1\/1 en 1/, "le trou n'a pas été validé");
+  assert.match(world.text(), /Hole 1\/1 in 1/, "the hole was not validated");
 
-  /* 34 ticks plus tard, le parcours d'un trou se termine. */
   world.tick(40);
-  assert.match(world.text(), /Parcours terminé/, "la fin de parcours n'est pas arrivée");
-
-  /* Un record personnel doit être enregistré, et un classement exister. */
-  const saved = world.api.getPlayerDbValue("p1", "golfrush.pb.v1.demo");
-  assert.ok(saved, "aucun record personnel enregistré");
+  assert.match(world.text(), /Course complete/, "the end of the course never came");
+  assert.ok(world.api.getPlayerDbValue("p1", "golfrush.pb.v1.links"), "no personal best saved");
   world.callbacks.playerCommand("p1", "/gr top");
   assert.match(world.text(), /Alice/);
 });
 
-test("frapper la balle d'un autre compte le coup pour son propriétaire", () => {
+test("hitting someone else's ball counts the stroke for its owner", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.addPlayer("p2", "Bob", [0.5, 21, 0.5]);
-
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.onPlayerJoin("p2");
-  /* Chacun lance sa partie : on ne frappe que si on joue (un spectateur ne
-   * peut pas pousser la balle d'un joueur). */
-  world.callbacks.playerCommand("p1", "/gr demo");
-  world.tick(80);
-  world.callbacks.playerCommand("p2", "/gr demo");
-  world.tick(80);
+  /* Both play: a spectator cannot push a player's ball. */
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.callbacks.playerCommand("p2", "/gr practice");
+  world.tick(10);
 
   const mobs = Array.from(world.state.mobs.keys());
-  assert.equal(mobs.length, 2, "il faut une balle par joueur");
+  assert.equal(mobs.length, 2, "one ball per player");
   const ballId = mobs[0];
-
-  /* La balle de Bob part au loin : la seule balle à portée sera celle d'Alice. */
   const otherId = mobs[1];
+  /* Bob's ball far away: the only ball in reach is Alice's. */
   world.api.setPosition(otherId, 400, 21, 400);
-  world.api.setPosition("p2", 0.5, 21, 0.5);
+  world.api.setPosition("p2", world.api.getPosition(ballId)[0], 21, world.api.getPosition(ballId)[2]);
   const before = world.text().length;
   world.callbacks.onPlayerClick("p2", false, 0, 0, 0, "Air", null);
   world.state.clock += 400;
   world.callbacks.onPlayerClickUp("p2");
 
   const said = world.text().slice(before);
-  assert.match(said, /Balle frappée par Bob/, "Alice n'a pas été prévenue");
-  assert.match(said, /\+1 coup/, "le coup n'a pas été compté à la propriétaire");
+  assert.match(said, /Your ball was hit by Bob/, "Alice was not told");
+  assert.match(said, /\+1 stroke/, "the stroke was not counted for the owner");
   world.callbacks.playerCommand("p1", "/gr status");
-  assert.match(world.text(), /1 coup/);
-  assert.ok(world.api.getPosition(ballId), "la balle d'Alice doit toujours exister");
+  assert.match(world.text(), /1 stroke/);
+  assert.ok(world.api.getPosition(ballId), "Alice's ball must still exist");
 });
 
-test("l'eau coûte un coup et renvoie la balle au dernier point sûr", () => {
+test("water costs a stroke and puts the ball back at the last safe spot", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
-  world.callbacks.playerCommand("p1", "/gr demo");
-  world.tick(80);
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(10);
 
   const ball = world.ballOf("p1");
   assert.ok(ball);
   const safe = ball.mob.pos.slice();
 
-  /* La balle est posée sur une flaque. */
   world.setBlock(ball.mob.pos[0], 20, ball.mob.pos[2] + 2, "Water");
   world.api.setPosition(ball.id, ball.mob.pos[0], 21, ball.mob.pos[2] + 2);
   world.tick(2);
 
-  assert.match(world.text(), /Balle tombée dans l'eau/, "la pénalité n'a pas été annoncée");
-  assert.match(world.text(), /\+1 coup/);
-  /* La balle est recréée (l'ancienne est supprimée) : on vérifie qu'une balle
-   * existe toujours et qu'elle est revenue près du dernier point sûr. */
+  assert.match(world.text(), /Ball lost in water/, "the penalty was not announced");
+  assert.match(world.text(), /\+1 stroke/);
   const respawned = world.ballOf("p1");
-  assert.ok(respawned, "la pénalité a supprimé la balle sans la replacer");
+  assert.ok(respawned, "the penalty removed the ball without replacing it");
   assert.ok(
     Math.abs(respawned.mob.pos[0] - safe[0]) < 2 && Math.abs(respawned.mob.pos[2] - safe[2]) < 2,
-    "la balle n'est pas revenue au dernier point sûr",
+    "the ball did not go back to the last safe spot",
   );
 });
 
-test("un clic sans balle à portée ne casse rien et le dit", () => {
+test("a click with no ball in reach breaks nothing and says so", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
-  world.callbacks.playerCommand("p1", "/gr demo");
-  world.tick(80);
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(10);
 
   const ball = world.ballOf("p1");
   world.api.setPosition("p1", 18.5, 21, 18.5);
@@ -380,62 +439,65 @@ test("un clic sans balle à portée ne casse rien et le dit", () => {
   world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
   world.state.clock += 500;
   world.callbacks.onPlayerClickUp("p1");
-  assert.match(world.text(), /Aucune balle à portée/);
+  assert.match(world.text(), /No ball in reach/);
 });
 
-test("construire une map en marchant, puis démarrer dessus", () => {
-  const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
-  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
-  world.callbacks.onPlayerJoin("p1");
+test("the ball spawn point is random, in a circle, and always in air", () => {
+  const hole = { tee: [0, 20, 0], hole: [20, 20, 20], par: 3 };
+  /* A column of stone up to y=22, then air: the ball must climb to 23. */
+  const stone = (x, y) => (y <= 22 ? "Stone" : "Air");
+  assert.deepEqual(firstAirCell([0, 21, 0], stone, 40), [0, 23, 0]);
 
-  world.callbacks.playerCommand("p1", "/gr new links Mon parcours");
-  world.callbacks.playerCommand("p1", "/gr use links");
-  world.callbacks.playerCommand("p1", "/gr tee"); /* debout sur [0,20,0] */
-  world.api.setPosition("p1", 10.5, 21, 10.5);
-  world.callbacks.playerCommand("p1", "/gr holepos"); /* [10,20,10] */
-  world.callbacks.playerCommand("p1", "/gr add 3");
-
-  assert.match(world.text(), /Trou 1 ajouté à links/);
-  world.callbacks.playerCommand("p1", "/gr dump");
-  assert.match(world.text(), /tee: \[0, 20, 0\]/);
-  assert.match(world.text(), /hole: \[10, 20, 10\]/);
-
-  /* Monter sur le bloc de départ lance la partie, sans commande. */
-  world.callbacks.onBlockStandStart("p1", 0, 20, 0, "Grass");
-  assert.match(world.text(), /Départ de « Mon parcours »/);
-  assert.match(world.text(), /Trou 1\/1/);
-  assert.equal(world.state.mobs.size, 1, "une balle doit être créée au départ");
+  const spawn = randomBallSpawn(hole, 3, () => 0.5);
+  assert.ok(spawn, "no spawn point");
+  assert.ok(Math.hypot(spawn[0] - 0.5, spawn[2] - 0.5) <= 3.05, "spawn outside the circle");
+  assert.deepEqual(randomBallSpawn(hole, 3, () => 0.5, (x, y) => (y <= 21 ? "Stone" : "Air"))[1], 22.6);
+  /* No free cell at all: fall back to the middle of the tee, never to null. */
+  assert.ok(randomBallSpawn(hole, 3, () => 0.5, () => "Stone"));
 });
 
-test("les commandes du propriétaire sont refusées aux autres", () => {
+test("the course table has the 14 holes and their pars", () => {
+  const main = COURSES.find((course) => course.id === "main");
+  assert.ok(main, "no main course");
+  assert.equal(main.holes.length, 14);
+  const par = main.holes.reduce((sum, hole) => sum + hole.par, 0);
+  assert.equal(par, 63);
+  for (const hole of main.holes) {
+    assert.equal(hole.tee.length, 3);
+    assert.equal(hole.hole.length, 3);
+    assert.ok(hole.par >= 3 && hole.par <= 7);
+  }
+});
+
+test("owner-only commands are refused to others", () => {
   const world = createWorld();
   world.api.ownerDbId = "db-owner";
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr set maxSpeed 99");
-  assert.match(world.text(), /réservée au propriétaire/);
-  world.callbacks.playerCommand("p1", "/gr demo");
-  assert.match(world.text(), /réservée au propriétaire/);
-  assert.equal(world.state.mobs.size, 0, "un non-propriétaire ne doit pas pouvoir bâtir");
+  assert.match(world.text(), /Only the world owner/);
+  world.callbacks.playerCommand("p1", "/gr autopar");
+  assert.match(world.text(), /Only the world owner/);
 });
 
-test("aucune erreur interne n'est journalisée pendant une partie", () => {
+test("no internal error is logged during a round", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
-  world.callbacks.playerCommand("p1", "/gr demo");
+  world.callbacks.playerCommand("p1", "/gr practice");
   world.tick(120);
   world.callbacks.playerCommand("p1", "/gr status");
   world.callbacks.playerCommand("p1", "/gr help");
   world.callbacks.playerCommand("p1", "/gr settings");
   world.callbacks.playerCommand("p1", "/gr maps");
   world.callbacks.playerCommand("p1", "/gr pos");
+  world.callbacks.playerCommand("p1", "/gr autopar");
+  world.tick(20);
   world.callbacks.playerCommand("p1", "/gr stop");
   world.tick(20);
 
-  const errors = world.state.messages.filter((message) => /\[log\]|Error|undefined/.test(message));
-  assert.deepEqual(errors, [], "erreurs en jeu :\n" + errors.join("\n"));
+  const errors = world.state.messages.filter((message) => /\[log\]|Error|undefined|\[object Object\]/.test(message));
+  assert.deepEqual(errors, [], "in-game errors:\n" + errors.join("\n"));
 });

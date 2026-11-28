@@ -9,6 +9,7 @@
  */
 
 import { powerFromHold } from "../core/swing.js";
+import { text } from "../utils/text.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
@@ -50,13 +51,13 @@ export function release(playerId, nowMs) {
 
   const target = session.nearestBall(playerId);
   if (!target) {
-    hud.plainError(playerId, "Aucune balle à portée : approche-toi de ta balle (ou de celle d'un adversaire).");
-    return { ok: false, reason: "hors de portée" };
+    hud.plainError(playerId, [text("No ball in reach: walk to your ball (or to an opponent's).", hud.COLOURS.bad)]);
+    return { ok: false, reason: "out of reach" };
   }
 
   const result = session.strike(playerId, target, power, nowMs);
   if (!result.ok && result.reason) {
-    hud.plainError(playerId, result.reason + ".");
+    hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
   }
   return { ok: result.ok, reason: result.reason, power };
 }

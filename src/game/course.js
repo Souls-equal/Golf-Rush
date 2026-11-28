@@ -49,6 +49,53 @@ export function holeCentre(hole) {
   return [hole.hole[0] + 0.5, hole.hole[1] + 0.5, hole.hole[2] + 0.5];
 }
 
+/**
+ * Where the ball appears at the start of a hole: a random point in a circle
+ * around the tee, the spot the players are teleported to.
+ *
+ * Two rules, both asked for by the course owner:
+ *   1. the point is anywhere in the circle (uniform over the disc, not the
+ *      circumference: `sqrt(random)` keeps the density even);
+ *   2. the cell must be air. If it is not — a wall, a bush, a step — go up one
+ *      block at a time until it is. So a ball never appears inside the ground,
+ *      and never silently at a fixed spot either.
+ *
+ * If nothing is free within `maxRise` (a very deep hole in the build), the
+ * ball falls back to the middle of the tee: a worse spot, but a playable one.
+ *
+ * @param {object} hole
+ * @param {number} radius
+ * @param {function} [rng] random source, for tests
+ * @param {function} [blockAt] block reader, for tests
+ * @returns {number[]|null} ball centre
+ */
+export function randomBallSpawn(hole, radius, rng, blockAt) {
+  if (!validHole(hole)) return null;
+  const random = typeof rng === "function" ? rng : Math.random;
+  const read = typeof blockAt === "function" ? blockAt : function (x, y, z) {
+    return blockName(x, y, z);
+  };
+  const centreX = hole.tee[0] + 0.5;
+  const centreZ = hole.tee[2] + 0.5;
+  /* The cell the player stands in, just above the tee block. */
+  const startY = Math.floor(hole.tee[1]) + 1;
+
+  const span = Math.max(0, Number(radius) || 0);
+  if (span <= 0) {
+    const cell = firstAirCell([centreX, startY, centreZ], read, 40) || [Math.floor(centreX), startY, Math.floor(centreZ)];
+    return [cell[0] + 0.5, cell[1] + 0.6, cell[2] + 0.5];
+  }
+
+  const angle = random() * Math.PI * 2;
+  const distance = Math.sqrt(random()) * span;
+  const x = centreX + Math.cos(angle) * distance;
+  const z = centreZ + Math.sin(angle) * distance;
+
+  const cell = firstAirCell([x, startY, z], read, 40);
+  if (!cell) return ballSpawn(hole);
+  return [cell[0] + 0.5, cell[1] + 0.6, cell[2] + 0.5];
+}
+
 /** Nom du bloc à une case, ou null si le chunk n'est pas chargé. */
 export function blockName(x, y, z) {
   try {
@@ -76,6 +123,37 @@ export function standingBlock(playerId) {
   return [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
 }
 
+/**
+ * First air cell going up from a cell (`+1` in Y each time).
+ *
+ * `blockAt(x, y, z)` is injected so this stays testable without a world: the
+ * course module is the only place that knows the world exists. A cell counts
+ * as free when the engine answers `"Air"` (or when the chunk is not loaded and
+ * answers `null` — a ball in an unloaded chunk is moved anyway, and refusing to
+ * spawn there would be worse).
+ *
+ * @returns {number[]|null} the cell `[x, y, z]`, or null if nothing is free
+ *   within `maxRise` blocks.
+ */
+export function firstAirCell(cell, blockAt, maxRise) {
+  if (!cell || typeof blockAt !== "function") return null;
+  const limit = Math.max(1, Math.round(Number(maxRise) || 40));
+  const x = Math.floor(cell[0]);
+  const z = Math.floor(cell[2]);
+  const startY = Math.floor(cell[1]);
+  for (let dy = 0; dy < limit; dy++) {
+    const y = startY + dy;
+    let name = null;
+    try {
+      name = blockAt(x, y, z);
+    } catch (_) {
+      name = null;
+    }
+    if (name === null || name === undefined || name === "Air") return [x, y, z];
+  }
+  return null;
+}
+
 /** Bloc sous la balle, en un seul `getBlock` (le centre de la balle est à
  * ~0.2 au-dessus de la surface, donc 0.4 plus bas tombe dans le sol). */
 export function groundUnder(pos) {
@@ -88,6 +166,12 @@ export function distanceToHole(pos, hole) {
   const centre = holeCentre(hole);
   if (!pos || !centre) return 0;
   return distanceXZ(pos, centre);
+}
+
+/** Distance horizontale tee → hole d'un trou, en blocs. */
+export function holeDistance(hole) {
+  if (!validHole(hole)) return 0;
+  return distanceXZ(teeSpawn(hole), holeCentre(hole));
 }
 
 /**

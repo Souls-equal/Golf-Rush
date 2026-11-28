@@ -54,10 +54,18 @@ export function sayAll(parts) {
   }
 }
 
+/** Normalise en tableau de morceaux : un morceau seul est accepté, une
+ * chaîne aussi. Sans ça, `info(playerId, text("…"))` affichait
+ * « [object Object] » — un objet `{str, style}` n'est pas une chaîne. */
+function asParts(parts, fallbackColour) {
+  if (Array.isArray(parts)) return parts;
+  if (parts && typeof parts === "object" && typeof parts.str === "string") return [parts];
+  return [text(parts, fallbackColour)];
+}
+
 /** Préfixe `Golf Rush ·` puis les morceaux donnés. */
 export function line(parts) {
-  const list = Array.isArray(parts) ? parts : [text(parts, C.info)];
-  return [bold("[Golf Rush] ", C.title)].concat(list);
+  return [bold("[Golf Rush] ", C.title)].concat(asParts(parts, C.info));
 }
 
 /** Message d'information pour un joueur, préfixé. */
@@ -66,11 +74,9 @@ export function info(playerId, parts) {
 }
 
 export function warn(playerId, parts) {
-  const list = Array.isArray(parts) ? parts : [text(parts, C.warn)];
-  return say(playerId, line([text("⚠ ", C.warn)].concat(list)));
+  return say(playerId, line([text("⚠ ", C.warn)].concat(asParts(parts, C.warn))));
 }
 
 export function error(playerId, parts) {
-  const list = Array.isArray(parts) ? parts : [text(parts, C.bad)];
-  return say(playerId, line([text("✖ ", C.bad)].concat(list)));
+  return say(playerId, line([text("✖ ", C.bad)].concat(asParts(parts, C.bad))));
 }
