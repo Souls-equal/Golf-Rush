@@ -37,12 +37,45 @@ sur le bloc de départ du trou 1 et la course commence.
 
 | Geste | Effet |
 | --- | --- |
+| **Tenir un club** | obligatoire pour armer un coup : sans item de club en main, le clic ne charge rien |
+| **Être près de sa balle** | obligatoire aussi : on ne charge que debout à `hitRange` (5 blocs) de **sa** balle |
 | **Clic gauche maintenu** | charge la puissance (une barre se remplit au milieu de l'écran) |
-| **Relâcher** | frappe la balle la plus proche, dans la direction de la caméra |
+| **Relâcher** | frappe la balle la plus proche, dans la direction de la caméra, avec le club tenu |
 | Viser vers le haut / le bas | change la hauteur de l'arc (vers le bas = putt à plat) |
-| S'approcher d'une autre balle | permet de la frapper aussi (le coup compte pour son propriétaire) |
 | Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
 | Finir le parcours | une flèche d'écran pointe vers le tee du parcours suivant |
+
+## Les clubs
+
+Un club est un **item Bloxd tenu en main** : c'est lui qui décide de la
+puissance, de l'arc et de la précision du coup.
+
+| Club | Item à tenir | Comportement |
+| --- | --- | --- |
+| **Putter** | `Iron Hoe` | court, très plat, **aucune dispersion** : la balle roule |
+| **Iron** | `Iron Hammer` | l'équilibre : bonne distance, visée serrée |
+| **Driver** | `Homing Beacon` | 120 % de puissance, arc large, **5° de dispersion** |
+| **Wedge** | `Wrench` | arc très haut, courte distance, retombe vite |
+
+```
+/gr clubs          ← la liste, l'item et ce que fait chaque club
+/gr clubs give     ← reçoit les clubs manquants (api.giveItem)
+```
+
+Les quatre clubs sont aussi **donnés automatiquement** à l'arrivée (20 ticks
+après le join) s'ils manquent dans l'inventaire — via `api.findItem`, pour ne
+pas empiler les doublons à chaque reconnexion.
+
+Deux règles, vérifiées côté code :
+
+1. **pas de club en main → pas de charge** (message d'aide, au plus une fois
+   toutes les 4 s pour ne pas noyer le chat) ;
+2. **pas près de sa balle → pas de charge** ; si le joueur s'éloigne pendant la
+   charge, le coup est annulé au relâchement et **aucun coup n'est compté**.
+
+Frapper la balle d'un adversaire reste possible, mais seulement depuis sa
+propre balle : c'est la balle la plus proche dans le rayon de frappe qui prend
+le coup (et le score va à son propriétaire).
 
 **Aucun téléport après un coup** : se déplacer vite jusqu'à sa balle fait
 partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
@@ -58,6 +91,7 @@ du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 | `/gr stop` · `/gr again` | abandonner · rejouer |
 | `/gr status` | trou, coups, distance au trou, chrono |
 | `/gr ball` | ramener sa balle à ses pieds (+1 coup) |
+| `/gr clubs` | les quatre clubs, leur item, et `give` pour les recevoir |
 | `/gr top` · `/gr pb` | classement de la session · records personnels |
 | `/gr practice` | mode entraînement : rien n'est construit, rien n'est compté |
 

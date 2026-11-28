@@ -61,6 +61,68 @@ export const PLAYER_COLOURS = [
 ];
 
 /* ------------------------------------------------------------------ *
+ * Clubs
+ * ------------------------------------------------------------------ *
+ * A club is a real Bloxd item the player must HOLD: no item in hand, no swing.
+ * That is the whole point of the system — you pick the club before the shot,
+ * and the club decides the speed, the arc and how straight it goes.
+ *
+ *   item       the Bloxd item that counts as this club (exact name, see
+ *              ITEM_NAMES.txt in Bloxdy/code-api). One item name = one club.
+ *   speed      multiplier on `maxSpeed` of the tuning
+ *   loftAdd    added to `baseLoft` (negative = flatter, positive = higher arc)
+ *   scatter    maximum aim error, in degrees, applied to the horizontal
+ *              direction (0 = perfectly straight)
+ *
+ * The numbers are chosen so each club has a clear job:
+ *   Putter   ~2°   of arc, 30% power -> rolls, never flies
+ *   Iron     17°   of arc, 90% power -> the all-rounder
+ *   Driver   20°   of arc, 120% power, 5° of scatter -> long and loose
+ *   Wedge    46°   of arc, 62% power -> high, drops steeply, clears walls
+ */
+export const CLUBS = [
+  {
+    id: "putter",
+    name: "Putter",
+    item: "Iron Hoe",
+    description: "Short, flat and dead straight: the ball rolls along the ground. For the last few blocks.",
+    speed: 0.3,
+    loftAdd: -0.28,
+    scatter: 0,
+  },
+  {
+    id: "iron",
+    name: "Iron",
+    item: "Iron Hammer",
+    description: "The all-rounder: good distance, tight aim. The club you will use most.",
+    speed: 0.9,
+    loftAdd: 0,
+    scatter: 1.2,
+  },
+  {
+    id: "driver",
+    name: "Driver",
+    item: "Homing Beacon",
+    description: "Maximum power and a wide arc, but a loose aim. For the long par 5s — and a long walk if you miss.",
+    speed: 1.2,
+    loftAdd: 0.05,
+    scatter: 5,
+  },
+  {
+    id: "wedge",
+    name: "Wedge",
+    item: "Wrench",
+    description: "A steep, high arc: clears a wall and drops fast. Short shots with almost no roll.",
+    speed: 0.62,
+    loftAdd: 0.42,
+    scatter: 2,
+  },
+];
+
+/* Club used by code that has no player to ask (defensive default). */
+export const DEFAULT_CLUB = "iron";
+
+/* ------------------------------------------------------------------ *
  * Game tuning (defaults)
  * ------------------------------------------------------------------ *
  * Every key can be changed in game with `/gr set <key> <value>`.

@@ -79,3 +79,51 @@ export function speedOf(velocity) {
   const z = Number(velocity[2]) || 0;
   return Math.sqrt(x * x + y * y + z * z);
 }
+
+/**
+ * Le réglage de frappe d'un club : une copie de `tuning` où `maxSpeed` est
+ * multiplié par la puissance du club et `baseLoft` décalé de son arc.
+ *
+ * Pur, et c'est voulu : la différence entre un putter et un wedge se lit dans
+ * un test, sans monde Bloxd.
+ *
+ * @param {object} tuning réglages du jeu
+ * @param {{speed?:number, loftAdd?:number}|null} club
+ * @returns {{chargeMs:number, minPower:number, maxSpeed:number, baseLoft:number, aimLoft:number}}
+ */
+export function clubTuning(tuning, club) {
+  const base = tuning || {};
+  const speedFactor = club && Number.isFinite(club.speed) ? club.speed : 1;
+  const loftAdd = club && Number.isFinite(club.loftAdd) ? club.loftAdd : 0;
+  return {
+    chargeMs: Number(base.chargeMs) || 1,
+    minPower: clamp(Number(base.minPower) || 0, 0, 1),
+    maxSpeed: Math.max(0, Number(base.maxSpeed) || 0) * Math.max(0, speedFactor),
+    /* Le putter descend jusqu'au minimum de `launchVelocity` (0.02) : la balle
+     * part à plat et roule, elle ne s'envole pas. */
+    baseLoft: clamp((Number(base.baseLoft) || 0) + loftAdd, 0.02, 0.95),
+    aimLoft: Number(base.aimLoft) || 0,
+  };
+}
+
+/**
+ * Erreur de visée d'un club : rotation horizontale de `dir` d'un angle tiré
+ * dans `[-maxDegrees, +maxDegrees]`.
+ *
+ * `maxDegrees = 0` rend la direction inchangée, exactement : c'est le putter.
+ *
+ * @param {number[]} dir direction visée
+ * @param {number} maxDegrees dispersion maximale, en degrés
+ * @param {function} [rng] source d'aléa (tests)
+ * @returns {number[]} direction de norme 1
+ */
+export function applyScatter(dir, maxDegrees, rng) {
+  const aim = normalize3(Array.isArray(dir) ? dir : [0, 0, 1]);
+  const limit = Math.max(0, Number(maxDegrees) || 0);
+  if (limit === 0) return aim;
+  const random = typeof rng === "function" ? rng : Math.random;
+  const radians = ((((random() * 2 - 1) * limit) * Math.PI) / 180);
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return [aim[0] * cos + aim[2] * sin, aim[1], -aim[0] * sin + aim[2] * cos];
+}

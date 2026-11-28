@@ -17,12 +17,13 @@
 
 import { TERRAIN } from "../config.js";
 import { addPenalty, addStroke, advanceHole, completeHole, createRound, currentHole, holeCount, totals } from "../core/round.js";
-import { launchVelocity, speedOf } from "../core/swing.js";
+import { applyScatter, clubTuning, launchVelocity, speedOf } from "../core/swing.js";
 import { materialOf, reactToTerrain } from "../core/terrain.js";
 import { clamp, distance3, distanceXZ, formatDuration } from "../utils/math.js";
 import { say as sayChat, text as chatText } from "../utils/text.js";
 import { afterTicks } from "../utils/scheduler.js";
 import * as balls from "./ball.js";
+import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as identity from "./identity.js";
@@ -244,6 +245,35 @@ function spawnBall(session) {
  * ------------------------------------------------------------------ */
 
 /**
+ * La balle DU JOUEUR, si elle est à portée de frappe.
+ *
+ * C'est la porte du coup : on ne charge que debout près de sa propre balle.
+ * Frapper la balle d'un adversaire reste possible (`nearestBall`), mais
+ * seulement depuis sa balle — c'est ce qui oblige à courir après son coup au
+ * lieu de taper celle du voisin depuis l'autre bout du green.
+ *
+ * @returns {{ballId:string, distance:number}|null}
+ */
+export function ownBallInReach(playerId) {
+  const session = sessions.get(playerId);
+  if (!session || session.state !== "playing" || !session.ballId) return null;
+  if (!balls.exists(session.ballId)) return null;
+  let playerPos = null;
+  let ballPos = null;
+  try {
+    playerPos = api.getPosition(playerId);
+    ballPos = api.getPosition(session.ballId);
+  } catch (_) {
+    return null;
+  }
+  if (!playerPos || !ballPos) return null;
+  const range = Math.max(1, Number(settings().hitRange) || 5);
+  const distance = distance3(playerPos, ballPos);
+  if (distance > range) return null;
+  return { ballId: session.ballId, distance };
+}
+
+/**
  * La balle la plus proche que ce joueur peut frapper.
  * Le sien compte, mais aussi celui des autres : c'est la règle du jeu — on
  * peut envoyer la balle d'un adversaire au fond d'un bunker.
@@ -285,8 +315,9 @@ export function nearestBall(playerId) {
  * Le coup est compté au PROPRIÉTAIRE de la balle, même si c'est un adversaire
  * qui l'a poussée : c'est sa balle, c'est son score.
  */
-export function strike(playerId, target, power, nowMs) {
+export function strike(playerId, target, power, nowMs, club) {
   if (!target) return { ok: false, reason: "no ball in reach" };
+  const chosen = club || clubs.byId(null);
   const session = target.session;
   if (!session || session.state !== "playing") return { ok: false, reason: "that ball is not in play" };
 
@@ -309,7 +340,11 @@ export function strike(playerId, target, power, nowMs) {
   }
   if (!dir) return { ok: false, reason: "aim unavailable" };
 
-  const shot = launchVelocity(dir, clamp(power, 0, 1), settings());
+  /* Le club décide de tout : vitesse, arc, et dispersion. `clubTuning` part
+   * des réglages du monde pour qu'un `/gr set maxSpeed` reste global. */
+  const tuning = clubTuning(settings(), chosen);
+  const aim = applyScatter(dir, chosen ? chosen.scatter : 0);
+  const shot = launchVelocity(aim, clamp(power, 0, 1), tuning);
   try {
     api.setVelocity(target.ballId, shot.vx, shot.vy, shot.vz);
   } catch (error) {
@@ -336,7 +371,7 @@ export function strike(playerId, target, power, nowMs) {
   hud.sound(playerId, "hit1", 1, 1.1);
   if (session.playerId !== playerId) {
     /* Coup sur la balle d'un autre : les deux joueurs doivent le savoir. */
-    hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole));
+    hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole), chosen && chosen.name);
     sayChat(session.playerId, [
       chatText("Your ball was hit by " + playerName(playerId) + " ", "#ffaa33"),
       chatText("· +1 stroke (" + session.round.current + ")", "#bbbbbb"),
@@ -344,7 +379,7 @@ export function strike(playerId, target, power, nowMs) {
     refreshArrow(session);
     hud.sound(session.playerId, "beep", 0.6, 1.6);
   } else {
-    hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole));
+    hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole), chosen && chosen.name);
   }
 
   return { ok: true, session, shot };
@@ -682,9 +717,12 @@ export function describe(playerId, nowMs) {
     } catch (_) {}
   }
   const sum = totals(session.round, session.course, nowMs);
+  const club = clubs.held(playerId);
   return {
     course: session.course.name,
     tutorial: !!session.tutorial,
+    club: club ? club.name : null,
+    clubItem: club ? club.item : null,
     holeIndex: session.round.holeIndex,
     holeCount: holeCount(session.course),
     strokes: session.round.current,
