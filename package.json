@@ -1,0 +1,16 @@
+{
+  "name": "golf-rush",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Golf Rush — jeu de golf multijoueur pour Bloxd.io (sources lisibles, bundle World Code)",
+  "scripts": {
+    "build": "node tools/build-world-code.mjs",
+    "watch": "node tools/build-world-code.mjs --watch",
+    "check": "node tools/build-world-code.mjs --check && for f in $(find src -name '*.js'); do node --check $f || exit 1; done",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.2"
+  }
+}

@@ -1,0 +1,181 @@
+# Architecture — Golf Rush
+
+Ce document décrit ce qui existe, pas ce qui est prévu. Toute divergence entre
+ce texte et le code est un défaut du texte.
+
+---
+
+## 1. L'idée en une phrase
+
+Chaque joueur reçoit **un mob physique** comme balle ; le coup est une
+**vitesse** calculée à partir d'un temps de maintien et de la direction de la
+caméra ; le terrain est lu bloc par bloc et corrige la vitesse ; le trou est un
+bloc marqué, détecté par distance et par vitesse.
+
+## 2. Pourquoi un mob
+
+| Objet Bloxd | Roule | Reçoit une impulsion | S'arrête seul | Visible par tous |
+| --- | --- | --- | --- | --- |
+| Mesh entity | non | non | — | oui |
+| Item au sol | non | non | — | oui |
+| **Mob `NPC`** | **oui** | **oui** | **oui** | **oui** |
+
+Un mob a un corps physique : il tombe, roule, rebondit contre les blocs et
+finit par s'arrêter. C'est exactement une balle. Le code lui coupe l'IA
+(`setMobAiState(id, "disabled")`), réduit son échelle (`setLifeformScale`),
+remplace sa tête par un bloc (`updateEntityNodeMeshAttachment` sur `HeadMesh`)
+et le rend traversable par les entités (`physicsOpts.collidesEntities:false`)
+pour que deux balles ne se bloquent jamais.
+
+Le clic ne doit pas la pousser : `setTargetedPlayerSettingForEveryone(ball,
+"canAttack", false)` la retire des cibles d'attaque, et `onPlayerDamagingMob`
+répond `"preventDamage"` en second rideau.
+
+## 3. Le coup, en trois temps
+
+```
+onPlayerClick ──► initiateMiddleScreenBar(joueur, chargeMs, false)
+                  (barre pleine au bout de chargeMs)
+onPlayerClickUp ─► puissance = minPower + (1-minPower)·(durée/chargeMs)
+                   vitesse   = launchVelocity(dirCaméra, puissance)
+                   setVelocity(balle, vx, vy, vz)
+```
+
+`launchVelocity` (`src/core/swing.js`) sépare les deux choses que le joueur
+contrôle :
+
+- **la puissance** (temps de maintien) donne la **norme** de la vitesse ;
+- **la visée** (caméra) donne la **direction** ; l'inclinaison verticale donne
+  l'angle de l'arc, borné entre ~1° et ~72°, avec un minimum de loft pour qu'une
+  balle ne parte jamais rase-mottes par accident.
+
+Aucune trace de `api` dans `swing.js` : la trajectoire se teste sans monde.
+
+## 4. Le terrain
+
+À chaque tick, pour une balle qui bouge :
+
+1. `groundUnder(pos)` lit **un seul** bloc (`pos.y - 0.4`, le centre de la balle
+   est à ~0.2 au-dessus de la surface) ;
+2. `materialOf(bloc)` trouve l'entrée de `TERRAIN` — un bloc inconnu tombe sur
+   `default` ;
+3. `reactToTerrain` renvoie une vitesse corrigée :
+   - **sable** : `drag` par tick (freinage supplémentaire) ;
+   - **glace** : si le moteur a ralenti la balle, la vitesse de croisière lui est
+     rendue, diminuée de `iceGlide` par tick — la glace compense, elle ne gagne
+     jamais ;
+   - **slime** : impulsion verticale, une seule fois (pas de rebond infini) ;
+   - **eau / lave** : `hazard`, traité comme une pénalité ;
+4. `setVelocity` seulement si la réaction a changé quelque chose.
+
+**Pourquoi corriger la vitesse nous-mêmes** : le moteur applique la même
+friction à tous les blocs. Un bunker et une plaque de glace n'existent donc que
+si le code ajuste la vitesse. Les facteurs sont volontairement doux pour ne
+jamais lutter visiblement contre le moteur.
+
+Coût : un `getBlock` par balle en mouvement et par tick. Une balle arrêtée ne
+coûte rien : le tick sort avant la lecture.
+
+## 5. Les états d'une session
+
+```
+start ─► playing ──(balle dans le trou)──► sinking ──(34 ticks)──► playing (trou suivant)
+              │                                   └────────────────► finished
+              └─(plus de balle / joueur parti)──► stopped
+```
+
+- `playing` : la balle est suivie, les coups comptent.
+- `sinking` : le trou est validé ; la balle est posée au fond pour être vue, le
+  trou suivant n'arrive pas dans le même tick (sinon on ne voit jamais la balle
+  tomber).
+- `finished` : score final, record personnel, classement ; la balle est
+  supprimée, le joueur reste où il est.
+- `stopped` : plus de balle, plus de tick.
+
+Chaque session porte **deux jetons** : `token` (la partie) et `holeToken` (le
+trou). Les rappels différés (`afterTicks`) comparent le bon jeton avant d'agir,
+ce qui évite qu'un trou suivant hérite d'un rappel du précédent. Un test de bout
+en bout couvre précisément ce cas, qui était un bug.
+
+## 6. Score, temps, classement
+
+`src/core/round.js` est un carnet de score pur :
+
+- `strokes` = trous **terminés**, `current` = trou en cours → un trou ne peut
+  pas être compté deux fois (`closed` mémorise le dernier trou clôturé) ;
+- `totals()` rend coups, par, écart au par, temps ;
+- `rank()` trie **au temps d'abord** (c'est une course), aux coups ensuite.
+
+Le chrono part au premier départ (`start`) et s'arrête à la fin du dernier trou.
+Le record personnel est stocké par joueur et par map (`golfrush.pb.v1.<map>`),
+au format `temps|coups|nom`.
+
+## 7. Joueurs entre eux
+
+- Les dégâts entre joueurs sont annulés (`preventDamage`), la mort est empêchée
+  (`preventDeath` + soin remis à 20) : personne ne meurt dans un golf.
+- N'importe quel joueur **en partie** peut frapper la balle d'un autre s'il est
+  à portée : le coup est compté au **propriétaire** de la balle, et les deux
+  joueurs sont prévenus.
+- Un spectateur (sans partie en cours) ne peut pas charger : seul un joueur
+  actif frappe.
+- Les blocs sont protégés (`onPlayerAttemptChangeBlock` → `preventChange`) pour
+  tout le monde **sauf le propriétaire**, qui doit pouvoir construire.
+
+## 8. Mémoire du monde
+
+| Quoi | Où | Clé |
+| --- | --- | --- |
+| Réglages (`/gr set`) | base du lobby | `golfrush.tuning.v1` |
+| Maps (`/gr new`, `/gr add`) | base du lobby | `golfrush.courses.v1` |
+| Records | base du joueur | `golfrush.pb.v1.<map>` |
+| Classement de session | mémoire | — (vidé au redémarrage) |
+
+Une valeur absente ou corrompue ne bloque jamais le démarrage : `store.load()`
+retombe sur `src/config.js`.
+
+## 9. Structure
+
+```
+src/config.js            réglages, matériaux, maps — le seul fichier à éditer
+src/core/swing.js        puissance + trajectoire   (pur)
+src/core/terrain.js      réaction des blocs        (pur)
+src/core/round.js        carnet de score           (pur)
+src/game/ball.js         spawn, habillage, propriété des mobs
+src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
+src/game/charge.js       clic maintenu → puissance
+src/game/course.js       géométrie des blocs, positions sûres
+src/game/demo.js         terrain d'essai (écrit des blocs)
+src/game/hud.js          chat, sons, barre, carte de score
+src/game/store.js        base du lobby, records, classement
+src/game/commands.js     /gr …
+src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
+src/utils/               scheduler en ticks, maths, texte
+```
+
+## 10. Tests
+
+- `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
+  `scheduler.test.js` : logique pure, sans `api`.
+- `tests/world.test.js` (7 cas) : charge **le bundle généré** dans un contexte `vm`
+  avec une fausse `api` et une horloge contrôlée, puis joue un trou complet
+  (join → `/gr demo` → charge → coup → trou → fin), une frappe sur la balle
+  d'un autre joueur, une pénalité d'eau, la construction d'une map en marchant
+  puis le départ automatique sur la plaque, et vérifie qu'aucune erreur interne
+  n'est journalisée. C'est le test qui attrape les erreurs d'API.
+
+Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
+`setVelocity` sur un mob, la friction réelle, la portée réelle du clic. D'où la
+boucle `/gr set` décrite dans le README.
+
+## 11. Limites connues
+
+- **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
+  spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
+- **Un seul type de balle** : tous les joueurs partagent le même modèle de mob,
+  seule la couleur de laine change.
+- **Pas de sauvegarde de partie en cours** : quitter le lobby abandonne la
+  partie (la balle est supprimée).
+- **`protectBlocks` protège tout le monde sauf le propriétaire** : un
+  constructeur non propriétaire doit passer par `/gr set protectBlocks false`.
+- **512 000 caractères** de World Code : le bundle actuel fait ~50 000.
