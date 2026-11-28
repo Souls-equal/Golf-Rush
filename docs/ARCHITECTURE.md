@@ -137,6 +137,15 @@ au format `temps|coups|nom`.
 - Rien dans le jeu n'écrit de bloc : même le mode entraînement (`/gr practice`)
   se contente du sol existant. Un tutoriel qui pose une plateforme au milieu
   d'un fairway est un tutoriel qui détruit la map.
+- **Aucun téléport après un coup.** `onRest` ne fait que constater l'arrêt : le
+  joueur rejoint sa balle à pied, c'est une règle du jeu (un coup trop long se
+  paie). Les seuls `setPosition` du joueur sont le départ d'un trou et le
+  sauvetage d'une chute hors du monde.
+- **Fin de parcours** : `setDirectionArrow(joueur, "golfrush.next", tee, nom,
+  true, { color })` pose un chevron HUD (persistant côté client) vers le tee du
+  parcours suivant (`store.nextCourseAfter`, en boucle). Il est effacé par
+  `clearDirectionArrow` au départ du trou suivant et en quittant la partie ;
+  sans cette API, repli sur `groundArrowPath`.
 
 ## 8. Mémoire du monde
 
@@ -174,14 +183,16 @@ src/utils/               scheduler en ticks, maths, texte
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/world.test.js` (10 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (12 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que
   `/gr practice` **n'écrit aucun bloc**, joue un trou complet (construction en
   marchant → départ sur la plaque → charge → coup → trou → fin), une frappe sur
   la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
-  dans l'air, et qu'aucune erreur interne n'est journalisée. C'est le test qui
-  attrape les erreurs d'API.
+  dans l'air, qu'un coup ne téléporte **jamais** le joueur, que la fin de
+  parcours pose une flèche HUD vers le tee suivant (effacée au départ suivant),
+  et qu'aucune erreur interne n'est journalisée. C'est le test qui attrape les
+  erreurs d'API.
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic. D'où la

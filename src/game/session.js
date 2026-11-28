@@ -115,6 +115,7 @@ export function stop(playerId) {
   if (session.ballId) balls.despawn(session.ballId);
   session.ballId = null;
   hud.clearGroundArrow(playerId);
+  hud.clearDirectionArrow(playerId, hud.NEXT_ARROW_ID);
   return true;
 }
 
@@ -139,6 +140,9 @@ function placeOnHole(session, nowMs) {
   }
 
   session.round.holeStartedMs = nowMs;
+  /* The end-of-course arrow persists on the client until cleared: a player
+   * who starts again must not keep a chevron pointing at the old tee. */
+  hud.clearDirectionArrow(session.playerId, hud.NEXT_ARROW_ID);
   session.restTicks = 0;
   session.cruise = 0;
   session.moving = false;
@@ -488,23 +492,10 @@ function onRest(session, pos, hole, nowMs) {
     else hud.ballResting(session.playerId, session.round.current, course.distanceToHole(pos, hole), hole && hole.par);
   }
 
-  /* Suivre la balle : sans ça, un trou de 200 blocs oblige à marcher plus
-   * longtemps qu'à viser. `autoFollowDistance: 0` rend la marche obligatoire. */
-  const follow = Number(settings().autoFollowDistance) || 0;
-  if (follow <= 0) return;
-  let playerPos = null;
-  try {
-    playerPos = api.getPosition(session.playerId);
-  } catch (_) {}
-  if (!playerPos) return;
-  if (distanceXZ(playerPos, pos) < follow) return;
-
-  const stand = course.safeStand(pos);
-  if (!stand) return;
-  try {
-    api.setPosition(session.playerId, stand[0], stand[1] + 1, stand[2]);
-    hud.sound(session.playerId, "cloth2", 0.5, 1.4);
-  } catch (_) {}
+  /* Et on ne téléporte PAS le joueur. Rejoindre sa balle à pied est une
+   * partie du jeu : c'est ce qui fait qu'un coup trop long se paie, et ce qui
+   * permet de gêner un adversaire en lui coupant la route. Le joueur sait où
+   * aller : sa flèche au sol suit la balle. */
 }
 
 /**
@@ -649,6 +640,21 @@ function finish(session) {
 
   hud.finished(session.playerId, session.round, session.course, sum, best);
   hud.finishAnnounce(name, session.course.name, sum, best, identity.colourOf(session.playerId));
+
+  /* Where to go now that the round is over: the next course in the list (the
+   * same one when there is only one), pointed at by a HUD arrow. Walking back
+   * is the player's job — the game never teleports them after a shot. */
+  const next = store.nextCourseAfter(session.course.id);
+  const nextHole = next && next.holes && next.holes[0];
+  const tee = nextHole ? course.teeSpawn(nextHole) : null;
+  if (tee) {
+    let playerPos = null;
+    try {
+      playerPos = api.getPosition(session.playerId);
+    } catch (_) {}
+    const away = playerPos ? distanceXZ(playerPos, tee) : 0;
+    hud.nextDestination(session.playerId, next, tee, away, identity.colourOf(session.playerId));
+  }
 }
 
 /* ------------------------------------------------------------------ *

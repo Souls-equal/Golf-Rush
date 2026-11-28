@@ -98,6 +98,48 @@ export function clearGroundArrow(playerId) {
 }
 
 /* ------------------------------------------------------------------ *
+ * HUD direction arrow (`setDirectionArrow`)
+ * ------------------------------------------------------------------ */
+
+/* One id per purpose: the engine updates an arrow in place when the same id is
+ * reused, so this constant is what keeps the arrow from stacking up. */
+export const NEXT_ARROW_ID = "golfrush.next";
+
+/**
+ * A chevron at the edge of the screen pointing at a world position, with an
+ * optional label and distance. It is a HUD element, not a world marker: only
+ * that player sees it.
+ *
+ * `api.setDirectionArrow(playerId, id, position, text, showDistance, style)`
+ */
+export function directionArrow(playerId, id, target, label, colour, showDistance) {
+  if (!playerId || !target) return false;
+  const position = [target[0], target[1], target[2]];
+  const style = colour ? { color: colour } : null;
+  try {
+    if (typeof api.setDirectionArrow === "function") {
+      api.setDirectionArrow(playerId, id, position, label === undefined ? null : label, showDistance !== false, style);
+      return true;
+    }
+  } catch (_) {}
+  /* Older engine without the HUD arrow: fall back to the ground chevron, so
+   * the player is never left without a direction. */
+  return groundArrow(playerId, colour, position);
+}
+
+/** Clear one arrow (`id`) or all of them (`null`). */
+export function clearDirectionArrow(playerId, id) {
+  if (!playerId) return false;
+  try {
+    if (typeof api.clearDirectionArrow === "function") {
+      api.clearDirectionArrow(playerId, id === undefined ? null : id);
+      return true;
+    }
+  } catch (_) {}
+  return clearGroundArrow(playerId);
+}
+
+/* ------------------------------------------------------------------ *
  * Game messages
  * ------------------------------------------------------------------ */
 
@@ -231,6 +273,20 @@ export function finished(playerId, round, course, totals, personalBest) {
     say(playerId, [text("Personal best: " + formatDuration(personalBest.best.timeMs) + " · " + personalBest.best.strokes + " strokes", COLOURS.info)]);
   }
   sound(playerId, "trumpetFlare", 1, 1);
+}
+
+/**
+ * End of the course: tell the player where to go next, and point a HUD arrow
+ * at it. The arrow persists (the engine keeps it until cleared), which is
+ * exactly what we want — a finished player must not have to guess where the
+ * next tee is. It is cleared when the next round starts or when they leave.
+ */
+export function nextDestination(playerId, target, tee, distance, colour) {
+  say(playerId, [
+    bold("Next: " + target.name + " ", COLOURS.title),
+    text("· " + Math.round(distance) + " blocks away · follow the arrow", COLOURS.info),
+  ]);
+  directionArrow(playerId, NEXT_ARROW_ID, tee, target.name, colour, true);
 }
 
 export function finishAnnounce(name, courseName, totals, personalBest, colour) {

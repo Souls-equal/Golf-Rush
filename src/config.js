@@ -98,9 +98,6 @@ export const DEFAULTS = {
   iceGlide: 0.997,
   /* Upward impulse from a slime block. */
   bounceImpulse: 7,
-  /* Teleport the player to their ball when it stops, from this distance
-   * (0 = never, the player walks). */
-  autoFollowDistance: 14,
   /* Strokes added by a penalty (water, lava, lost ball). */
   penalty: 1,
   /* Blocks a full-power, mid-loft shot is expected to carry. Used to
