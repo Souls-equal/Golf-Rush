@@ -8,6 +8,7 @@ import {
   completeHole,
   createRound,
   currentHole,
+  estimatePar,
   holeCount,
   rank,
   totalPar,
@@ -121,4 +122,14 @@ test("affichage du temps et de l'écart au par", () => {
   assert.equal(formatToPar(0), "E");
   assert.equal(formatToPar(-2), "-2");
   assert.equal(formatToPar(3), "+3");
+});
+
+test("le par estimé suit la distance, borné 3 → 7", () => {
+  assert.equal(estimatePar(0, 90), 3);
+  assert.equal(estimatePar(42, 90), 3);
+  assert.equal(estimatePar(97, 90), 4);
+  assert.equal(estimatePar(400, 90), 7);
+  assert.equal(estimatePar(9000, 90), 7);
+  assert.equal(estimatePar(180, 90), 4);
+  assert.equal(estimatePar(190, 90), 5);
 });

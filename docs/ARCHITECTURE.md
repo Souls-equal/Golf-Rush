@@ -31,6 +31,19 @@ Le clic ne doit pas la pousser : `setTargetedPlayerSettingForEveryone(ball,
 "canAttack", false)` la retire des cibles d'attaque, et `onPlayerDamagingMob`
 répond `"preventDamage"` en second rideau.
 
+La balle est **toujours** de la laine blanche, et c'est volontaire : un point
+blanc sur du vert se lit à 100 blocs, dix balles colorées se lisent comme des
+confettis. L'identité d'un joueur vit donc ailleurs, dans deux endroits qui
+partagent la même couleur (`src/game/identity.js`) :
+
+- le **nametag** du mob (`nameTagInfo` : `content`, `subtitle`, `border` avec
+  `style:"glow"`, `backgroundColor`) — nom du joueur, `Hole 3/14 · 2 strokes`,
+  bordure à sa couleur, visible de tous ;
+- la **flèche au sol** de son propre écran
+  (`setClientOption(joueur, "groundArrowPath", { colour, target })`, effacée
+  avec `null`) — invisible pour les autres, donc utilisable comme aide
+  personnelle sans polluer leur course.
+
 ## 3. Le coup, en trois temps
 
 ```
@@ -121,6 +134,9 @@ au format `temps|coups|nom`.
   actif frappe.
 - Les blocs sont protégés (`onPlayerAttemptChangeBlock` → `preventChange`) pour
   tout le monde **sauf le propriétaire**, qui doit pouvoir construire.
+- Rien dans le jeu n'écrit de bloc : même le mode entraînement (`/gr practice`)
+  se contente du sol existant. Un tutoriel qui pose une plateforme au milieu
+  d'un fairway est un tutoriel qui détruit la map.
 
 ## 8. Mémoire du monde
 
@@ -144,9 +160,10 @@ src/core/round.js        carnet de score           (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/charge.js       clic maintenu → puissance
-src/game/course.js       géométrie des blocs, positions sûres
-src/game/demo.js         terrain d'essai (écrit des blocs)
-src/game/hud.js          chat, sons, barre, carte de score
+src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
+src/game/identity.js     une couleur par joueur (nametag + flèche)
+src/game/tutorial.js     mode entraînement, ne construit RIEN
+src/game/hud.js          chat, sons, barre, flèche au sol, carte de score
 src/game/store.js        base du lobby, records, classement
 src/game/commands.js     /gr …
 src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
@@ -157,12 +174,14 @@ src/utils/               scheduler en ticks, maths, texte
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/world.test.js` (7 cas) : charge **le bundle généré** dans un contexte `vm`
-  avec une fausse `api` et une horloge contrôlée, puis joue un trou complet
-  (join → `/gr demo` → charge → coup → trou → fin), une frappe sur la balle
-  d'un autre joueur, une pénalité d'eau, la construction d'une map en marchant
-  puis le départ automatique sur la plaque, et vérifie qu'aucune erreur interne
-  n'est journalisée. C'est le test qui attrape les erreurs d'API.
+- `tests/world.test.js` (10 cas) : charge **le bundle généré** dans un contexte
+  `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
+  est bien blanche avec son nametag coloré et sa flèche au sol, que
+  `/gr practice` **n'écrit aucun bloc**, joue un trou complet (construction en
+  marchant → départ sur la plaque → charge → coup → trou → fin), une frappe sur
+  la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
+  dans l'air, et qu'aucune erreur interne n'est journalisée. C'est le test qui
+  attrape les erreurs d'API.
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic. D'où la
@@ -172,10 +191,14 @@ boucle `/gr set` décrite dans le README.
 
 - **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
   spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
-- **Un seul type de balle** : tous les joueurs partagent le même modèle de mob,
-  seule la couleur de laine change.
+- **Une seule balle possible : blanche.** Tous les joueurs partagent le même
+  mob ; l'identité passe par le nametag (`nameTagInfo`) et la flèche au sol
+  (`groundArrowPath`), tous deux propres à chaque joueur.
+- **`getBlock` sur un chunk non chargé** répond probablement `"Air"` : la
+  recherche d'air du spawn est donc optimiste hors zone chargée, et c'est
+  acceptable — la balle est de toute façon déplacée au tick suivant.
 - **Pas de sauvegarde de partie en cours** : quitter le lobby abandonne la
   partie (la balle est supprimée).
 - **`protectBlocks` protège tout le monde sauf le propriétaire** : un
   constructeur non propriétaire doit passer par `/gr set protectBlocks false`.
-- **512 000 caractères** de World Code : le bundle actuel fait ~50 000.
+- **512 000 caractères** de World Code : le bundle actuel fait ~58 000.

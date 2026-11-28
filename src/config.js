@@ -1,30 +1,34 @@
 /*
  * Golf Rush — configuration.
  *
- * Ce fichier est le seul que tu as besoin de modifier pour brancher tes maps :
- * la table COURSES en bas. Le reste des nombres (puissance, charge, trous,
- * matériaux) se règle aussi EN JEU, avec `/gr set <clé> <valeur>`, et se
- * sauvegarde dans la base du lobby : pas besoin de recoller le World Code pour
- * ajuster un tir. `/gr set` affiche les valeurs actuelles, `/gr defaults` les
- * valeurs ci-dessous, `/gr dump` la table prête à coller ici.
+ * Two things live here: the tuning of the game, and the course table.
+ * Everything can also be changed IN GAME (`/gr set <key> <value>`), and the
+ * course can be built by walking (`/gr tee`, `/gr holepos`, `/gr add`), so you
+ * rarely need to paste the World Code again just to adjust a shot.
+ *
+ * In-game text is English: the game is for English-speaking players. Code
+ * comments stay French, like the rest of this project.
  */
 
 /* ------------------------------------------------------------------ *
- * La balle
+ * The ball
  * ------------------------------------------------------------------ */
 
 /*
- * La balle est un mob `NPC` sans IA, dont la tête est remplacée par un bloc.
- * C'est la seule façon, dans Bloxd, d'obtenir un objet qui roule, rebondit et
- * s'arrête tout seul : un mob a un corps physique, un mesh n'en a pas.
+ * A ball is an `NPC` mob with its AI turned off and a block for a head. That
+ * is the only thing in Bloxd that rolls, bounces and comes to rest on its own:
+ * a mob has a physical body, a mesh does not.
  *
- *   scale     échelle du mob (0.25 = quatre fois plus petit)
- *   hitbox    largeur et hauteur du corps physique, en centièmes de bloc
- *             (40 = 0.4 bloc) : la balle touche le sol et les murs, mais
- *             `collidesEntities:false` lui fait traverser les joueurs et les
- *             autres balles — deux balles ne se bloquent jamais.
- *   node      nœud du modèle du mob qui porte le bloc (la tête)
- *   meshSize  taille du bloc attaché, en blocs
+ *   scale     mob scale (0.25 = four times smaller)
+ *   hitbox    width and height of the physical body, in hundredths of a block
+ *             (40 = 0.4 block). `collidesEntities:false` lets it pass through
+ *             players and other balls, so two balls never block each other.
+ *   node      node of the mob model that carries the block (the head)
+ *   meshSize  size of the attached block, in blocks
+ *
+ * The ball is ALWAYS white wool. Players are told apart by their name tag and
+ * their arrow colour, never by the ball colour: a white ball on a green reads
+ * instantly, and ten coloured balls read as confetti.
  */
 export const BALL = {
   mobType: "NPC",
@@ -32,133 +36,157 @@ export const BALL = {
   hitbox: 40,
   node: "HeadMesh",
   meshType: "BloxdBlock",
+  block: "White Wool",
   meshSize: [2, 2, 2],
-  /* Couleur de départ : chaque joueur reçoit la suivante de cette liste, pour
-   * qu'on reconnaisse sa balle dans un départ à plusieurs. */
-  colours: ["White Wool", "Lime Wool", "Red Wool", "Yellow Wool", "Light Blue Wool", "Orange Wool", "Magenta Wool", "Cyan Wool"],
-  nameTag: true,
+  /* Keep the ball sent to every player at any distance, so it stays visible
+   * across a 200-block hole. */
+  alwaysInInterest: true,
 };
 
+/* Name tag and arrow colours. One per player, in this order; the ball stays
+ * white and the player's identity lives here. */
+export const PLAYER_COLOURS = [
+  "#ff5a5a",
+  "#5aa9ff",
+  "#7dff5a",
+  "#ffb84d",
+  "#c77dff",
+  "#3fe0d0",
+  "#ff7ad9",
+  "#ffe45a",
+  "#8de0ff",
+  "#ff9d5a",
+  "#a0e8a0",
+  "#d0a0ff",
+];
+
 /* ------------------------------------------------------------------ *
- * Réglages du jeu (valeurs par défaut)
+ * Game tuning (defaults)
  * ------------------------------------------------------------------ *
- * Chaque clé est modifiable en jeu par `/gr set <clé> <valeur>`. Les unités
- * sont celles de Bloxd : blocs et secondes, 20 ticks par seconde.
+ * Every key can be changed in game with `/gr set <key> <value>`.
+ * Units are Bloxd's: blocks and seconds, 20 ticks per second.
  */
 export const DEFAULTS = {
-  /* Durée de maintien du clic qui donne 100 % de puissance, en ms. */
-  chargeMs: 850,
-  /* Puissance d'un clic instantané (0 → 1). Un clic sec reste un petit coup. */
+  /* Hold time that gives 100% power, in ms. */
+  chargeMs: 900,
+  /* Power of an instant click (0 → 1). A tap is still a small shot. */
   minPower: 0.12,
-  /* Vitesse de départ, en blocs par seconde, d'un coup à 100 %. */
-  maxSpeed: 34,
-  /* Sinus de l'angle de tir quand on vise à l'horizontale (0.30 ≈ 17°). */
+  /* Launch speed of a 100% shot, in blocks per second. */
+  maxSpeed: 55,
+  /* Sine of the launch angle when aiming at the horizon (0.30 ≈ 17°). */
   baseLoft: 0.3,
-  /* Influence de la visée verticale : viser le ciel monte l'arc, viser ses
-   * pieds le met à plat (putt). */
+  /* How much looking up/down changes the arc. Looking down = flat putt. */
   aimLoft: 0.55,
-  /* Distance maximale joueur → balle pour pouvoir frapper. */
+  /* Maximum player → ball distance to hit. */
   hitRange: 5,
-  /* Vitesse sous laquelle la balle est considérée immobile (blocs/s). */
+  /* Speed under which the ball counts as stopped (blocks/s). */
   restSpeed: 0.6,
-  /* Nombre de ticks consécutifs sous ce seuil pour valider l'arrêt. */
+  /* Consecutive ticks under that speed to confirm the stop. */
   restTicks: 8,
-  /* Rayon du trou : la balle est dedans dès qu'elle passe à cette distance
-   * du centre du bloc marqué. */
+  /* Radius of the hole: the ball is in as soon as it is this close to the
+   * centre of the marked block. */
   captureRadius: 1.8,
-  /* Vitesse maximale pour tomber dans le trou : une balle trop rapide passe
-   * par-dessus (c'est ce qui rend un putt dosé plus fort qu'un putt fort). */
+  /* Maximum speed to drop in: a faster ball rolls over the hole. */
   captureSpeed: 3.5,
-  /* Chute sous le niveau du trou au-delà de laquelle la balle est perdue. */
-  fallDepth: 12,
-  /* Freinage supplémentaire sur le sable, par tick (0.93 = -7 %/tick). */
+  /* Falling this far below the hole loses the ball. */
+  fallDepth: 25,
+  /* Radius of the circle the ball is scattered in, around the tee. */
+  ballSpawnRadius: 3,
+  /* Extra braking on sand, per tick (0.93 = -7%/tick). */
   sandDrag: 0.93,
-  /* Conservation de la vitesse sur la glace, par tick. */
+  /* Speed kept on ice, per tick. */
   iceGlide: 0.997,
-  /* Impulsion verticale donnée par un bloc de slime. */
+  /* Upward impulse from a slime block. */
   bounceImpulse: 7,
-  /* Distance à partir de laquelle le joueur est téléporté à sa balle quand
-   * elle s'arrête (0 = jamais, le joueur marche). */
+  /* Teleport the player to their ball when it stops, from this distance
+   * (0 = never, the player walks). */
   autoFollowDistance: 14,
-  /* Coups ajoutés lors d'une pénalité (eau, lave, balle perdue). */
+  /* Strokes added by a penalty (water, lava, lost ball). */
   penalty: 1,
-  /* Empêche de casser/poser des blocs et de jeter des objets. */
+  /* Blocks a full-power, mid-loft shot is expected to carry. Used to
+   * estimate par (`/gr autopar`) and to report distances. */
+  shotEstimate: 90,
+  /* Stop players from breaking/placing blocks and dropping items. */
   protectBlocks: true,
 };
 
 /* ------------------------------------------------------------------ *
- * Sens du terrain
+ * Terrain
  * ------------------------------------------------------------------ *
- * Le code lit le bloc sous la balle et applique la réaction ci-dessous. Les
- * noms sont ceux de Bloxd ; un bloc inconnu tombe dans `default`, donc une map
- * avec des blocs exotiques ne casse jamais — elle se comporte comme du gazon.
+ * The block under the ball is read every tick and changes its behaviour.
+ * Names are Bloxd's; anything unknown falls back to `default`, so a course
+ * with exotic blocks never breaks — it just behaves like grass.
  *
- *   drag    multiplicateur de vitesse horizontale par tick (1 = rien)
- *   glide   conserve la vitesse (glace)
- *   bounce  impulsion verticale donnée au contact
- *   hazard  eau/lave : pénalité
+ *   drag    horizontal speed multiplier per tick (1 = nothing)
+ *   glide   keeps the speed (ice)
+ *   bounce  upward impulse on contact
+ *   hazard  water/lava: penalty
  */
 export const TERRAIN = {
-  default: { label: "gazon", drag: 1 },
-  "Grass": { label: "gazon", drag: 1 },
-  "Grass Block": { label: "gazon", drag: 1 },
-  "Dirt": { label: "terre", drag: 0.995 },
-  "Stone": { label: "pierre", drag: 0.99 },
-  "Cobblestone": { label: "pierre", drag: 0.99 },
+  default: { label: "grass", drag: 1 },
+  "Grass": { label: "grass", drag: 1 },
+  "Grass Block": { label: "grass", drag: 1 },
+  "Dirt": { label: "dirt", drag: 0.995 },
+  "Stone": { label: "stone", drag: 0.99 },
+  "Cobblestone": { label: "stone", drag: 0.99 },
   "Sand": { label: "bunker", drag: "sandDrag" },
   "Red Sand": { label: "bunker", drag: "sandDrag" },
-  "Gravel": { label: "gravier", drag: 0.96 },
-  "Snow": { label: "neige", drag: 0.97 },
-  "Snow Block": { label: "neige", drag: 0.97 },
-  "Ice": { label: "glace", glide: true },
-  "Packed Ice": { label: "glace", glide: true },
-  "Blue Ice": { label: "glace", glide: true },
+  "Gravel": { label: "gravel", drag: 0.96 },
+  "Snow": { label: "snow", drag: 0.97 },
+  "Snow Block": { label: "snow", drag: 0.97 },
+  "Ice": { label: "ice", glide: true },
+  "Packed Ice": { label: "ice", glide: true },
+  "Blue Ice": { label: "ice", glide: true },
   "Slime Block": { label: "slime", bounce: true },
-  "Water": { label: "eau", hazard: "water" },
-  "Lava": { label: "lave", hazard: "lava" },
+  "Water": { label: "water", hazard: "water" },
+  "Lava": { label: "lava", hazard: "lava" },
 };
 
 /* ------------------------------------------------------------------ *
- * Tes maps
+ * Courses
  * ------------------------------------------------------------------ *
- * Une map = un parcours = une liste de trous. Chaque trou donne deux blocs :
+ * A course is a list of holes. A hole is two blocks and a par:
  *
- *   tee   le bloc SUR LEQUEL le joueur se tient au départ (comme les pads
- *         Concrete de Dungeon Break). La balle apparaît un bloc au-dessus.
- *   hole  le bloc du trou (la case où la balle doit s'arrêter). Le code ne
- *         perce rien : c'est ta construction. Un carré noir, un trou d'un
- *         bloc, une cuvette — c'est toi qui décides, seul le centre compte.
- *   par   le nombre de coups attendu.
+ *   tee   the block the player stands ON at the start. The player is
+ *         teleported one block above it, and the ball appears in a small
+ *         circle around it (see `ballSpawnRadius`).
+ *   hole  the block of the hole: the cell where the ball must stop. Nothing
+ *         is dug or built by the code — it is your build. Only the centre of
+ *         that block matters.
+ *   par   expected number of strokes.
  *
- * Comment les obtenir sans les taper à la main :
- *   1. place-toi sur le bloc de départ, tape `/gr pos tee` ;
- *   2. place-toi sur le bloc du trou, tape `/gr holepos` ;
- *   3. copie les deux lignes affichées dans la table ci-dessous.
+ * Pars below are estimates (`2 + distance / shotEstimate`, clamped 3→7) from
+ * the real distances below, with the default 55 blocks/s launch speed. Once
+ * you have calibrated the shot in game, run `/gr autopar` to recompute them
+ * for real, then `/gr dump` to paste the table back here.
  *
- * Pour tester tout de suite sans rien construire : `/gr demo` bâtit un trou
- * d'essai devant toi (plateforme + cible noire) et lance la partie.
+ * Walking on the FIRST hole's tee starts the round (like the difficulty pads
+ * in Dungeon Break).
  */
 export const COURSES = [
   {
-    id: "meadow",
-    name: "Meadow Run",
+    id: "main",
+    name: "Main Course",
     holes: [
-      // { tee: [12, 21, 8], hole: [46, 21, 30], par: 3 },
+      { tee: [1040, 69, 1710], hole: [1053, 66, 1751], par: 3 }, // 42 blocks
+      { tee: [1106, 70, 1775], hole: [1188, 67, 1751], par: 3 }, // 85 blocks
+      { tee: [1238, 68, 1721], hole: [1330, 76, 1689], par: 4 }, // 97 blocks
+      { tee: [1466, 77, 1693], hole: [1539, 66, 1660], par: 3 }, // 80 blocks
+      { tee: [1637, 64, 1706], hole: [1729, 61, 1572], par: 4 }, // 163 blocks
+      { tee: [1632, 62, 1555], hole: [1754, 74, 1403], par: 5 }, // 195 blocks
+      { tee: [1555, 64, 1498], hole: [1625, 75, 1378], par: 4 }, // 139 blocks
+      { tee: [1747, 72, 1275], hole: [1689, 68, 1049], par: 5 }, // 234 blocks
+      { tee: [1635, 65, 1041], hole: [1526, 61, 1250], par: 5 }, // 236 blocks
+      { tee: [1535, 69, 1364], hole: [1296, 62, 1305], par: 5 }, // 247 blocks
+      { tee: [1349, 63, 1370], hole: [1284, 72, 1621], par: 5 }, // 259 blocks
+      { tee: [1177, 64, 1451], hole: [1051, 63, 1263], par: 5 }, // 227 blocks
+      { tee: [1046, 62, 1094], hole: [1446, 66, 1102], par: 7 }, // 400 blocks
+      { tee: [1661, 66, 1290], hole: [1536, 68, 1053], par: 5 }, // 268 blocks
     ],
   },
 ];
 
-/* Le trou d'essai de `/gr demo` : taille de la plateforme et distance du trou. */
-export const DEMO = {
-  size: 31,
-  holeDistance: 26,
-  par: 3,
-  block: "Grass",
-  holeBlock: "Black Concrete",
-  blocksPerTick: 96,
-};
-
-/* Les messages : préfixe commun et couleurs des rangs. */
+/* Shared message prefix and colours. */
 export const MESSAGES = {
   prefix: "Golf Rush",
   colours: {

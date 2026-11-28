@@ -1,27 +1,30 @@
-/* Les commandes de chat : `/gr …`.
+/* The chat commands: `/gr …`.
  *
- * Deux familles, et c'est volontaire :
- *   - JOUER : start, stop, again, status, ball, top, pb, demo ;
- *   - CONSTRUIRE : pos, new, use, tee, holepos, add, delhole, delmap, dump.
+ * Two families, and that is on purpose:
+ *   - PLAY: start, practice, stop, again, status, ball, top, pb;
+ *   - BUILD: pos, new, use, tee, holepos, add, delhole, delmap, dump, autopar.
  *
- * Les secondes existent parce qu'une map se bâtit en marchant : on se place
- * sur le bloc de départ, `/gr tee`, on marche jusqu'au trou, `/gr holepos`,
- * `/gr add 3`, et le trou est ajouté — sans jamais ouvrir un éditeur. La table
- * produite par `/gr dump` se colle ensuite dans `src/config.js` pour être
- * versionnée, ou reste dans la base du lobby telle quelle.
+ * The second family exists because a course is built by walking: stand on the
+ * tee block, `/gr tee`, walk to the hole, `/gr holepos`, `/gr add 3`, and the
+ * hole is in — no editor, no JSON. `/gr autopar` recomputes every par from the
+ * real distances once the shot is calibrated, and `/gr dump` gives the table
+ * to paste into `src/config.js` so it is versioned.
+ *
+ * Everything a player reads here is English; the game is for English-speaking
+ * players.
  */
 
-import { rank } from "../core/round.js";
+import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
 import * as course from "./course.js";
-import * as demo from "./demo.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
+import * as tutorial from "./tutorial.js";
 
-/* Brouillon de construction par joueur : la dernière case « départ » et la
- * dernière case « trou » posées, en attendant `/gr add`. */
+/* Per-player build draft: the last tee and hole blocks marked, waiting for
+ * `/gr add`. */
 const scratch = new Map();
 
 function scratchFor(playerId) {
@@ -39,7 +42,7 @@ export function forgetPlayer(playerId) {
 
 function ownerOnly(playerId) {
   if (store.isOwner(playerId)) return true;
-  hud.plainError(playerId, "Commande réservée au propriétaire du monde.");
+  hud.plainError(playerId, [text("Only the world owner can do that.", hud.COLOURS.bad)]);
   return false;
 }
 
@@ -57,20 +60,22 @@ function showHelp(playerId) {
   const t = text;
   const c = hud.COLOURS;
   const rows = [
-    [bold("Golf Rush — commandes", c.title)],
-    [t("/gr start [map]", c.stroke), t("  lancer une partie (défaut : la première map)", c.info)],
-    [t("/gr stop", c.stroke), t("  abandonner", c.info), t("   ·  ", c.info), t("/gr again", c.stroke), t("  rejouer la même map", c.info)],
-    [t("/gr status", c.stroke), t("  où j'en suis (trou, coups, distance)", c.info)],
-    [t("/gr ball", c.stroke), t("  ramener ma balle à moi (+1 coup)", c.info)],
-    [t("/gr top", c.stroke), t("  classement de la session", c.info), t("   ·  ", c.info), t("/gr pb", c.stroke), t("  mes records", c.info)],
-    [t("/gr demo", c.stroke), t("  bâtir un trou d'essai devant moi et jouer (propriétaire)", c.info)],
-    [bold("Construire une map", c.title)],
-    [t("/gr new <id> [nom]", c.stroke), t("  créer une map", c.info), t("   ·  ", c.info), t("/gr use <id>", c.stroke), t("  choisir la map à éditer", c.info)],
-    [t("/gr pos", c.stroke), t("  ma position et le bloc sous mes pieds", c.info)],
-    [t("/gr tee", c.stroke), t("  marquer le départ ici", c.info), t("   ·  ", c.info), t("/gr holepos", c.stroke), t("  marquer le trou ici", c.info)],
-    [t("/gr add [par]", c.stroke), t("  ajouter le trou marqué", c.info), t("   ·  ", c.info), t("/gr dump", c.stroke), t("  la table à coller", c.info)],
-    [bold("Réglages", c.title), t("  /gr set <clé> <valeur>", c.stroke), t("  (propriétaire)", c.info), t("   ·  ", c.info), t("/gr settings", c.stroke), t("  valeurs", c.info)],
-    [t("Coup : ", c.info), t("garde le clic gauche", c.stroke), t(" pour charger la puissance, ", c.info), t("relâche", c.stroke), t(" pour frapper. Tu vises avec la caméra : vers le haut = balle qui monte.", c.info)],
+    [bold("Golf Rush — commands", c.title)],
+    [t("/gr start [map]", c.stroke), t("  play a course (default: the first one)", c.info)],
+    [t("/gr practice", c.stroke), t("  practice here, nothing is built, nothing is scored", c.info)],
+    [t("/gr stop", c.stroke), t("  leave the round", c.info), t("   ·  ", c.info), t("/gr again", c.stroke), t("  replay the same course", c.info)],
+    [t("/gr status", c.stroke), t("  hole, strokes, distance, time", c.info)],
+    [t("/gr ball", c.stroke), t("  bring my ball to me (+1 stroke)", c.info)],
+    [t("/gr top", c.stroke), t("  session leaderboard", c.info), t("   ·  ", c.info), t("/gr pb", c.stroke), t("  my records", c.info)],
+    [bold("Build a course", c.title)],
+    [t("/gr new <id> [name]", c.stroke), t("  create a course", c.info), t("   ·  ", c.info), t("/gr use <id>", c.stroke), t("  select it", c.info)],
+    [t("/gr pos", c.stroke), t("  my position and the block under me", c.info)],
+    [t("/gr tee", c.stroke), t("  mark the tee here", c.info), t("   ·  ", c.info), t("/gr holepos", c.stroke), t("  mark the hole here", c.info)],
+    [t("/gr add [par]", c.stroke), t("  add the marked hole", c.info), t("   ·  ", c.info), t("/gr delhole <n>", c.stroke), t("  remove it", c.info)],
+    [t("/gr autopar", c.stroke), t("  recompute every par from the distances", c.info)],
+    [t("/gr dump", c.stroke), t("  the table to paste into src/config.js", c.info)],
+    [bold("Tuning", c.title), t("  /gr set <key> <value>", c.stroke), t("  (owner)", c.info), t("   ·  ", c.info), t("/gr settings", c.stroke), t("  current values", c.info)],
+    [bold("Shot: ", c.info), t("hold left click", c.stroke), t(" to charge, ", c.info), t("release", c.stroke), t(" to shoot. ", c.info), t("Aim with the camera: look up for a high arc, down for a flat putt.", c.info)],
   ];
   hud.help(playerId, rows);
 }
@@ -82,7 +87,7 @@ function showSettings(playerId, values, title) {
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     line.push(key + "=" + values[key]);
-    if (line.length === 4) {
+    if (line.length === 3) {
       rows.push([text("  " + line.join("  "), hud.COLOURS.info)]);
       line = [];
     }
@@ -94,11 +99,11 @@ function showSettings(playerId, values, title) {
 function showCourses(playerId) {
   const list = store.allCourses();
   if (!list.length) {
-    hud.warn(playerId, "Aucune map. `/gr new <id>` pour en créer une, `/gr demo` pour tester tout de suite.");
+    hud.warn(playerId, text("No course yet. `/gr new <id>` to create one, `/gr practice` to test right away.", hud.COLOURS.warn));
     return;
   }
   const state = scratchFor(playerId);
-  const rows = [[bold("Maps", hud.COLOURS.title)]];
+  const rows = [[bold("Courses", hud.COLOURS.title)]];
   for (let i = 0; i < list.length; i++) {
     const item = list[i];
     const selected = state.courseId === item.id ? " ←" : "";
@@ -107,7 +112,7 @@ function showCourses(playerId) {
     }, 0);
     rows.push([
       text("  " + item.id, hud.COLOURS.stroke),
-      text("  " + item.name + " · " + item.holes.length + " trou(s) · par " + par + selected, hud.COLOURS.info),
+      text("  " + item.name + " · " + item.holes.length + " hole(s) · par " + par + selected, hud.COLOURS.info),
     ]);
   }
   hud.help(playerId, rows);
@@ -120,7 +125,7 @@ function showPosition(playerId) {
   } catch (_) {}
   const standing = course.standingBlock(playerId);
   if (!pos || !standing) {
-    hud.plainError(playerId, "Position illisible.");
+    hud.plainError(playerId, [text("Could not read your position.", hud.COLOURS.bad)]);
     return;
   }
   const under = course.blockName(standing[0], standing[1], standing[2]);
@@ -132,10 +137,10 @@ function showPosition(playerId) {
   ];
   const frontBlock = course.blockName(front[0], front[1], front[2]);
   hud.info(playerId, [
-    text("debout sur ", hud.COLOURS.info),
+    text("standing on ", hud.COLOURS.info),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" " + (under || "?"), hud.COLOURS.info),
-    text(" · devant : " + (frontBlock || "?") + " [" + front.join(", ") + "]", hud.COLOURS.info),
+    text(" · ahead: " + (frontBlock || "?") + " [" + front.join(", ") + "]", hud.COLOURS.info),
   ]);
   say(playerId, [text(course.pasteHole(standing, null, 3), hud.COLOURS.stroke)]);
 }
@@ -143,7 +148,7 @@ function showPosition(playerId) {
 function startRound(playerId, mapId) {
   let target = mapId ? store.findCourse(mapId) : null;
   if (mapId && !target) {
-    hud.plainError(playerId, "Map inconnue : " + mapId + ". `/gr maps` pour la liste.");
+    hud.plainError(playerId, [text("Unknown course: " + mapId + ". `/gr maps` lists them.", hud.COLOURS.bad)]);
     return;
   }
   if (!target) {
@@ -151,47 +156,69 @@ function startRound(playerId, mapId) {
     target = (state.courseId && store.findCourse(state.courseId)) || store.firstCourse();
   }
   if (!target) {
-    hud.plainError(playerId, "Aucune map définie. `/gr demo` pour tester, `/gr new <id>` pour créer.");
+    hud.plainError(playerId, [text("No course defined. `/gr practice` to test, `/gr new <id>` to create one.", hud.COLOURS.bad)]);
     return;
   }
   const result = session.start(playerId, target, Date.now());
-  if (!result.ok) hud.plainError(playerId, result.reason + ".");
+  if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
 }
 
 function addHole(playerId, parToken) {
   const target = editCourse(playerId);
   if (!target) {
-    hud.plainError(playerId, "Aucune map : `/gr new <id>` d'abord.");
+    hud.plainError(playerId, [text("No course yet: `/gr new <id>` first.", hud.COLOURS.bad)]);
     return;
   }
   const state = scratchFor(playerId);
   if (!state.tee) {
-    hud.plainError(playerId, "Place-toi au départ et tape `/gr tee` d'abord.");
+    hud.plainError(playerId, [text("Stand on the tee and type `/gr tee` first.", hud.COLOURS.bad)]);
     return;
   }
   if (!state.hole) {
-    hud.plainError(playerId, "Place-toi sur le trou et tape `/gr holepos` d'abord.");
+    hud.plainError(playerId, [text("Stand on the hole and type `/gr holepos` first.", hud.COLOURS.bad)]);
     return;
   }
   const par = Math.max(1, Math.round(Number(parToken) || 3));
   const hole = store.addHole(target, state.tee, state.hole, par);
   say(playerId, [
-    text("Trou " + target.holes.length + " ajouté à ", hud.COLOURS.good),
+    text("Hole " + target.holes.length + " added to ", hud.COLOURS.good),
     bold(target.id, hud.COLOURS.stroke),
-    text(" · " + target.holes.length + " trou(s) au total", hud.COLOURS.info),
+    text(" · " + target.holes.length + " hole(s) total · " + Math.round(course.holeDistance(hole)) + " blocks", hud.COLOURS.info),
   ]);
   say(playerId, [text("  " + course.pasteHole(hole.tee, hole.hole, hole.par), hud.COLOURS.stroke)]);
   state.tee = null;
   state.hole = null;
 }
 
-function demoRound(playerId) {
-  const built = demo.build(playerId, function (courseRef) {
-    const result = session.start(playerId, courseRef, Date.now());
-    if (!result.ok) hud.plainError(playerId, result.reason + ".");
-  });
-  if (built && built.error) hud.plainError(playerId, "Terrain d'essai impossible : " + built.error + ".");
-  else hud.info(playerId, "Construction du terrain d'essai (" + built.blocks + " blocs)…");
+function practiceRound(playerId) {
+  const result = tutorial.start(playerId, Date.now());
+  if (!result.ok) hud.plainError(playerId, [text("Practice unavailable: " + result.reason + ".", hud.COLOURS.bad)]);
+}
+
+/** Recompute every par from the real tee → hole distance, then save. */
+function recomputePars(playerId) {
+  const reach = Number(store.settings().shotEstimate) || 90;
+  const rows = [[bold("Pars from a " + reach + "-block shot", hud.COLOURS.title)]];
+  const courses = store.allCourses();
+  for (let i = 0; i < courses.length; i++) {
+    const item = courses[i];
+    let total = 0;
+    let changed = 0;
+    for (let j = 0; j < item.holes.length; j++) {
+      const hole = item.holes[j];
+      const par = estimatePar(course.holeDistance(hole), reach);
+      if (hole.par !== par) changed++;
+      hole.par = par;
+      total += par;
+    }
+    rows.push([
+      text("  " + item.id + " ", hud.COLOURS.stroke),
+      text(item.holes.length + " holes · par " + total + " · " + changed + " changed", hud.COLOURS.info),
+    ]);
+  }
+  store.saveCourses();
+  rows.push([text("  Paste the result with `/gr dump` if you keep courses in config.js.", hud.COLOURS.info)]);
+  hud.help(playerId, rows);
 }
 
 function showRanking(playerId) {
@@ -204,7 +231,7 @@ function showRanking(playerId) {
 
 function showRecords(playerId) {
   const list = store.allCourses();
-  const rows = [[bold("Records personnels", hud.COLOURS.title)]];
+  const rows = [[bold("Personal bests", hud.COLOURS.title)]];
   let found = false;
   for (let i = 0; i < list.length; i++) {
     const best = store.personalBest(playerId, list[i].id);
@@ -212,17 +239,16 @@ function showRecords(playerId) {
     found = true;
     rows.push([
       text("  " + list[i].id + " ", hud.COLOURS.stroke),
-      text(formatDuration(best.timeMs) + " · " + best.strokes + " coups", hud.COLOURS.info),
+      text(formatDuration(best.timeMs) + " · " + best.strokes + " strokes", hud.COLOURS.info),
     ]);
   }
-  if (!found) rows.push([text("  Aucun record : finis une map.", hud.COLOURS.info)]);
+  if (!found) rows.push([text("  No record yet: finish a course.", hud.COLOURS.info)]);
   hud.help(playerId, rows);
 }
 
 /**
- * Point d'entrée : appelé par `playerCommand`.
- * @returns {boolean} true si la commande nous appartenait (le chat est alors
- * considéré comme consommé par l'appelant).
+ * Entry point: called by `playerCommand`.
+ * @returns {boolean} true if the command was ours (the chat is then consumed).
  */
 export function handle(playerId, raw) {
   const input = String(raw === undefined || raw === null ? "" : raw).trim();
@@ -237,7 +263,6 @@ export function handle(playerId, raw) {
 
   switch (verb) {
     case "help":
-    case "aide":
     case "?":
       showHelp(playerId);
       return true;
@@ -245,19 +270,23 @@ export function handle(playerId, raw) {
     case "start":
     case "play":
     case "go":
-    case "jouer":
       startRound(playerId, argument);
       return true;
 
+    case "practice":
+    case "tutorial":
+    case "train":
+      practiceRound(playerId);
+      return true;
+
     case "again":
-    case "rejouer":
     case "restart": {
       const active = session.get(playerId);
-      /* On rejoue l'objet de map, pas son identifiant : le terrain d'essai
-       * n'est pas dans la table et ne se retrouverait pas par son id. */
+      /* Replay the course OBJECT, not its id: practice mode is not in the
+       * table and would not be found by id. */
       if (active && active.course) {
-        const result = session.start(playerId, active.course, Date.now());
-        if (!result.ok) hud.plainError(playerId, result.reason + ".");
+        const result = session.start(playerId, active.course, Date.now(), { tutorial: active.tutorial });
+        if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
         return true;
       }
       startRound(playerId, argument);
@@ -266,26 +295,33 @@ export function handle(playerId, raw) {
 
     case "stop":
     case "quit":
-    case "abandon":
     case "leave":
-      if (session.stop(playerId)) hud.info(playerId, "Partie abandonnée.");
-      else hud.info(playerId, "Tu n'as pas de partie en cours.");
+      if (session.stop(playerId)) hud.info(playerId, text("Round left.", hud.COLOURS.info));
+      else hud.info(playerId, text("You are not in a round.", hud.COLOURS.info));
       return true;
 
     case "status":
-    case "etat":
     case "score": {
       const info = session.describe(playerId, Date.now());
       if (!info) {
-        hud.info(playerId, "Pas de partie en cours. `/gr start` ou `/gr demo`.");
+        hud.info(playerId, text("No round in progress. `/gr start` or `/gr practice`.", hud.COLOURS.info));
+        return true;
+      }
+      if (info.tutorial) {
+        hud.info(playerId, [
+          bold(info.course, hud.COLOURS.title),
+          text(" · practice · " + info.strokes + " stroke(s) this ball", hud.COLOURS.stroke),
+          text(" · " + Math.round(info.distance) + " blocks to the ball", hud.COLOURS.info),
+          text(" · " + info.time, hud.COLOURS.info),
+        ]);
         return true;
       }
       hud.info(playerId, [
         bold(info.course, hud.COLOURS.title),
-        text(" · trou " + (info.holeIndex + 1) + "/" + info.holeCount, hud.COLOURS.info),
+        text(" · hole " + (info.holeIndex + 1) + "/" + info.holeCount, hud.COLOURS.info),
         text(" · par " + info.par, hud.COLOURS.info),
-        text(" · " + info.strokes + " coup(s)", hud.COLOURS.stroke),
-        text(" · " + Math.round(info.distance) + " blocs du trou", hud.COLOURS.info),
+        text(" · " + info.strokes + " stroke(s)", hud.COLOURS.stroke),
+        text(" · " + Math.round(info.distance) + " blocks to the hole", hud.COLOURS.info),
         text(" · " + info.time, hud.COLOURS.info),
         text(" · total " + info.total.strokes + " (" + formatToPar(info.total.toPar) + ")", hud.COLOURS.info),
       ]);
@@ -293,16 +329,14 @@ export function handle(playerId, raw) {
     }
 
     case "ball":
-    case "balle":
       if (session.bringBallToPlayer(playerId)) {
-        hud.info(playerId, "Balle ramenée à tes pieds · +1 coup.");
+        hud.info(playerId, text("Ball brought to your feet · +1 stroke.", hud.COLOURS.info));
       } else {
-        hud.info(playerId, "Pas de partie en cours.");
+        hud.info(playerId, text("You are not in a round.", hud.COLOURS.info));
       }
       return true;
 
     case "top":
-    case "classement":
     case "leaderboard":
       showRanking(playerId);
       return true;
@@ -312,96 +346,84 @@ export function handle(playerId, raw) {
       showRecords(playerId);
       return true;
 
-    case "demo":
-    case "test":
-      /* Le terrain d'essai ÉCRIT des blocs : c'est la seule commande de jeu
-       * capable d'abîmer un parcours. Réservée au propriétaire. */
-      if (!ownerOnly(playerId)) return true;
-      demoRound(playerId);
-      return true;
-
     case "maps":
     case "courses":
-    case "map":
       showCourses(playerId);
       return true;
 
     case "new": {
       if (!ownerOnly(playerId)) return true;
       if (!argument) {
-        hud.plainError(playerId, "Usage : /gr new <id> [nom]");
+        hud.plainError(playerId, [text("Usage: /gr new <id> [name]", hud.COLOURS.bad)]);
         return true;
       }
       const name = parts.slice(1).join(" ") || argument;
       const created = store.addCourse(argument, name);
       if (!created) {
-        hud.plainError(playerId, "Cette map existe déjà : " + argument);
+        hud.plainError(playerId, [text("That course already exists: " + argument, hud.COLOURS.bad)]);
         return true;
       }
       scratchFor(playerId).courseId = created.id;
-      hud.info(playerId, "Map « " + created.name + " » créée. Marque le départ : `/gr tee`.");
+      hud.info(playerId, text("Course \"" + created.name + "\" created. Mark the tee: `/gr tee`.", hud.COLOURS.good));
       return true;
     }
 
     case "use":
     case "edit": {
       if (!argument) {
-        hud.plainError(playerId, "Usage : /gr use <id>");
+        hud.plainError(playerId, [text("Usage: /gr use <id>", hud.COLOURS.bad)]);
         return true;
       }
       const target = store.findCourse(argument);
       if (!target) {
-        hud.plainError(playerId, "Map inconnue : " + argument);
+        hud.plainError(playerId, [text("Unknown course: " + argument, hud.COLOURS.bad)]);
         return true;
       }
       scratchFor(playerId).courseId = target.id;
-      hud.info(playerId, "Map d'édition : " + target.name + " (" + target.holes.length + " trou(s)).");
+      hud.info(playerId, text("Editing " + target.name + " (" + target.holes.length + " hole(s)).", hud.COLOURS.info));
       return true;
     }
 
     case "pos":
     case "where":
-    case "ici":
       showPosition(playerId);
       return true;
 
-    case "tee":
-    case "depart": {
+    case "tee": {
       const standing = course.standingBlock(playerId);
       if (!standing) {
-        hud.plainError(playerId, "Position illisible.");
+        hud.plainError(playerId, [text("Could not read your position.", hud.COLOURS.bad)]);
         return true;
       }
       const state = scratchFor(playerId);
       state.tee = standing;
       const target = editCourse(playerId);
       hud.info(playerId, [
-        text("Départ marqué ", hud.COLOURS.good),
+        text("Tee marked ", hud.COLOURS.good),
         bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
-        text(" · map " + (target ? target.id : "aucune (fais `/gr new`)") + " · marque le trou : `/gr holepos`", hud.COLOURS.info),
+        text(" · course " + (target ? target.id : "none (run `/gr new`)") + " · now mark the hole: `/gr holepos`", hud.COLOURS.info),
       ]);
       return true;
     }
 
     case "holepos":
-    case "arrivee": {
+    case "pin": {
       const standing = course.standingBlock(playerId);
       if (!standing) {
-        hud.plainError(playerId, "Position illisible.");
+        hud.plainError(playerId, [text("Could not read your position.", hud.COLOURS.bad)]);
         return true;
       }
       const state = scratchFor(playerId);
       state.hole = standing;
       hud.info(playerId, [
-        text("Trou marqué ", hud.COLOURS.good),
+        text("Hole marked ", hud.COLOURS.good),
         bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
-        text(" · `/gr add 3` pour ajouter le trou (par 3).", hud.COLOURS.info),
+        text(" · `/gr add 3` to add the hole (par 3).", hud.COLOURS.info),
       ]);
       return true;
     }
 
     case "add":
-    case "ajouter":
       if (!ownerOnly(playerId)) return true;
       addHole(playerId, argument);
       return true;
@@ -411,31 +433,37 @@ export function handle(playerId, raw) {
       const target = editCourse(playerId);
       const index = Math.round(Number(argument));
       if (!target || !Number.isFinite(index)) {
-        hud.plainError(playerId, "Usage : /gr delhole <numéro>");
+        hud.plainError(playerId, [text("Usage: /gr delhole <number>", hud.COLOURS.bad)]);
         return true;
       }
       if (!store.removeHole(target, index - 1)) {
-        hud.plainError(playerId, "Numéro de trou invalide (1 → " + target.holes.length + ").");
+        hud.plainError(playerId, [text("Invalid hole number (1 → " + target.holes.length + ").", hud.COLOURS.bad)]);
         return true;
       }
-      hud.info(playerId, "Trou " + index + " supprimé de " + target.id + ".");
+      hud.info(playerId, text("Hole " + index + " removed from " + target.id + ".", hud.COLOURS.info));
       return true;
     }
 
     case "delmap": {
       if (!ownerOnly(playerId)) return true;
       if (!argument || !store.removeCourse(argument)) {
-        hud.plainError(playerId, "Usage : /gr delmap <id>");
+        hud.plainError(playerId, [text("Usage: /gr delmap <id>", hud.COLOURS.bad)]);
         return true;
       }
       if (scratchFor(playerId).courseId === argument) scratchFor(playerId).courseId = null;
-      hud.info(playerId, "Map « " + argument + " » supprimée.");
+      hud.info(playerId, text("Course \"" + argument + "\" removed.", hud.COLOURS.info));
+      return true;
+    }
+
+    case "autopar": {
+      if (!ownerOnly(playerId)) return true;
+      recomputePars(playerId);
       return true;
     }
 
     case "dump": {
       if (!ownerOnly(playerId)) return true;
-      hud.info(playerId, "Table des maps (à coller dans src/config.js) :");
+      hud.info(playerId, text("Course table (paste it into src/config.js):", hud.COLOURS.info));
       hud.help(playerId, store.coursesAsCode().split("\n"));
       return true;
     }
@@ -445,53 +473,51 @@ export function handle(playerId, raw) {
       const key = argument;
       const value = parts[1];
       if (!key || value === undefined) {
-        hud.plainError(playerId, "Usage : /gr set <clé> <valeur> · `/gr settings` pour les clés.");
+        hud.plainError(playerId, [text("Usage: /gr set <key> <value> · `/gr settings` lists the keys.", hud.COLOURS.bad)]);
         return true;
       }
       if (!store.setSetting(key, value)) {
-        hud.plainError(playerId, "Réglage inconnu ou valeur invalide : " + key + " = " + value);
+        hud.plainError(playerId, [text("Unknown key or bad value: " + key + " = " + value, hud.COLOURS.bad)]);
         return true;
       }
       store.saveSettings();
       hud.info(playerId, [
         text(key + " = ", hud.COLOURS.info),
         bold(String(store.settings()[key]), hud.COLOURS.good),
-        text(" (enregistré)", hud.COLOURS.info),
+        text(" (saved)", hud.COLOURS.info),
       ]);
       return true;
     }
 
     case "settings":
-    case "reglages":
-      showSettings(playerId, store.settings(), "Réglages actuels");
+      showSettings(playerId, store.settings(), "Current tuning");
       return true;
 
     case "defaults":
-    case "defauts":
-      showSettings(playerId, store.defaultSettings(), "Valeurs par défaut (config.js)");
+      showSettings(playerId, store.defaultSettings(), "Defaults (config.js)");
       return true;
 
     case "reset": {
       if (!ownerOnly(playerId)) return true;
       store.resetSettings();
-      hud.info(playerId, "Réglages remis aux valeurs de config.js.");
+      hud.info(playerId, text("Tuning reset to the config.js values.", hud.COLOURS.info));
       return true;
     }
 
     case "reload":
       if (!ownerOnly(playerId)) return true;
       store.reload();
-      hud.info(playerId, "Maps et réglages relus depuis la base du lobby.");
+      hud.info(playerId, text("Courses and tuning reloaded from the lobby database.", hud.COLOURS.info));
       return true;
 
     case "clear":
       if (!ownerOnly(playerId)) return true;
       store.clearResults();
-      hud.info(playerId, "Classement de la session vidé.");
+      hud.info(playerId, text("Session leaderboard cleared.", hud.COLOURS.info));
       return true;
 
     default:
-      hud.plainError(playerId, "Commande inconnue : " + verb + ". `/gr help`.");
+      hud.plainError(playerId, [text("Unknown command: " + verb + ". `/gr help`.", hud.COLOURS.bad)]);
       return true;
   }
 }

@@ -25,6 +25,7 @@ import { afterTicks } from "../utils/scheduler.js";
 import * as balls from "./ball.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
+import * as identity from "./identity.js";
 import * as store from "./store.js";
 
 const sessions = new Map();
@@ -69,15 +70,15 @@ export function playerName(playerId) {
  * Lance une partie sur une map.
  * @returns {{ok:boolean, reason?:string}}
  */
-export function start(playerId, courseRef, nowMs) {
+export function start(playerId, courseRef, nowMs, options) {
   const target = courseRef || store.firstCourse();
-  if (!target) return { ok: false, reason: "aucune map définie" };
+  if (!target) return { ok: false, reason: "no course defined" };
   if (!target.holes || !target.holes.length) {
-    return { ok: false, reason: "la map « " + target.name + " » n'a aucun trou" };
+    return { ok: false, reason: "course \"" + target.name + "\" has no holes" };
   }
   const firstHole = target.holes[0];
   if (!course.validHole(firstHole)) {
-    return { ok: false, reason: "le trou 1 de « " + target.name + " » n'a pas de départ ou de trou valide" };
+    return { ok: false, reason: "hole 1 of \"" + target.name + "\" has no valid tee or hole" };
   }
 
   stop(playerId);
@@ -96,6 +97,8 @@ export function start(playerId, courseRef, nowMs) {
     token: ++tokenCounter,
     holeToken: 0,
     spawnAttempts: 0,
+    /* Practice mode: no capture, no score, no record. See `tutorial.js`. */
+    tutorial: !!(options && options.tutorial),
     startedAt: nowMs,
   };
   sessions.set(playerId, session);
@@ -111,6 +114,7 @@ export function stop(playerId) {
   session.state = "stopped";
   if (session.ballId) balls.despawn(session.ballId);
   session.ballId = null;
+  hud.clearGroundArrow(playerId);
   return true;
 }
 
@@ -129,7 +133,7 @@ export function activeCount() {
 function placeOnHole(session, nowMs) {
   const hole = currentHole(session.round, session.course);
   if (!course.validHole(hole)) {
-    hud.plainError(session.playerId, "Trou invalide : vérifie les coordonnées de départ et de trou.");
+    hud.plainError(session.playerId, chatText("Invalid hole: check the tee and hole coordinates.", "#ff5555"));
     stop(session.playerId);
     return;
   }
@@ -153,6 +157,10 @@ function placeOnHole(session, nowMs) {
   } catch (_) {}
 
   spawnBall(session);
+  if (session.tutorial) {
+    hud.tutorialStart(session.playerId);
+    return;
+  }
   hud.holeStart(
     session.playerId,
     hole,
@@ -163,23 +171,59 @@ function placeOnHole(session, nowMs) {
   );
 }
 
+/** The name tag of a ball: owner, hole, strokes. It is the only identity a
+ * white ball carries, so it is written on every change. */
+function labelOf(session) {
+  const hole = currentHole(session.round, session.course);
+  const count = holeCount(session.course);
+  const strokes = session.round.current;
+  const subtitle = "Hole " + (session.round.holeIndex + 1) + "/" + count + " · " + strokes + " stroke" + (strokes === 1 ? "" : "s");
+  return { name: playerName(session.playerId), subtitle };
+}
+
+/** Keep the ground arrow of the owner pointing at their ball. The arrow is a
+ * client option: only that player sees it, in their own colour. */
+export function refreshArrow(session) {
+  if (!session || session.state !== "playing" || !session.ballId) {
+    if (session) hud.clearGroundArrow(session.playerId);
+    return false;
+  }
+  let pos = null;
+  try {
+    pos = api.getPosition(session.ballId);
+  } catch (_) {}
+  if (!pos) return false;
+  return hud.groundArrow(session.playerId, balls.colourOf(session.ballId), pos);
+}
+
 function spawnBall(session) {
   const hole = currentHole(session.round, session.course);
-  const spawn = course.ballSpawn(hole);
+  if (!hole) return;
+
+  /* A random point in a circle around the tee, always in air (see
+   * `course.randomBallSpawn`). The ball is never right under the player's
+   * feet, so every hole starts with a walk — and with an arrow to follow. */
+  const spawn = course.randomBallSpawn(hole, Number(settings().ballSpawnRadius) || 0);
   if (!spawn) return;
 
-  const ballId = balls.spawn(spawn[0], spawn[1], spawn[2], session.playerId, playerName(session.playerId));
+  const label = labelOf(session);
+  const ballId = balls.spawn(spawn[0], spawn[1], spawn[2], session.playerId, label.name, label.subtitle);
   if (ballId) {
     session.ballId = ballId;
     session.cruise = 0;
     session.restTicks = 0;
     session.moving = false;
+    /* The last safe spot is where the BALL is, not where the player is: the
+     * ball is scattered around the tee, and a penalty must not teleport it
+     * back to the middle of the tee — that would be a free better lie. */
+    session.lastSafe = [spawn[0], spawn[1], spawn[2]];
+    refreshArrow(session);
     return;
   }
 
   session.spawnAttempts++;
   if (session.spawnAttempts > 4) {
-    hud.plainError(session.playerId, "Impossible de faire apparaître la balle (limite de mobs du lobby ?).");
+    hud.plainError(session.playerId, chatText("Could not spawn the ball (lobby mob limit?).", "#ff5555"));
     stop(session.playerId);
     return;
   }
@@ -238,9 +282,9 @@ export function nearestBall(playerId) {
  * qui l'a poussée : c'est sa balle, c'est son score.
  */
 export function strike(playerId, target, power, nowMs) {
-  if (!target) return { ok: false, reason: "aucune balle à portée" };
+  if (!target) return { ok: false, reason: "no ball in reach" };
   const session = target.session;
-  if (!session || session.state !== "playing") return { ok: false, reason: "cette balle n'est plus en jeu" };
+  if (!session || session.state !== "playing") return { ok: false, reason: "that ball is not in play" };
 
   let velocity = [0, 0, 0];
   try {
@@ -249,7 +293,7 @@ export function strike(playerId, target, power, nowMs) {
     velocity = [0, 0, 0];
   }
   if (speedOf(velocity) > Math.max(2, (Number(settings().restSpeed) || 0.6) * 3)) {
-    return { ok: false, reason: "la balle bouge encore" };
+    return { ok: false, reason: "the ball is still moving" };
   }
 
   let dir = null;
@@ -259,20 +303,22 @@ export function strike(playerId, target, power, nowMs) {
   } catch (_) {
     dir = null;
   }
-  if (!dir) return { ok: false, reason: "visée illisible" };
+  if (!dir) return { ok: false, reason: "aim unavailable" };
 
   const shot = launchVelocity(dir, clamp(power, 0, 1), settings());
   try {
     api.setVelocity(target.ballId, shot.vx, shot.vy, shot.vz);
   } catch (error) {
     report(error);
-    return { ok: false, reason: "le moteur a refusé la vitesse" };
+    return { ok: false, reason: "the engine refused the velocity" };
   }
 
   addStroke(session.round);
   /* Le nom de la balle porte le score : les adversaires voient l'avancement
    * sans qu'aucun menu ne s'ouvre. */
-  balls.setLabel(target.ballId, playerName(session.playerId) + " · " + session.round.current);
+  const label = labelOf(session);
+  balls.setLabel(target.ballId, label.name, label.subtitle);
+  refreshArrow(session);
   session.moving = true;
   session.restTicks = 0;
   session.cruise = 0;
@@ -288,9 +334,10 @@ export function strike(playerId, target, power, nowMs) {
     /* Coup sur la balle d'un autre : les deux joueurs doivent le savoir. */
     hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole));
     sayChat(session.playerId, [
-      chatText("Balle frappée par " + playerName(playerId) + " ", "#ffaa33"),
-      chatText("· +1 coup (" + session.round.current + ")", "#bbbbbb"),
+      chatText("Your ball was hit by " + playerName(playerId) + " ", "#ffaa33"),
+      chatText("· +1 stroke (" + session.round.current + ")", "#bbbbbb"),
     ]);
+    refreshArrow(session);
     hud.sound(session.playerId, "beep", 0.6, 1.6);
   } else {
     hud.shot(playerId, session.round.current, power, shot, course.distanceToHole(ballPos, hole));
@@ -333,6 +380,15 @@ export function onTick(nowMs) {
    * que personne ne peut plus frapper. */
   tickCounter++;
   if (tickCounter % 10 === 0) rescueFallingPlayers();
+  /* The arrow follows the ball, and the player walks: redraw it twice a
+   * second so it does not lag behind a moving target. */
+  if (tickCounter % 10 === 0) {
+    sessions.forEach(function (session) {
+      try {
+        refreshArrow(session);
+      } catch (_) {}
+    });
+  }
   if (tickCounter % 40 === 0) {
     sessions.forEach(function (session, playerId) {
       try {
@@ -394,7 +450,7 @@ function tickSession(session, nowMs) {
 
   /* Le trou, avant tout le reste : une balle qui arrive doucement dedans ne
    * doit pas être déclarée « arrêtée » à côté. */
-  if (centre) {
+  if (centre && !session.tutorial) {
     const distance = distance3(pos, centre);
     if (distance <= Math.max(0.5, Number(config.captureRadius) || 1.8) && speed <= Math.max(0.5, Number(config.captureSpeed) || 3.5)) {
       sink(session, nowMs);
@@ -427,9 +483,9 @@ function onRest(session, pos, hole, nowMs) {
   session.lastSafe = [pos[0], pos[1], pos[2]];
   session.cruise = 0;
 
-  const sum = totals(session.round, session.course, nowMs);
   if (session.round.current > 0) {
-    hud.ballResting(session.playerId, session.round.current, course.distanceToHole(pos, hole), hole && hole.par);
+    if (session.tutorial) hud.tutorialRest(session.playerId, session.round.current);
+    else hud.ballResting(session.playerId, session.round.current, course.distanceToHole(pos, hole), hole && hole.par);
   }
 
   /* Suivre la balle : sans ça, un trou de 200 blocs oblige à marcher plus
@@ -475,7 +531,7 @@ function rescueFallingPlayers() {
     if (!stand) return;
     try {
       api.setPosition(session.playerId, stand[0], stand[1] + 1, stand[2]);
-      hud.info(session.playerId, "Tu es tombé hors du parcours : retour au dernier point sûr.");
+      hud.info(session.playerId, chatText("You fell off the course: back to the last safe spot.", "#bbbbbb"));
     } catch (_) {}
   });
 }
@@ -493,9 +549,11 @@ function respawnAt(session, position) {
 
   const hole = currentHole(session.round, session.course);
   const target = position || course.ballSpawn(hole) || [0, 64, 0];
-  const ballId = balls.spawn(target[0], target[1] + 0.3, target[2], session.playerId, playerName(session.playerId));
+  const label = labelOf(session);
+  const ballId = balls.spawn(target[0], target[1] + 0.3, target[2], session.playerId, label.name, label.subtitle);
   if (ballId) {
     session.ballId = ballId;
+    refreshArrow(session);
     return true;
   }
   session.spawnAttempts++;
@@ -519,6 +577,7 @@ function sink(session, nowMs) {
   const hole = currentHole(session.round, session.course);
   session.state = "sinking";
   session.holeToken++;
+  hud.clearGroundArrow(session.playerId);
   const token = session.holeToken;
 
   let pos = null;
@@ -570,6 +629,7 @@ function finish(session) {
   const nowMs = Date.now();
   const sum = totals(session.round, session.course, nowMs);
   session.state = "finished";
+  hud.clearGroundArrow(session.playerId);
   if (session.ballId) {
     balls.despawn(session.ballId);
     session.ballId = null;
@@ -588,7 +648,7 @@ function finish(session) {
   });
 
   hud.finished(session.playerId, session.round, session.course, sum, best);
-  hud.finishAnnounce(name, session.course.name, sum, best);
+  hud.finishAnnounce(name, session.course.name, sum, best, identity.colourOf(session.playerId));
 }
 
 /* ------------------------------------------------------------------ *
@@ -603,12 +663,22 @@ export function describe(playerId, nowMs) {
   let distance = 0;
   if (session.ballId) {
     try {
-      distance = course.distanceToHole(api.getPosition(session.ballId), hole);
+      const ballPos = api.getPosition(session.ballId);
+      if (session.tutorial && ballPos) {
+        let playerPos = null;
+        try {
+          playerPos = api.getPosition(playerId);
+        } catch (_) {}
+        distance = playerPos ? distance3(playerPos, ballPos) : 0;
+      } else {
+        distance = course.distanceToHole(ballPos, hole);
+      }
     } catch (_) {}
   }
   const sum = totals(session.round, session.course, nowMs);
   return {
     course: session.course.name,
+    tutorial: !!session.tutorial,
     holeIndex: session.round.holeIndex,
     holeCount: holeCount(session.course),
     strokes: session.round.current,

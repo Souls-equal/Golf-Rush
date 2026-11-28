@@ -14,7 +14,7 @@ test("un bloc inconnu se comporte comme du gazon", () => {
 
 test("les blocs connus gardent leur étiquette", () => {
   assert.equal(materialOf("Sand").label, "bunker");
-  assert.equal(materialOf("Ice").label, "glace");
+  assert.equal(materialOf("Ice").label, "ice");
   assert.equal(materialOf("Lava").hazard, "lava");
 });
 

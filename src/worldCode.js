@@ -16,9 +16,11 @@ import * as balls from "./game/ball.js";
 import * as charge from "./game/charge.js";
 import * as commands from "./game/commands.js";
 import * as hud from "./game/hud.js";
+import * as identity from "./game/identity.js";
 import * as session from "./game/session.js";
 import * as store from "./game/store.js";
 import * as scheduler from "./utils/scheduler.js";
+import { text } from "./utils/text.js";
 
 let bootstrapped = false;
 let lastError = "";
@@ -106,6 +108,7 @@ onPlayerLeave = (playerId) => {
     charge.cancel(playerId);
     session.stop(playerId);
     commands.forgetPlayer(playerId);
+    identity.forget(playerId);
   } catch (error) {
     reportError("onPlayerLeave", error);
   }
@@ -123,7 +126,7 @@ onBlockStandStart = (playerId, x, y, z) => {
     const target = store.courseStartingAt(x, y, z);
     if (!target) return;
     const result = session.start(playerId, target, Date.now());
-    if (result.ok) hud.info(playerId, "Départ de « " + target.name + " » : garde le clic pour charger.");
+    if (result.ok) hud.info(playerId, [text("Starting \"" + target.name + "\" · hold left click to charge, release to shoot.", hud.COLOURS.good)]);
   } catch (error) {
     reportError("onBlockStandStart", error);
   }

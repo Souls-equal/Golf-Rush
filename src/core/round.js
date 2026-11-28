@@ -137,3 +137,22 @@ export function rank(entries) {
   });
   return list;
 }
+
+/**
+ * Par estimé d'un trou, à partir de sa longueur horizontale et de la portée
+ * d'un coup plein (`shotEstimate`, en blocs).
+ *
+ * Pur, donc testable : c'est ce qui permet de recalculer les 14 pars sans
+ * monde Bloxd, et donc de ne pas dépendre d'un chiffre tapé à la main.
+ * Borné 3 → 7 : un par 2 n'existe pas au golf, un par 9 non plus.
+ *
+ * @param {number} distance blocs
+ * @param {number} shotEstimate portée d'un coup plein
+ * @returns {number} 3 → 7
+ */
+export function estimatePar(distance, shotEstimate) {
+  const reach = Math.max(10, Number(shotEstimate) || 90);
+  const span = Math.max(0, Number(distance) || 0);
+  const estimate = 2 + Math.ceil(span / reach);
+  return Math.max(3, Math.min(7, estimate));
+}
