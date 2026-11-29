@@ -336,11 +336,18 @@ test("every selection button carries its own list and its own buy button", () =>
   assert.equal(tee.buyButtonText, "Mark", "the tee button must ask to be pressed");
   assert.equal(tee.userInput.type, "dropdown");
   assert.equal(tee.userInput.initialValue, "beta · beta");
-  assert.equal(world.shopItem("p1", "create.select").userInput.initialValue, "beta · beta");
+
+  /* Plus de bouton « Edit a map » : la map sur laquelle on agit EST la map
+   * éditée (`shop.targetMap` → `actions.focusCourse`). Supprimer et refaire
+   * suffit à choisir. */
+  assert.equal(world.shopItem("p1", "create.select"), null, "Edit a map is still in the shop");
+  world.buy("p1", "create.hole", "alpha · alpha");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha · alpha");
 
   /* Chaque bouton qui agit sur une map porte la liste, et la liste contient
    * bien les deux maps : on choisit, puis on appuie sur son bouton. */
-  for (const key of ["create.select", "create.tee", "create.hole", "create.remove"]) {
+  for (const key of ["create.tee", "create.hole", "create.remove"]) {
     const entry = world.shopItem("p1", key);
     assert.ok(entry.userInput, "no list on " + key);
     const options = Array.from(entry.userInput.dropdownOptions).join(",");
@@ -397,7 +404,6 @@ test("a button values nothing without its input", () => {
 
   /* Sans map, les boutons qui en demandent une sont désactivés au lieu de
    * laisser le joueur tourner en rond. */
-  assert.equal(world.shopItem("p1", "create.select").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").userInput, undefined);
 

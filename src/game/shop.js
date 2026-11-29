@@ -5,8 +5,9 @@
  *   Play     les 14 trous du parcours principal, la pratique sur place et les
  *            maps des joueurs (une liste déroulante) ;
  *   Create   le seed, la génération d'une zone, le départ et le trou marqués en
- *            marchant, la publication de la map sous son nom, puis les outils
- *            (choisir, supprimer).
+ *            marchant, la publication de la map sous son nom, puis de quoi la
+ *            supprimer. La map sur laquelle on agit est la map éditée : plus de
+ *            bouton « Edit a map ».
  *
  * Une map n'a pas de bouton « New map » : générer une zone CRÉE la map, et y
  * téléporte le joueur. Le seed est le premier bouton de Create parce que c'est
@@ -347,6 +348,11 @@ function buildPlay() {
  * valide avec son propre bouton : on choisit, puis on appuie. Aucun
  * `autoSubmit` : dérouler la liste ne doit jamais lancer l'action.
  *
+ * Il n'y a PAS de bouton « Edit a map » : la map sur laquelle on agit DEVIENT
+ * la map éditée (`shop.targetMap` → `actions.focusCourse`). Marquer un départ
+ * ou un trou sur `gen-2` suffit donc à basculer dessus, et supprimer une map
+ * pour la refaire est le seul « choix » dont on a besoin.
+ *
  * @param {Array<object>} list les maps éditables
  * @param {string|null} currentId la map que les boutons proposent par défaut
  * @param {object|null} editing la map éditée (pour rédiger la description)
@@ -376,15 +382,6 @@ function createItems(list, currentId, editing, draft, seed) {
       buy: "Generate",
       priority: 890,
       userInput: numberInput(SIZES, GEN.size),
-    },
-    "create.select": {
-      image: "Compass",
-      title: "Edit a map",
-      description: "Select the map to edit.",
-      buy: "Select",
-      priority: 700,
-      canBuy: !none,
-      userInput: maps,
     },
     "create.tee": {
       image: "Block of Gold",
@@ -418,7 +415,7 @@ function createItems(list, currentId, editing, draft, seed) {
       title: live ? "Rename the map" : "Publish the map",
       description: live
         ? "Renames " + editing.id + " in Play."
-        : "Publishes " + (editing ? editing.id : "the map") + " under the name you type.",
+        : "Publishes " + (editing ? editing.id : "the map") + " · the map you last worked on.",
       buy: live ? "Rename" : "Publish",
       priority: 580,
       canBuy: built,
@@ -616,16 +613,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       actions.setSeed(playerId, input);
       break;
-    case "create.select": {
-      if (!ownerOnly(playerId)) break;
-      const chosen = courseIdFromOption(input);
-      if (!chosen) {
-        hud.info(playerId, [text("Pick a map in the list, then press Select.", hud.COLOURS.info)]);
-        break;
-      }
-      actions.selectCourse(playerId, chosen);
-      break;
-    }
     case "create.tee":
       if (!ownerOnly(playerId)) break;
       if (targetMap(playerId, input)) actions.markTee(playerId);
