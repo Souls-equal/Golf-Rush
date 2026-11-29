@@ -417,8 +417,13 @@ Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis green d'herbe de jungle (greenRadius)
                   · la marque du départ (reposée)
                   puis la surface du centre → "Finish Block"
-Add the hole   ─► store.addHole(tee, hole, par) — la map a un trou
+(les deux)     ─► store.addHole(tee, hole, par provisoire 3) — le trou est posé
+                  dès que les DEUX marques existent, sans bouton
 Publish the map ─► store.publishCourse(map, nom) — la map s'ouvre à tout le monde
+                  puis la manche de validation démarre (`startCourse` avec
+                  `validation: true`)
+validation finie ─► core/round.parsFromStrokes → store.setCoursePars :
+                  le par de la map est le total joué MOINS UN COUP
 ```
 
 Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
@@ -615,7 +620,7 @@ génère sa zone, la marque, la publie. Ce qui est filtré, c'est le **chantier*
 `actions.editableCourses(joueur)` ne rend que les maps dont il est l'auteur
 (`store.owns`), et `actions.editingCourse(joueur)` en prend la **dernière** —
 celle qu'il vient de créer. Les boutons « Mark the tee », « Mark the hole »,
-« Add the hole », « Path mode », « Publish » et « Delete » n'ont donc **aucune
+« Path mode », « Publish » et « Delete » n'ont donc **aucune
 liste** : ils agissent sur ce seul terrain, et un `Generate` le remplace
 aussitôt (`onCourse` → `draft.courseId`). Publier partage le droit de **jouer**
 la map, pas celui de la modifier. Une map sans auteur (celles de `config.js`,
@@ -652,12 +657,11 @@ La ligne est **aplatie en une seule teinte sombre** (`utils/text.plain`, puis
 `MESSAGES.shop` : vert foncé pour un retour, rouge foncé pour un refus) : le
 fond du Shop est vert lime, les couleurs du chat (jaune `title`, bleu `stroke`,
 vert fluo `good`) s'y perdent. Et le texte est réduit au strict nécessaire —
-`Tee marked.`, `Finish marked.`, `Hole 2 added · par 3 · My course`,
-`Path redrawn · Large Whirl`, `Zone ready · Sunset Links`, `Rebuilding
-Sunset Links…` : pas de coordonnées, pas de décompte de blocs, pas de mode
-d'emploi.
+`Tee marked.`, `Hole 2 added.`, `Path redrawn · Large Whirl`, `Zone ready ·
+Sunset Links`, `Renamed to Sunset Links`, `Rebuilding Sunset Links…` : pas de
+coordonnées, pas de décompte de blocs, pas de mode d'emploi.
 
-Qui est concerné : `setSeed`, `generateZone`, `markTee`, `markHole`, `addHole`,
+Qui est concerné : `setSeed`, `generateZone`, `markTee`, `markHole`,
 `publishCourse`, `deleteCourse`, `stopRound`, `bringBall`, leurs erreurs, et les
 messages **asynchrones** qui répondent à ces clics — `generator.finish`,
 `paint.finish`, `forest.finish`. Restent dans le chat : tout ce qui se passe
@@ -688,7 +692,9 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   et **aucun `Math.random`** dans les quatre fichiers de génération (test sur
   les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
-  `scheduler.test.js` : logique pure, sans `api`.
+  `scheduler.test.js` : logique pure, sans `api` — dont `parsFromStrokes`, le
+  par d'une map tiré de sa manche de validation (total joué − 1, réparti au
+  prorata des trous).
 - `tests/maps.test.js` (3 cas) : une map créée est sauvegardée dans la base de
   son auteur et disparaît quand il la supprime ; à l'arrivée dans un autre
   monde, ses maps reviennent et sont jouables par les autres ; jouer une map que
@@ -745,7 +751,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   qui **efface** l'ancien chemin (ses colonnes redeviennent du fairway avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/world.test.js` (20 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (21 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
   **n'écrit aucun bloc**, joue un trou complet (construction en
@@ -764,7 +770,9 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
   l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté
   devient jouable, que rien ne pousse tout seul (tous les mobs sont refusés sauf
-  la balle, un `NPC`), et qu'aucune erreur interne n'est journalisée. C'est le test qui
+  la balle, un `NPC`), que **publier une map la fait jouer** (manche de
+  validation : son par devient le total joué − 1), et qu'aucune erreur interne
+  n'est journalisée. C'est le test qui
   attrape les erreurs d'API.
 - `tests/gen.test.js` : le plan procédural (même seed → même zone, fairway
   partout avec sa végétation, relief dans les bornes et sans falaise —

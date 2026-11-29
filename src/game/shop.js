@@ -81,7 +81,6 @@ export const UTIL = "classicGame:utilities";
 const MAIN_ID = "main";
 const SIZES = [48, 64, 96, 128, 192];
 /* Le nombre de coups d'un trou se tape au clavier : on borne quand même. */
-const MAX_SHOTS = 20;
 
 let built = false;
 let holeItems = 0;
@@ -379,11 +378,9 @@ function buildPlay() {
  *
  * @param {Array<object>} list les maps éditables du joueur
  * @param {object|null} editing la dernière map (pour rédiger la description)
- * @param {object|null} draft le brouillon du joueur (tee / trou en attente)
  */
-function createItems(list, editing, draft, seed) {
+function createItems(list, editing, seed) {
   const none = list.length === 0;
-  const ready = Boolean(draft && draft.tee && draft.hole);
   /* Une map est terminée quand elle a un trou : c'est le seul moment où la
    * publier a un sens (une map sans trou ne se joue pas). */
   const built = Boolean(editing && editing.holes && editing.holes.length > 0);
@@ -421,15 +418,6 @@ function createItems(list, editing, draft, seed) {
       priority: 610,
       canBuy: !none,
     },
-    "create.add": {
-      image: "Iron Hammer",
-      title: "Add the hole",
-      description: "Shots to finish this hole.",
-      buy: "Add",
-      priority: 600,
-      canBuy: ready,
-      userInput: { type: "number", placeholderText: "shots", initialValue: "3" },
-    },
     "create.mode": {
       image: "Iron Spade",
       title: "Path mode",
@@ -451,7 +439,7 @@ function createItems(list, editing, draft, seed) {
       title: live ? "Rename the map" : "Publish the map",
       description: live
         ? "Renames " + editing.name + "."
-        : "Publishes " + (editing ? editing.name : "the map") + ".",
+        : "Publishes " + (editing ? editing.name : "the map") + " · plays it.",
       buy: live ? "Rename" : "Publish",
       priority: 580,
       canBuy: built,
@@ -481,10 +469,9 @@ function createItems(list, editing, draft, seed) {
 function writeCreate(playerId) {
   /* Chacun reçoit SON chantier : la dernière map qu'il a faite, sans liste. */
   const list = playerId ? actions.editableCourses(playerId) : editableCourses();
-  const draft = playerId ? actions.draftOf(playerId) : null;
   const editing = playerId ? actions.editingCourse(playerId) : null;
   const seed = playerId ? actions.mapSeed(playerId) : actions.freeSeed();
-  const specs = createItems(list, editing, draft, seed);
+  const specs = createItems(list, editing, seed);
   for (const key in specs) {
     if (playerId) putFor(playerId, CREATE, key, specs[key]);
     else put(CREATE, key, specs[key]);
@@ -647,15 +634,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     case "create.hole":
       actions.markHole(playerId);
       break;
-    case "create.add": {
-      const shots = Math.round(Number(input) || 0);
-      if (!shots) {
-        hud.overShop(playerId, text("Type the number of shots.", hud.COLOURS.info));
-        break;
-      }
-      actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
-      break;
-    }
     case "create.mode": {
       actions.applyPathMode(playerId, input);
       break;
@@ -691,6 +669,13 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
  * ticks à sortir de terre) doit réveiller les boutons de Create : `actions`
  * nous rappelle ici, sans dépendre de `shop`. */
 actions.setChangeHook(refresh);
+
+/* Une manche de validation vient de fixer le par d'une map : la liste de Play
+ * l'affiche, elle doit être réécrite. */
+session.setFinishHook(function (finished) {
+  refresh(finished.playerId);
+  rebuild();
+});
 
 export function rebuild() {
   if (!built) return;

@@ -122,8 +122,9 @@ test("the shop has two categories, fourteen holes and free buttons", () => {
   assert.match(world.state.shop.get("golf.create/create.zone").description, /teleported into a zone of the chosen size/);
   assert.equal(world.state.shop.get("golf.create/create.tee").description, "Select the tee spot.");
   assert.equal(world.state.shop.get("golf.create/create.hole").description, "Select the hole spot.");
-  /* Le nombre de coups se tape : un champ nombre, pas une liste. */
-  assert.equal(world.state.shop.get("golf.create/create.add").userInput.type, "number");
+  /* Le par ne se tape plus : le trou se pose en marquant, et son par vient de
+   * la manche de validation. Plus de bouton « Add the hole ». */
+  assert.equal(world.state.shop.get("golf.create/create.add"), undefined, "Add the hole is still in the shop");
 
   /* Les catégories sont décrites, pas vides. */
   for (const key of categories) assert.ok(world.state.categories.get(key).description, "no description for " + key);
@@ -204,9 +205,7 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   assert.match(world.text(), /Tee marked\./);
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
-  assert.match(world.text(), /Finish marked\./);
-  world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added · par \d/);
+  assert.match(world.text(), /Hole 1 added\./);
 
   /* La liste déroulante du bouton Play est à jour à l'ouverture du Shop. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
@@ -248,9 +247,14 @@ test("every player builds their own map, and only their own", () => {
   world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 1.05, centre[2] - 12.5);
   world.buy("p1", "create.hole");
   world.tick(200);
-  world.buy("p1", "create.add", "3");
   world.buy("p1", "create.publish", "Guest Links");
-  assert.match(world.text(), /Published Guest Links/);
+  /* Publier annonce la map à tout le monde ET la fait jouer : p1 part de son
+   * départ, une manche de validation commence. */
+  assert.match(world.text(), /New course: Guest Links/);
+  assert.match(world.text(), /Hole 1\/1/);
+  /* `Leave the round`, le bouton de tout le monde : p1 n'est pas le
+   * propriétaire de ce monde. */
+  world.buy("p1", "play.stop");
 
   /* p2 la voit dans Play et peut la jouer… */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
@@ -330,8 +334,6 @@ test("two players build at the same time, each on their own ground", () => {
   world.api.setPosition("p2", c2[0] + 0.5, h2 + 1.05, c2[2] + 12.5);
   world.buy("p2", "create.hole");
   world.tick(300);
-  world.buy("p1", "create.add", "3");
-  world.buy("p2", "create.add", "4");
   world.tick(10);
 
   /* Chaque map a UN trou, le sien : les deux travaux ne se sont pas mélangés. */
@@ -340,8 +342,10 @@ test("two players build at the same time, each on their own ground", () => {
   const mineTwo = after.filter((entry) => entry.name === "Procedural Zone 2")[0];
   assert.equal(mineOne.holes.length, 1);
   assert.equal(mineTwo.holes.length, 1);
+  /* Le par est provisoire (3) : il vient de la manche de validation, pas d'un
+   * chiffre tapé à la main. */
   assert.equal(mineOne.holes[0].par, 3);
-  assert.equal(mineTwo.holes[0].par, 4);
+  assert.equal(mineTwo.holes[0].par, 3);
   /* Le joueur se tenait à z - 12.5 : la colonne marquée est celle du sol. */
   assert.equal(mineOne.holes[0].tee[2], c1[2] - 13, "the first tee is not where its author stood");
   assert.equal(mineTwo.holes[0].tee[2], c2[2] - 13, "the second tee is not where its author stood");
@@ -424,7 +428,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.api.setPosition("p1", cx + 0.5, north + 1.05, cz + 20.5);
   world.buy("p1", "create.hole");
   world.tick(120);
-  assert.match(world.text(), /Finish marked\./);
+  assert.match(world.text(), /Hole 1 added\./);
   assert.equal(world.api.getBlock(cx, north, cz + 20), GEN.blocks.finish, "no Finish Block");
   const blocks = Array.from(world.state.blocks.values());
   assert.ok(blocks.indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
@@ -478,8 +482,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.deepEqual(Array.from(after.entries()), Array.from(before.entries()), "the marks moved the terrain");
 
   /* Enfin le trou : la map devient jouable. */
-  world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added · par \d · Procedural Zone 1/);
+  assert.match(world.text(), /Hole 1 added\./);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "play.map", "Procedural Zone 1");
   world.tick(10);
@@ -560,7 +563,7 @@ test("Create has no map picker: you build on the map you just made", () => {
 
   /* Le chantier, c'est beta : c'est elle que le Shop nomme, et c'est elle que
    * le clic marque. */
-  assert.match(world.shopItem("p1", "create.publish").description, /Publishes beta\./);
+  assert.match(world.shopItem("p1", "create.publish").description, /Publishes beta · plays it\./);
   world.buy("p1", "create.tee");
   world.tick(30);
   assert.match(world.text(), /Tee marked\./);
@@ -582,7 +585,7 @@ test("Create has no map picker: you build on the map you just made", () => {
   const zone = world.shopItem("p1", "create.zone");
   assert.equal(zone.buyButtonText, "Generate");
   assert.equal(zone.userInput.initialValue, "128");
-  assert.equal(world.shopItem("p1", "create.add").userInput.initialValue, "3");
+  assert.equal(world.shopItem("p1", "create.add"), null, "Add the hole is still in the shop");
 
   /* AUCUN article n'agit au simple fait de dérouler sa liste : sinon on ne
    * peut plus choisir sans lancer l'action. */
@@ -623,13 +626,13 @@ test("Delete a map removes the last one, and the previous one takes over", () =>
   world.callbacks.playerCommand("p1", "/gr new alpha");
   world.callbacks.playerCommand("p1", "/gr new beta");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.match(world.shopItem("p1", "create.publish").description, /beta/);
+  assert.match(world.shopItem("p1", "create.publish").description, /beta · plays it\./);
 
   /* Un clic, aucune choix : c'est beta (la dernière) qui part. */
   world.buy("p1", "create.remove");
   assert.match(world.text(), /beta deleted\./);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.match(world.shopItem("p1", "create.publish").description, /alpha/);
+  assert.match(world.shopItem("p1", "create.publish").description, /alpha · plays it\./);
   assert.notEqual(world.shopItem("p1", "create.tee").canBuy, false, "the previous map cannot be marked");
 
   /* Plus une seule map : les boutons se désactivent, et le clic ne casse
@@ -657,14 +660,14 @@ test("a button values nothing without its input", () => {
   assert.equal(world.shopItem("p1", "create.tee").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").userInput, undefined);
 
-  /* Un nombre de coups vide ne crée rien non plus. */
+  /* Marquer le départ ne suffit pas à poser un trou : il faut les deux
+   * points. Le trou apparaît au second, avec un par provisoire. */
   world.callbacks.playerCommand("p1", "/gr new links");
   world.api.setPosition("p1", 1.5, 21, 1.5);
   world.buy("p1", "create.tee");
-  world.api.setPosition("p1", 5.5, 21, 5.5);
-  world.buy("p1", "create.hole");
-  world.buy("p1", "create.add", "");
-  assert.match(world.text(), /Type the number of shots\./);
+  assert.match(world.text(), /Tee marked\./);
+  const mine = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "links").pop();
+  assert.equal(mine.holes.length, 0, "a hole appeared without its finish");
 });
 
 test("a zone and its marks are a pure function of the seed and the two spots", () => {
@@ -824,7 +827,6 @@ test("Bring my ball sits in Bloxd's utilities category, only with a ball", () =>
   world.buy("p1", "create.tee");
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
-  world.buy("p1", "create.add", "3");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "play.map", "links");
   world.tick(10);
@@ -869,8 +871,7 @@ test("export, reload, recompute and undo left the shop for the owner console", (
   world.buy("p1", "create.tee");
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
-  world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added · par \d/);
+  assert.match(world.text(), /Hole 1 added\./);
 
   world.callbacks.playerCommand("p1", "/gr undo");
   assert.match(world.text(), /Hole 1 removed from links/);
@@ -901,7 +902,6 @@ test("a course is published under its own name, and only then is it everyone's",
   world.buy("p1", "create.tee");
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
-  world.buy("p1", "create.add", "3");
 
   /* Un trou ajouté : le bouton apparaît, avec une saisie de nom au clavier. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
@@ -927,8 +927,10 @@ test("a course is published under its own name, and only then is it everyone's",
 
   /* Publier : le nom choisi est enregistré, et il est annoncé à tous. */
   world.buy("p1", "create.publish", "Sunset Links");
-  assert.match(world.text(), /Published Sunset Links/);
   assert.match(world.text(), /New course: Sunset Links/);
+  /* Valider, c'est jouer : la manche de validation part de son départ. */
+  assert.match(world.text(), /Hole 1\/1 · par 3 · \d+ blocks · Sunset Links/);
+  world.buy("p1", "play.stop");
 
   const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
   const links = saved.filter((entry) => entry.id === "links")[0];
@@ -965,7 +967,6 @@ test("une map s'appelle par le nom que le joueur a choisi, jamais par son identi
   world.buy("p1", "create.tee");
   world.api.setPosition("p1", 10.5, 21, 10.5);
   world.buy("p1", "create.hole");
-  world.buy("p1", "create.add", "3");
   world.tick(30);
 
   /* La liste ne montre que le nom. */
@@ -978,12 +979,16 @@ test("une map s'appelle par le nom que le joueur a choisi, jamais par son identi
   world.buy("p1", "play.map", "My course");
   world.tick(10);
   assert.match(world.text(), /Hole 1\/1/);
-  world.callbacks.playerCommand("p1", "/gr stop");
+  /* `Leave the round`, le bouton de tout le monde : p1 n'est pas le
+   * propriétaire de ce monde. */
+  world.buy("p1", "play.stop");
 
   /* Publier sous un nom choisi : nulle part l'identifiant n'apparaît. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "create.publish", "Sunset Links");
-  assert.match(world.text(), /Published Sunset Links/);
+  assert.match(world.text(), /New course: Sunset Links/);
+  assert.match(world.text(), /Hole 1\/1 · par 3 · \d+ blocks · Sunset Links/);
+  world.buy("p1", "play.stop");
   assert.equal(world.text().indexOf("links"), -1, "the internal id leaked into the chat");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   const publish = world.shopItem("p1", "create.publish");
@@ -1015,7 +1020,6 @@ test("two maps with the same name are told apart in the Play list", () => {
     world.buy("p1", "create.tee");
     world.api.setPosition("p1", 10.5, 21, 10.5);
     world.buy("p1", "create.hole");
-    world.buy("p1", "create.add", "3");
     world.tick(40);
     world.buy("p1", "create.publish", name);
   };
@@ -1051,11 +1055,11 @@ test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   assert.ok((Array.isArray(okLine) ? okLine[0] : okLine).str.length <= 60, "the shop line is too long");
 
   /* Un clic qui ne peut pas aboutir répond dans le Shop aussi, en rouge sombre. */
-  world.buy("p1", "create.add", "3");
-  assert.match(world.shopText(), /Mark the hole first\./);
+  world.buy("p1", "create.mode", "Normal Line");
+  assert.match(world.shopText(), /Add a hole first\./);
   const badLine = world.state.shopRaw[world.state.shopRaw.length - 1][1];
   assert.equal((Array.isArray(badLine) ? badLine[0] : badLine).style.color, MESSAGES.shop.bad);
-  assert.equal(/Stand on the hole/.test(world.chat()), false, "the refusal flooded the chat");
+  assert.equal(/Add a hole first/.test(world.chat()), false, "the refusal flooded the chat");
 
   /* Shop fermé : le message doit bien arriver quelque part, donc dans le
    * chat. */
@@ -1063,11 +1067,10 @@ test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   world.callbacks.onPlayerToggledShopMenu("p1", false);
   world.buy("p1", "create.hole");
   world.tick(60);
-  assert.match(world.chat(), /Finish marked\./);
+  assert.match(world.chat(), /Hole 1 added\./);
 
   /* Une partie qui commence reste dans le chat, même Shop ouvert : c'est la
    * partie, pas un bouton. */
-  world.buy("p1", "create.add", "3");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "play.map", "My course");
   world.tick(10);

@@ -157,3 +157,50 @@ export function estimatePar(distance, shotEstimate) {
   const estimate = 2 + Math.ceil(span / reach);
   return Math.max(3, Math.min(7, estimate));
 }
+
+/**
+ * Le par d'une map, déduit de la manche que son auteur vient de jouer : le
+ * total joué **moins un coup**, réparti sur les trous au prorata de ce qu'ils
+ * ont coûté.
+ *
+ * Un seul trou : le par est exactement `coups - 1`. Plusieurs trous : la somme
+ * des pars vaut `total - 1`, chaque trou recevant au moins 1, et les trous qui
+ * ont coûté le plus reçoivent les coups restants.
+ *
+ * @param {Array<number>} strokes coups par trou, dans l'ordre du parcours
+ * @returns {Array<number>} le par de chaque trou (même longueur)
+ */
+export function parsFromStrokes(strokes) {
+  const played = (Array.isArray(strokes) ? strokes : []).map(function (value) {
+    return Math.max(1, Math.round(Number(value) || 1));
+  });
+  const count = played.length;
+  if (!count) return [];
+  let sum = 0;
+  for (let i = 0; i < count; i++) sum += played[i];
+  /* Un par ne descend pas sous 1 par trou : une manche de 2 coups sur 3 trous
+   * ne peut pas donner des pars négatifs. */
+  const total = Math.max(count, sum - 1);
+  const pars = played.map(function (value) {
+    return Math.max(1, Math.floor((value * total) / sum));
+  });
+  let rest = total - pars.reduce(function (acc, value) { return acc + value; }, 0);
+  /* Les plus gros restes d'abord : ce sont les trous qui ont le plus payé. */
+  const order = played
+    .map(function (value, index) { return { index, remainder: (value * total) % sum }; })
+    .sort(function (a, b) { return b.remainder - a.remainder || a.index - b.index; });
+  let cursor = 0;
+  while (rest > 0) {
+    pars[order[cursor % count].index] += 1;
+    rest--;
+    cursor++;
+  }
+  while (rest < 0) {
+    let biggest = 0;
+    for (let i = 1; i < count; i++) if (pars[i] > pars[biggest]) biggest = i;
+    if (pars[biggest] <= 1) break;
+    pars[biggest] -= 1;
+    rest++;
+  }
+  return pars;
+}
