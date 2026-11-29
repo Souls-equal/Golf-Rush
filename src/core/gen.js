@@ -133,17 +133,72 @@ export function spotForSeed(seed) {
 }
 
 /**
+ * L'endroit d'une map qui arrive dans un lobby où elle n'a jamais été
+ * construite : un point tiré de ses propres données (son seed et son id), et
+ * assez loin des zones que ce lobby connaît déjà pour ne pas leur marcher
+ * dessus. Deux lobbies différents, ayant donc des zones différentes, posent la
+ * même map à deux endroits différents — c'est le « faux virus » : chaque lobby
+ * attrape les maps des joueurs qui passent, chacune à sa place.
+ *
+ * Le calcul est **déterministe** : même map, même liste de zones prises, même
+ * point. Pas de `Math.random`, sinon deux reconstructions du même monde
+ * donneraient deux endroits.
+ *
+ * @param {number|string} seed
+ * @param {string} [id] l'identifiant de la map (deux maps du même seed ne
+ *   doivent pas atterrir au même endroit)
+ * @param {Array<{spot:number[], size?:number}>} [taken] les zones déjà placées
+ * @param {{gap?:number}} [options] marge entre deux zones, en blocs
+ * @returns {number[]} `[x, y, z]`
+ */
+export function spotForMap(seed, id, taken, options) {
+  const gap = Math.max(0, Number(options && options.gap) || 0);
+  const takenList = Array.isArray(taken) ? taken : [];
+  const value = normalizeSeed(typeof seed === "string" ? seedFromText(seed) : seed);
+  const base = mixSeeds(value, seedFromText(String(id || "map")), takenList.length, 7, 613);
+  for (let attempt = 0; attempt < 48; attempt++) {
+    const spot = spotForSeed(mixSeeds(base, attempt + 1, 1031, 0, 0));
+    if (!spotTooClose(spot, takenList, gap)) return spot;
+  }
+  /* 48 essais et toujours pas de place : le monde est saturé. Le dernier point
+   * fera l'affaire — deux zones qui se touchent valent mieux qu'une map
+   * impossible à poser. */
+  return spotForSeed(base);
+}
+
+/**
+ * Deux zones se marchent-elles dessus ? On compare les carrés de leur centre,
+ * dans le plan horizontal : deux zones à la même colonne mais à des hauteurs
+ * différentes se chevaucheraient quand même en vue aérienne, et le joueur ne
+ * saurait plus laquelle il foule.
+ */
+export function spotTooClose(spot, taken, gap) {
+  if (!Array.isArray(spot) || spot.length < 3) return true;
+  const list = Array.isArray(taken) ? taken : [];
+  for (let i = 0; i < list.length; i++) {
+    const other = list[i] && Array.isArray(list[i].spot) ? list[i].spot : null;
+    if (!other) continue;
+    const reach = gap + (Math.max(0, Number(list[i].size) || 0)) / 2;
+    if (Math.abs(Number(other[0]) - spot[0]) < reach && Math.abs(Number(other[2]) - spot[2]) < reach) return true;
+  }
+  return false;
+}
+
+/**
  * Le plan complet d'une zone, à partir du seul seed (et de sa taille) :
  * l'endroit, le relief, tout. C'est LA fonction qui définit une map — deux
  * appels avec les mêmes arguments donnent le même monde, bloc pour bloc.
  *
  * @param {number|string} seed
  * @param {number} [size]
+ * @param {number[]} [centre] l'endroit choisi par le lobby (voir
+ *   `spotForMap`) ; sans lui, l'endroit vient du seed seul
  * @returns {object} plan (voir `createPlan`)
  */
-export function planForSeed(seed, size) {
+export function planForSeed(seed, size, centre) {
   const value = typeof seed === "string" ? seedFromText(seed) : normalizeSeed(seed);
-  return createPlan({ seed: value, centre: spotForSeed(value), size: size });
+  const spot = Array.isArray(centre) && centre.length >= 3 ? centre : spotForSeed(value);
+  return createPlan({ seed: value, centre: spot, size: size });
 }
 
 /* ------------------------------------------------------------------ *

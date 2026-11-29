@@ -14,7 +14,8 @@
  * empêcher le monde de démarrer — au pire on repart des valeurs de config.js.
  */
 
-import { DEFAULTS, COURSES } from "../config.js";
+import { DEFAULTS, COURSES, GEN } from "../config.js";
+import { spotForMap, spotForSeed } from "../core/gen.js";
 
 const TUNING_KEY = "golfrush.tuning.v1";
 const COURSES_KEY = "golfrush.courses.v1";
@@ -28,6 +29,10 @@ let courses = cloneCourses(COURSES);
 let loaded = false;
 let results = [];
 
+/* Les maps supprimées pour de bon dans ce monde, par identifiant : elles ne
+ * reviennent pas dans la sauvegarde de leur auteur (voir `saveOwnMaps`). */
+let forgotten = {};
+
 /* Index des blocs de départ (premier trou de chaque map) → map. Reconstruit
  * à chaque changement de map : `onBlockStandStart` est un callback très
  * fréquent, il doit répondre par une simple recherche dans une Map. */
@@ -35,6 +40,18 @@ let teeIndex = null;
 
 function teeKey(x, y, z) {
   return Math.floor(x) + "," + Math.floor(y) + "," + Math.floor(z);
+}
+
+/** Un triplet de coordonnées, ou null. */
+function spotOf(value) {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const out = [];
+  for (let i = 0; i < 3; i++) {
+    const n = Math.round(Number(value[i]));
+    if (!Number.isFinite(n)) return null;
+    out.push(n);
+  }
+  return out;
 }
 
 function cloneCourses(list) {
@@ -69,6 +86,16 @@ function cloneCourses(list) {
     /* Le mode du parcours (`PATH_MODES`) : c'est lui qui décide de la forme et
      * de la largeur du chemin, trou après trou. */
     if (course.mode) entry.mode = String(course.mode);
+    /* L'endroit où CE lobby a construit la zone (`courseSpot`) : les trous sont
+     * en coordonnées absolues de ce cadre-là. C'est lui qui permet de retrouver
+     * le terrain après un redémarrage, et de déplacer la map dans un autre
+     * lobby sans la déformer. */
+    const spot = spotOf(course.spot);
+    if (spot) entry.spot = spot;
+    /* Une map attrapée au passage (elle vient de la base d'un joueur) : c'est
+     * elle qu'un lobby oublie en premier quand il en garde trop. */
+    if (course.imported) entry.imported = true;
+    if (Number.isFinite(Number(course.seen))) entry.seen = Math.round(Number(course.seen));
     out.push(entry);
   }
   return out;
@@ -220,6 +247,7 @@ export function reload() {
   tuning = Object.assign({}, DEFAULTS);
   courses = cloneCourses(COURSES);
   teeIndex = null;
+  forgotten = {};
   load();
 }
 
@@ -310,6 +338,9 @@ export function addCourse(id, name, extra) {
     /* Le mode du parcours fait partie de la map dès sa naissance : une zone
      * neuve part en `normal-line` (voir `generator.js`). */
     if (extra.mode) course.mode = String(extra.mode);
+    /* L'endroit où la zone est posée dans ce lobby (voir `placeInLobby`). */
+    const spot = spotOf(extra.spot);
+    if (spot) course.spot = spot;
     /* Une map neuve est un brouillon : elle n'entre dans Play qu'une fois
      * publiée (`publishCourse`). */
     if (extra.published === false) course.published = false;
@@ -325,6 +356,9 @@ export function removeCourse(id) {
   courses = courses.filter(function (item) {
     return item !== course;
   });
+  /* Supprimée pour de bon : sa sauvegarde personnelle ne doit pas la ramener au
+   * prochain enregistrement (voir `saveOwnMaps`). */
+  forgotten[String(course.id).toLowerCase()] = true;
   saveCourses();
   return true;
 }
@@ -368,6 +402,133 @@ export function removeHole(course, index) {
 }
 
 /* ------------------------------------------------------------------ *
+ * L'endroit où une map a été construite
+ * ------------------------------------------------------------------ *
+ * Un trou est deux blocs, en coordonnées absolues : une map n'a donc de sens
+ * que dans le cadre de l'endroit où elle a été dessinée. Cet endroit — le
+ * centre de sa zone — est ce que le lobby retient (`courses[].spot`, dans SA
+ * base), et c'est ce qui lui permet de retrouver le terrain au redémarrage :
+ * le seed refait les collines, l'emplacement dit où les poser.
+ *
+ * Une map qui arrive dans un lobby où elle n'a jamais été construite n'a pas
+ * d'emplacement ici : on lui en donne un, tiré de ses propres données et au
+ * large des zones déjà posées (`core/gen.js: spotForMap`), puis on déplace ses
+ * trous de la même distance. C'est la prolifération : chaque lobby attrape les
+ * maps des joueurs qui passent, chacune à sa place, et s'en souvient.
+ */
+
+/**
+ * L'emplacement d'une map **dans ce lobby**.
+ *
+ * Une map d'avant cette version n'a pas d'emplacement enregistré : le seed
+ * seul décidait de l'endroit, donc elle est là où le seed l'a posée, et ses
+ * coordonnées restent valables.
+ *
+ * @returns {number[]|null} `[x, y, z]` (le centre de la zone)
+ */
+export function courseSpot(course) {
+  if (!course) return null;
+  const saved = spotOf(course.spot);
+  if (saved) return saved;
+  const seed = Number(course.seed);
+  return seed >= 1 ? spotForSeed(seed) : null;
+}
+
+/** Écrit l'emplacement dans la base du lobby. */
+export function rememberSpot(course, spot) {
+  const value = spotOf(spot);
+  if (!course || !value) return null;
+  course.spot = value;
+  saveCourses();
+  return value;
+}
+
+/** Déplace les trous d'une map en bloc (aucune déformation : un décalage). */
+function translateHoles(course, delta) {
+  if (!course || !Array.isArray(delta)) return 0;
+  if (!delta[0] && !delta[1] && !delta[2]) return 0;
+  const holes = Array.isArray(course.holes) ? course.holes : [];
+  let moved = 0;
+  for (let i = 0; i < holes.length; i++) {
+    const hole = holes[i];
+    if (!hole || typeof hole !== "object") continue;
+    for (const key of ["tee", "hole"]) {
+      const point = hole[key];
+      if (!Array.isArray(point) || point.length < 3) continue;
+      hole[key] = [point[0] + delta[0], point[1] + delta[1], point[2] + delta[2]];
+      moved++;
+    }
+  }
+  return moved;
+}
+
+/** Les zones que ce lobby connaît, pour en poser une nouvelle au large. */
+function lobbyZones() {
+  const out = [];
+  for (let i = 0; i < courses.length; i++) {
+    const spot = courseSpot(courses[i]);
+    if (!spot) continue;
+    out.push({ spot: spot, size: Math.round(Number(courses[i].size) || Number(GEN.size) || 0) });
+  }
+  return out;
+}
+
+/**
+ * Donne un endroit à une map qui arrive dans ce lobby : un point tiré de ses
+ * données, loin des zones déjà posées, et ses trous suivent. Enregistré dans la
+ * base du lobby, donc retrouvé tel quel au redémarrage suivant.
+ *
+ * @returns {number[]|null}
+ */
+export function placeInLobby(course) {
+  if (!course) return null;
+  const seed = Number(course.seed);
+  if (!(seed >= 1)) return null;
+  const spot = spotForMap(seed, course.id, lobbyZones(), { gap: Number(GEN.spotGap) || 0 });
+  const frame = courseSpot(course);
+  if (frame) translateHoles(course, [spot[0] - frame[0], spot[1] - frame[1], spot[2] - frame[2]]);
+  course.spot = spot;
+  saveCourses();
+  return spot;
+}
+
+/** Le compteur d'ancienneté des maps attrapées au passage. */
+function nextSeen() {
+  let top = 0;
+  for (let i = 0; i < courses.length; i++) {
+    const seen = Number(courses[i].seen);
+    if (Number.isFinite(seen) && seen > top) top = seen;
+  }
+  return top + 1;
+}
+
+/**
+ * Un lobby ne garde pas tout : au-delà de `maxLobbyMaps` maps attrapées au
+ * passage, il oublie les plus anciennes. Les maps créées sur place ne partent
+ * jamais ; leurs collines, elles, restent dans le monde dans tous les cas.
+ *
+ * @returns {Array<object>} les maps oubliées
+ */
+export function pruneLobby() {
+  const max = Math.max(1, Math.round(Number(settings().maxLobbyMaps) || 0));
+  const imported = courses.filter(function (course) {
+    return course.imported === true;
+  });
+  if (imported.length <= max) return [];
+  imported.sort(function (a, b) {
+    return (Number(a.seen) || 0) - (Number(b.seen) || 0);
+  });
+  const dropped = imported.slice(0, imported.length - max);
+  for (let i = 0; i < dropped.length; i++) {
+    courses = courses.filter(function (course) {
+      return course !== dropped[i];
+    });
+  }
+  if (dropped.length) saveCourses();
+  return dropped;
+}
+
+/* ------------------------------------------------------------------ *
  * La sauvegarde personnelle des maps
  * ------------------------------------------------------------------ */
 
@@ -408,8 +569,26 @@ export function saveOwnMaps(playerId) {
   const owner = ownerKey(playerId);
   if (!owner) return false;
   const mine = [];
+  const live = {};
   for (let i = 0; i < courses.length; i++) {
-    if (courses[i].owner === owner) mine.push(courses[i]);
+    if (courses[i].owner !== owner) continue;
+    mine.push(courses[i]);
+    live[courses[i].id] = true;
+  }
+  /* Une map que CE monde ne connaît pas n'a pas à disparaître de la sauvegarde
+   * de son auteur : un lobby peut l'avoir oubliée (`pruneLobby`), elle est
+   * toujours à lui. Ce qu'il a supprimé ici, en revanche, s'en va
+   * (`forgotten`, rempli par `removeCourse`). Et une map dont l'identifiant est
+   * pris ici par quelqu'un d'autre n'est pas recopiée : ce serait un doublon à
+   * son prochain retour. */
+  const kept = readOwnMaps(playerId);
+  for (let i = 0; i < kept.length; i++) {
+    const entry = kept[i];
+    if (live[entry.id]) continue;
+    if (forgotten[String(entry.id).toLowerCase()]) continue;
+    const taken = findCourse(entry.id);
+    if (taken && taken.owner !== owner) continue;
+    mine.push(entry);
   }
   try {
     api.setPlayerDbValue(playerId, PLAYER_MAPS_KEY, JSON.stringify(mine));
@@ -455,21 +634,43 @@ export function restoreOwnMaps(playerId) {
       existing = null;
     }
     if (existing) {
-      /* La sauvegarde de l'auteur fait foi : c'est lui qui a construit. */
+      /* La sauvegarde de l'auteur fait foi : c'est lui qui a construit. Mais
+       * ses trous sont dans le cadre de SON emplacement, qui n'est pas
+       * forcément celui de ce lobby : on les ramène ici avant de les adopter. */
+      const frame = spotOf(existing.spot);
+      const source = courseSpot(entry);
+      if (frame && source) {
+        translateHoles(entry, [frame[0] - source[0], frame[1] - source[1], frame[2] - source[2]]);
+      }
       existing.name = entry.name;
       existing.holes = entry.holes;
       if (entry.seed) existing.seed = entry.seed;
       if (entry.size) existing.size = entry.size;
+      if (entry.mode) existing.mode = entry.mode;
+      /* Le lobby ne savait pas encore où il l'avait posée : il apprend le
+       * cadre d'origine, qui est celui de ses trous. */
+      if (!frame) {
+        const saved = spotOf(entry.spot);
+        if (saved) existing.spot = saved;
+      }
       if (entry.published === false) existing.published = false;
       else delete existing.published;
+      if (existing.imported) existing.seen = nextSeen();
       restored.push(existing);
     } else {
+      /* Une map que ce lobby n'a jamais construite : il lui donne un endroit à
+       * lui, tiré des données de la map, et s'en souvient (prolifération). */
+      placeInLobby(entry);
+      entry.imported = true;
+      entry.seen = nextSeen();
       courses.push(entry);
       restored.push(entry);
     }
     changed = true;
   }
   if (changed) saveCourses();
+  /* Il y a une limite à ce qu'un lobby retient de tous ces passants. */
+  pruneLobby();
   return restored;
 }
 
@@ -512,6 +713,10 @@ export function coursesAsCode() {
       lines.push("    seed: " + course.seed + ",");
     }
     if (course.size) lines.push("    size: " + course.size + ",");
+    /* L'endroit où ce lobby l'a posée : sans lui, la map repartirait à
+     * l'endroit que son seed impose (voir `courseSpot`). */
+    const spot = spotOf(course.spot);
+    if (spot) lines.push("    spot: [" + spot.join(", ") + "],");
     /* Un brouillon ne se publie pas tout seul en passant par la table. */
     if (!isPublished(course)) lines.push("    published: false,");
     lines.push("    holes: [");

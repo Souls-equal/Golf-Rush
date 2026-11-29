@@ -29,6 +29,7 @@ import * as forest from "./forest.js";
 import * as hud from "./hud.js";
 import * as marks from "./marks.js";
 import * as paint from "./paint.js";
+import * as store from "./store.js";
 
 /** Les colonnes de l'ancien chemin, tous trous confondus (sans doublon). */
 function oldPathCells(course, seed, mode) {
@@ -104,7 +105,9 @@ export function apply(course, options) {
     then: function () {
       /* 4. Les arbres suivent : ceux du nouveau chemin s'en vont, ceux de
        * l'ancien reviennent. */
-      const plan = planForSeed(seed, Number(course.size) || 128);
+      /* La forêt se replante autour de l'herbe, donc à l'emplacement du
+       * lobby — pas à l'endroit que le seed imposerait ailleurs. */
+      const plan = planForSeed(seed, Number(course.size) || 128, store.courseSpot(course));
       forest.refresh(plan, { playerId: playerId, plant: true });
       hud.overShop(playerId, text("Path redrawn · " + marks.styleName(course.mode), hud.COLOURS.info));
       done();

@@ -25,7 +25,9 @@ import {
   reliefAt,
   rowRects,
   seedFromText,
+  spotForMap,
   spotForSeed,
+  spotTooClose,
   treeRects,
   treesInPlan,
 } from "../src/core/gen.js";
@@ -376,4 +378,31 @@ test("la forme d'un arbre : tronc, 5×2×5, 3×1×3, puis la croix", () => {
   const tall = treeRects({ x: 0, z: 0, y: 10, height: 3, log: "Pine Log", leaves: "Pine Leaves" });
   assert.deepEqual(tall[0].p2, [0, 13, 0]);
   assert.deepEqual(tall[1].p1, [0 - 2, 14, 0 - 2]);
+});
+
+test("une map qui arrive dans un lobby se pose au large des zones connues", () => {
+  /* Le point vient des données de la map (seed + id) : même map, même liste de
+   * zones prises, même endroit — sinon deux reconstructions du même monde
+   * donneraient deux forêts. */
+  const first = spotForMap(4242, "gen-1", [], { gap: GEN.spotGap });
+  assert.equal(first.length, 3);
+  assert.equal(spotForMap(4242, "gen-1", [], { gap: GEN.spotGap }).join(","), first.join(","));
+  /* Deux maps différentes du même seed ne se superposent pas. */
+  const other = spotForMap(4242, "gen-2", [], { gap: GEN.spotGap });
+  assert.notEqual(other.join(","), first.join(","), "two maps of the same seed share a spot");
+
+  /* Les zones déjà en place sont évitées : celle qu'on vient de prendre est
+   * dans la liste, et la suivante se pose ailleurs. */
+  const taken = [{ spot: first, size: GEN.size }];
+  for (let i = 0; i < 8; i++) {
+    const spot = spotForMap(1000 + i, "gen-" + i, taken, { gap: GEN.spotGap });
+    assert.equal(spotTooClose(spot, taken, GEN.spotGap), false, "zone " + i + " lands on another one");
+    taken.push({ spot: spot, size: GEN.size });
+  }
+});
+
+test("deux zones se marchent dessus si leurs carrés se recouvrent", () => {
+  assert.equal(spotTooClose([0, 1000, 0], [{ spot: [10, 5000, 10], size: 48 }], 32), true);
+  assert.equal(spotTooClose([0, 1000, 0], [{ spot: [400, 5000, 400], size: 48 }], 32), false);
+  assert.equal(spotTooClose([0, 1000, 0], [], 32), false);
 });

@@ -185,7 +185,7 @@ au format `temps|coups|nom`.
 | Quoi | Où | Clé |
 | --- | --- | --- |
 | Réglages (`/gr set`) | base du lobby | `golfrush.tuning.v1` |
-| Maps (`/gr new`, `/gr add`) | base du lobby | `golfrush.courses.v1` |
+| Maps (`/gr new`, `/gr add`), avec leur **emplacement** | base du lobby | `golfrush.courses.v1` |
 | Records | base du joueur | `golfrush.pb.v1.<map>` |
 | Classement de session | mémoire | — (vidé au redémarrage) |
 
@@ -210,7 +210,7 @@ src/game/generator.js    pose la zone par paquets, téléporte, enregistre la ma
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
 src/game/marks.js        les opérations d'un trou (tablier, chemin, green, marques)
 src/game/forest.js       les arbres du fairway, plantés une fois l'herbe posée
-src/game/zones.js        ce qui existe déjà dans ce monde (sol, tabliers)
+src/game/zones.js        ce qui existe déjà dans ce monde (sol par emplacement, tabliers)
 src/game/rebuild.js      refaire une map absente du monde, depuis son seed
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
 src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
@@ -375,11 +375,43 @@ serveurs peuvent très bien avoir créé chacun leur `gen-1`. L'opération réé
 base du lobby : c'est ce qui rend les maps jouables **pour tout le monde** dès
 l'arrivée de leur auteur.
 
+### L'emplacement : chaque lobby se souvient d'où il a posé quoi
+
+Un trou est deux blocs, en coordonnées **absolues** : une map n'a donc de sens
+que dans le cadre de l'endroit où elle a été dessinée. Cet endroit — le centre de
+sa zone — est noté avec la map (`courses[].spot`), dans la base du lobby :
+
+```
+zone générée          meta.spot = plan.centre          (store.addCourse)
+map posée dans un lobby store.placeInLobby → spot + trous décalés d'autant
+redémarrage           store.courseSpot(map) → le lobby retrouve l'emplacement
+                      zones.groundAt(seed, spot, size) lit les blocs : sol présent
+                      → rien à refaire (on n'y croit pas sur parole, on regarde)
+```
+
+**Une map qui arrive** dans un lobby où elle n'a jamais été construite n'a pas
+d'emplacement : `store.placeInLobby` lui en donne un, tiré de ses propres données
+(`core/gen.js: spotForMap` — seed + id, déterministe) et au large des zones déjà
+posées (`GEN.spotGap`), puis **décale ses trous de la même distance** : rien
+n'est déformé, tout est déplacé. L'emplacement et les trous traduits sont écrits
+dans la base du lobby, donc retrouvés tels quels au redémarrage suivant et au
+passage suivant du même joueur.
+
+C'est la **prolifération** : chaque lobby attrape les maps des joueurs qui
+passent, chacune à sa place, et s'en souvient. Une map d'avant cette version n'a
+pas d'emplacement : le seed seul décidait, donc elle est là où le seed l'a posée
+(`courseSpot` le déduit), et ses coordonnées restent valables.
+
+Un lobby ne garde pas tout : au-delà de `maxLobbyMaps` maps **attrapées**
+(`courses[].imported`), il oublie les plus anciennes (`seen`, LRU). Les maps
+créées sur place et celles de `config.js` ne partent jamais ; leurs collines, de
+toute façon, restent dans le monde.
+
 **La reconstruction** (`src/game/rebuild.js`) se déclenche au moment de jouer,
 pas à l'arrivée : faire attendre tout le monde à l'entrée serait absurde.
 
 ```
-1. sol      generator.start({seed, size, course, teleport:false})
+1. sol      generator.start({seed, size, spot, course, teleport:false})
             — la map existante est réutilisée, le joueur n'est PAS téléporté
               au milieu de la zone : la partie l'emmènera à son départ
 2. herbe    paint.enqueue(marks.holeOperations(seed, tee, hole) pour chaque trou)
@@ -401,6 +433,8 @@ immédiate.
 
 Une reconstruction se lance quand on **joue une map absente du monde**
 (`actions.playMap` → `rebuild.ensure`) : la partie démarre quand son sol est là.
+`missing()` répond `"wait"` quand le chunk du sol est en cours de chargement : on
+a demandé, on repasse — ce n'est pas un échec.
 Finir un parcours, lui, ne lance rien : on ne pousse personne vers une autre
 map.
 
@@ -701,25 +735,31 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 10. Tests
 
-- `tests/gen.test.js` (12 cas) : la zone sans monde Bloxd — même seed = mêmes
+- `tests/gen.test.js` (14 cas) : la zone sans monde Bloxd — même seed = mêmes
   collines, même seed = même endroit (`spotForSeed`), `planForSeed` stable,
   `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre), `mixSeeds`
   sensible à chaque argument, la forêt (grille décalée, trois essences, tronc de
   1 à 3, rond d'arrivée dégagé, même seed = même forêt) et la forme d'un
   arbre (tronc, 5×2×5, 3×1×3, croix du sommet, les deux passes feuilles/tronc),
   et **aucun `Math.random`** dans les quatre fichiers de génération (test sur
-  les sources).
+  les sources). Et l'emplacement d'une map qui arrive (`spotForMap`) : même map
+  + même liste de zones prises → même point, deux maps du même seed ne se
+  superposent pas, et chacune se pose au large des précédentes (`spotTooClose`).
 - `tests/swing.test.js`, `terrain.test.js` (10 cas), `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api` — dont le fairway qui divise la
   vitesse par 2.5 à l'atterrissage et pas pendant un roulé, et
   `parsFromStrokes`, le
   par d'une map tiré de sa manche de validation (total joué − 1, réparti au
   prorata des trous).
-- `tests/maps.test.js` (3 cas) : une map créée est sauvegardée dans la base de
+- `tests/maps.test.js` (5 cas) : une map créée est sauvegardée dans la base de
   son auteur et disparaît quand il la supprime ; à l'arrivée dans un autre
   monde, ses maps reviennent et sont jouables par les autres ; jouer une map que
   le monde ne contient pas déclenche la reconstruction (le bloc d'or est là, la
-  manche démarre), et la deuxième partie ne reconstruit rien.
+  manche démarre), et la deuxième partie ne reconstruit rien — la map arrivée
+  **change d'emplacement** et ses trous suivent, sans déformation ; un lobby qui
+  redémarre (mêmes collines, même base, mémoire du monde vide) **retrouve son
+  emplacement et ne re-génère pas son sol** ; un lobby oublie les maps attrapées
+  les plus anciennes au-delà de `maxLobbyMaps`, et les oubliées sortent de Play.
 - `tests/shop.test.js` (23 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et

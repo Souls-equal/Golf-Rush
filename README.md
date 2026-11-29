@@ -512,6 +512,13 @@ table prête à coller dans [`src/config.js`](src/config.js) (un brouillon y gar
 `published: false`). Les maps sont aussi sauvegardées dans la base du lobby :
 elles survivent à un redémarrage même sans rebuild.
 
+Chaque lobby note **où il a posé chaque map** (`spot`, dans sa base) : c'est ce
+qui lui permet de retrouver ses collines après un redémarrage sans les refaire, et
+de recevoir une map qu'il n'a jamais construite en lui donnant un emplacement à
+lui — tiré des données de la map, au large des zones déjà posées, les trous
+suivant du même décalage. Il garde ainsi les maps de tous les joueurs qui passent,
+jusqu'à `maxLobbyMaps` (32) : au-delà, il oublie les plus anciennes.
+
 Le **premier trou** d'une map sert de plaque de départ : monter sur son bloc
 lance la partie, sans commande (comme les pads de difficulté de Dungeon Break).
 Le parcours démarre alors tout seul pour le joueur qui passe dessus.
@@ -613,6 +620,8 @@ et sont écrits dans la base du lobby à chaque changement.
 | `shotEstimate` | portée d'un coup plein, pour les pars | 90 |
 | `sandDrag` / `iceGlide` / `bounceImpulse` | matériaux | 0.93 / 0.997 / 7 |
 | `penalty` | coups par pénalité | 1 |
+| `maxLobbyMaps` | maps attrapées qu'un lobby garde en mémoire | 32 |
+| `bringMinHoleDistance` | distance minimale au trou pour « Bring my ball » | 2 |
 | `protectBlocks` | protège le parcours des joueurs | true |
 
 Les réglages sont stockés dans la base du lobby (`Create → Reload from the
