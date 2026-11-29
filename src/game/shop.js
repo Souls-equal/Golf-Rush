@@ -756,6 +756,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       actions.setSeed(playerId, input);
       break;
+    }
     case "create.new":
       if (!ownerOnly(playerId)) break;
       if (!String(input).trim()) {
