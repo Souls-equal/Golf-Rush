@@ -351,9 +351,15 @@ export function status(playerId) {
 }
 
 export function bringBall(playerId) {
-  if (session.bringBallToPlayer(playerId)) {
+  const result = session.bringBallToPlayer(playerId);
+  if (result.ok) {
     hud.overShop(playerId, text("Ball brought to your feet · +1 stroke.", hud.COLOURS.info));
     return true;
+  }
+  /* Trop près du trou : le bouton serait un téléport gratuit vers le drapeau. */
+  if (result.reason === "hole") {
+    hud.shopError(playerId, [text("Too close to the hole.", hud.COLOURS.bad)]);
+    return false;
   }
   hud.overShop(playerId, text("You are not in a round.", hud.COLOURS.info));
   return false;

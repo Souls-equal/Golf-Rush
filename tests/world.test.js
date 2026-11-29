@@ -723,6 +723,49 @@ test("a ball resting in a tree is dropped on the ground", () => {
   assert.equal(under, "Grass", "the ball did not land on the ground: " + under);
 });
 
+test("\"Bring my ball\" refuses to put the ball next to the hole", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [2.5, 21, 2.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(2);
+
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+  world.callbacks.playerCommand("p1", "/gr tee"); /* [2, 20, 2] */
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.callbacks.playerCommand("p1", "/gr holepos"); /* [10, 20, 10] */
+
+  /* La manche démarre en montant sur le départ. */
+  world.callbacks.onBlockStandStart("p1", 2, 20, 2, GEN.blocks.tee);
+  world.tick(5);
+  const ball = world.ballOf("p1");
+  assert.ok(ball, "the round did not start");
+
+  /* Loin du trou : le bouton marche, pour un coup. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.api.setPosition("p1", 4.5, 21, 4.5);
+  world.buy("p1", "util.ball");
+  assert.match(world.shopText(), /Ball brought to your feet/);
+  /* La balle est reposée : c'est une nouvelle entité, on la relit. */
+  const near = world.api.getPosition(world.ballOf("p1").id);
+  assert.equal(Math.floor(near[0]), 4, "the ball did not follow the player");
+
+  /* Collé au trou : refusé, la balle ne bouge pas. */
+  const before = world.api.getPosition(world.ballOf("p1").id);
+  world.api.setPosition("p1", 11.5, 21, 10.5);
+  world.buy("p1", "util.ball");
+  assert.match(world.shopText(), /Too close to the hole\./);
+  const after = world.api.getPosition(world.ballOf("p1").id);
+  assert.equal(after[0], before[0], "the ball was teleported next to the hole");
+  assert.equal(after[1], before[1]);
+  assert.equal(after[2], before[2]);
+
+  /* À deux blocs pile du trou : accepté (c'est la limite). */
+  world.api.setPosition("p1", 12.5, 21, 10.5);
+  world.buy("p1", "util.ball");
+  assert.match(world.shopText(), /Ball brought to your feet/);
+});
+
 test("the ball spawn point is random, in a circle, and always in air", () => {
   const hole = { tee: [0, 20, 0], hole: [20, 20, 20], par: 3 };
   /* A column of stone up to y=22, then air: the ball must climb to 23. */

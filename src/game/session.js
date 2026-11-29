@@ -455,19 +455,35 @@ export function strike(playerId, target, power, nowMs, club) {
  * (sous un escalier, dans un trou de construction) : plutôt que de laisser un
  * joueur bloqué, il paie un coup et rejoue.
  */
+/**
+ * Ramène la balle aux pieds du joueur, pour un coup de pénalité.
+ *
+ * Refusé quand le joueur est **trop près du trou** : sinon on marche jusqu'au
+ * drapeau, on presse le bouton, et la balle est à deux blocs du trou pour un
+ * seul coup. La distance minimale est `bringMinHoleDistance` (2 blocs).
+ *
+ * @returns {{ok:boolean, reason?:"no-round"|"hole"}}
+ */
 export function bringBallToPlayer(playerId) {
   const session = sessions.get(playerId);
-  if (!session || session.state !== "playing") return false;
+  if (!session || session.state !== "playing") return { ok: false, reason: "no-round" };
   let pos = null;
   try {
     pos = api.getPosition(playerId);
   } catch (_) {
-    return false;
+    return { ok: false, reason: "no-round" };
   }
-  if (!pos) return false;
+  if (!pos) return { ok: false, reason: "no-round" };
+
+  const hole = currentHole(session.round, session.course);
+  const minDistance = Math.max(0, Number(settings().bringMinHoleDistance) || 0);
+  if (hole && minDistance > 0 && course.distanceToHole(pos, hole) < minDistance) {
+    return { ok: false, reason: "hole" };
+  }
+
   addPenalty(session.round);
   respawnAt(session, [pos[0], pos[1], pos[2]]);
-  return true;
+  return { ok: true };
 }
 
 /* ------------------------------------------------------------------ *

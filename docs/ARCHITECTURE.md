@@ -549,9 +549,10 @@ Play       play.hole.N (un par trou du parcours principal), play.practice,
            play.map (liste des maps publiées, plus les brouillons du joueur),
            play.again, play.stop
 Create     create.seed (chiffres seulement) → create.zone (taille)
-           → create.tee, create.hole (liste des maps) → create.add (nombre de
-           coups) → create.publish (nom au clavier) · outils : create.remove
-           (liste des maps)
+           → create.mode (à choisir AVANT de marquer) → create.tee,
+           create.hole (les deux marques posent le trou) → create.publish
+           (nom au clavier, puis la manche de validation) · outils :
+           create.remove (la dernière map)
 utilitaires util.ball (« Bring my ball ») dans la catégorie PAR DÉFAUT de Bloxd
            `classicGame:utilities`, qu'on ne configure pas : elle garde son
            titre et son icône. L'article est `hidden` tant que le joueur n'a
@@ -749,7 +750,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   ne reste **aucune** colonne sans sol dans toute la zone. D'autres vérifient
   le Shop lui-même : deux catégories (plus de Clubhouse ni de Tuning), le seed
   en premier bouton, plus de bouton d'info ni de « New map », et le nombre de
-  coups tapé au clavier au lieu d'une liste, et « Bring my ball » caché sans
+  coups tapé au clavier au lieu d'une liste, « Bring my ball » refusé à moins de
+  2 blocs du trou (sinon c'est un téléport vers le drapeau), et « Bring my ball » caché sans
   balle, visible en partie, cliquable pour ramener la balle (catégorie
   `classicGame:utilities`, jamais configurée), et que les quatre boutons
   export / reload / recompute / undo ont bien disparu du Shop alors que
@@ -772,7 +774,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   qui **efface** l'ancien chemin (ses colonnes redeviennent du fairway avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/world.test.js` (23 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (24 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
   **n'écrit aucun bloc**, joue un trou complet (construction en
