@@ -41,7 +41,7 @@ et chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | Catégorie | Boutons |
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
-| **Create** | **Generate a zone** (taille au choix, puis `Generate` : des collines de fairway), **New map** (nom à taper, puis `Create`), **Edit a map** (liste des maps, puis `Select`), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green + chemin aléatoire entre les deux), **Add the hole** (par au choix, puis `Add`), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+| **Create** | **Generate a zone** (taille au choix, puis `Generate` : des collines de fairway), **Map seed** (un nombre ou un mot, puis `Set` : le même seed refait le même terrain), **New map** (nom à taper, puis `Create`), **Edit a map** (liste des maps, puis `Select`), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green + chemin aléatoire entre les deux), **Add the hole** (par au choix, puis `Add`), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
 | **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
 | **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
 
@@ -163,10 +163,27 @@ pour que deux parcours ne puissent jamais se superposer. La liste déroulante
 choisit la taille (`GEN.size`, 128 par défaut, 48 → 192) ; la zone ne se génère
 qu'en appuyant sur **Generate**.
 
+**Tout vient du seed.** Une map, c'est un **seed**, une **taille**, et les deux
+positions que le joueur marque (départ, trou). Rien n'est tiré au sort :
+
+- `spotForSeed(seed)` place la zone : X et Z dans ±100 000, Y entre 1 000 et
+  100 000 (`GEN.range`). Le même seed tombe **toujours** au même endroit ;
+- le relief est du bruit (`hash2D` + `smoothNoise`) semé par ce seed : mêmes
+  collines, colonne pour colonne ;
+- les tabliers, l'anneau du green et le tracé du chemin sont semés par
+  `mixSeeds(seed de la map, positions marquées)` : les mêmes marques aux mêmes
+  endroits redonnent exactement les mêmes blocs, et un autre trou donne un
+  autre tracé.
+
+Le seed s'écrit avec `Create → Map seed` (un nombre, ou un mot : « golf » donne
+toujours le même nombre) ; il est enregistré dans la map (`course.seed`) et
+sort avec `Export the map table`, donc une zone se rejoue à l'identique à partir
+de `seed + size + holes`. Aucun `Math.random` dans `src/core/gen.js`,
+`src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
+le vérifie (`tests/gen.test.js`).
+
 **Au départ, une zone n'est rien d'autre que des collines de fairway** :
 
-- **Position aléatoire** : X et Z dans ±100 000, Y entre 1 000 et 100 000
-  (`GEN.range`).
 - **Des collines basiques** : `GEN.hills.waves` collines en travers de la zone,
   0 → `GEN.hills.amplitude` blocs (4). Deux cases voisines ne diffèrent jamais
   de plus d'un bloc : c'est un terrain qu'on marche, pas une falaise.
@@ -197,19 +214,21 @@ Create → Mark the hole     ← là où on se tient : un Finish Block, un grand
 Create → Add the hole      ← le trou est gardé, la map devient jouable
 ```
 
-**Les deux cercles sont reliés par un chemin tiré au sort à chaque trou** : ligne
+**Les deux cercles sont reliés par un chemin tracé à partir du seed** : ligne
 droite, arc qui bombe d'un côté, ou S qui serpente — la forme dépend uniquement
-des deux positions choisies, donc deux trous ne se ressemblent jamais. C'est une
+du seed de la map et des deux positions choisies, donc deux trous ne se
+ressemblent jamais (et le même trou se retrace à l'identique). C'est une
 bande d'herbe normale de `2 × pathHalfWidth + 1` blocs de large (9 par défaut)
 qui part du tablier du départ et s'arrête juste avant le green, pour rejoindre
-l'anneau sans le recouvrir. Le tirage se fait au moment où la deuxième marque
-tombe (départ puis trou, ou trou puis départ) et le style s'annonce en clair :
-« straight path », « curved path » ou « S-shaped path ».
+l'anneau sans le recouvrir. Le tracé se fait au moment où la deuxième marque
+tombe (départ puis trou, ou trou puis départ — le même résultat dans les deux
+sens) et le style s'annonce en clair : « straight path », « curved path » ou
+« S-shaped path ».
 
 **Le relief ne bouge jamais** : marquer un départ ou un trou lit le bloc de
 surface de chaque colonne et l'**échange** — rien n'est ajouté, rien n'est
 creusé, rien n'est rehaussé (`src/game/paint.js`). Les disques sont organiques
-(rayon modulé aléatoirement) et se peignent par paquets de 150 colonnes par
+(rayon modulé par deux cosinus, semé par la position) et se peignent par paquets de 150 colonnes par
 tick (`GEN.budget.paintPerTick`), toujours dans des chunks chargés. Le
 `Block of Gold` et le `Finish Block` sont posés **en dernier**, après les
 tabliers, sinon ils seraient recouverts.

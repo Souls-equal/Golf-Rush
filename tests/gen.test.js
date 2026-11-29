@@ -3,8 +3,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { GEN } from "../src/config.js";
-import { cellAt, createPlan, createStream, discCells, fractalNoise, hash2D, heightAt, organicRadius, pathCells, pathStyle, reliefAt, rowRects } from "../src/core/gen.js";
+import {
+  cellAt,
+  createPlan,
+  createStream,
+  discCells,
+  fractalNoise,
+  hash2D,
+  heightAt,
+  mixSeeds,
+  normalizeSeed,
+  organicRadius,
+  pathCells,
+  pathStyle,
+  planForSeed,
+  reliefAt,
+  rowRects,
+  seedFromText,
+  spotForSeed,
+} from "../src/core/gen.js";
 
 const PLAN = createPlan({ seed: 12345, centre: [1000, 4000, -2000], size: 48 });
 
@@ -183,5 +205,89 @@ test("le chemin relie le départ au green, en droite, en arc ou en S", () => {
     assert.ok(widest > 4 + 2, "l'allure " + style + " ne bombe pas: " + widest);
     /* Mais elle reste raisonnable : au plus 40 % de la longueur d'un côté. */
     assert.ok(widest < 60 * 0.4, "l'allure " + style + " part trop loin: " + widest);
+  }
+});
+
+test("un seed suffit à refaire le terrain, au même endroit", () => {
+  /* Le seed décide de l'endroit : deux appels, la même réponse. */
+  for (const seed of [1, 2, 42, 987654, 2147483647]) {
+    const spot = spotForSeed(seed);
+    assert.deepEqual(spotForSeed(seed), spot, "spot instable pour le seed " + seed);
+    assert.ok(spot[0] >= GEN.range.x[0] && spot[0] <= GEN.range.x[1], "X hors plage: " + spot[0]);
+    assert.ok(spot[1] >= GEN.range.y[0] && spot[1] <= GEN.range.y[1], "Y hors plage: " + spot[1]);
+    assert.ok(spot[2] >= GEN.range.z[0] && spot[2] <= GEN.range.z[1], "Z hors plage: " + spot[2]);
+  }
+  /* Deux seeds différents ne tombent pas au même endroit. */
+  const spots = new Set();
+  for (let seed = 1; seed <= 20; seed++) spots.add(spotForSeed(seed).join(","));
+  assert.equal(spots.size, 20, "deux seeds partagent le même endroit");
+
+  /* Le plan complet se déduit du seed seul : endroit + relief. */
+  const plan = planForSeed(12345, 48);
+  assert.equal(plan.seed, 12345);
+  assert.equal(plan.size, 48);
+  assert.deepEqual(plan.centre, spotForSeed(12345));
+  assert.deepEqual(planForSeed(12345, 48), plan, "le plan n'est pas stable");
+
+  /* La même taille et le même seed : les mêmes colonnes, partout. */
+  const again = planForSeed(12345, 48);
+  for (let i = 0; i < 40; i++) {
+    const x = plan.minX + (i * 7) % plan.size;
+    const z = plan.minZ + (i * 11) % plan.size;
+    assert.equal(heightAt(again, x, z), heightAt(plan, x, z));
+  }
+  /* Un autre seed : un autre relief (au moins une colonne différente). */
+  const other = planForSeed(54321, 48);
+  let differences = 0;
+  for (let x = plan.minX; x <= plan.maxX; x += 3) {
+    for (let z = plan.minZ; z <= plan.maxZ; z += 3) {
+      if (heightAt(plan, x, z) - plan.baseY !== heightAt(other, x - (other.centre[0] - plan.centre[0]), z - (other.centre[2] - plan.centre[2])) - other.baseY) {
+        differences++;
+      }
+    }
+  }
+  assert.ok(differences > 0, "deux seeds donnent exactement les mêmes collines");
+});
+
+test("seeds : un nombre reste un nombre, un mot donne toujours le même nombre", () => {
+  assert.equal(seedFromText("42"), 42);
+  assert.equal(seedFromText("  42 "), 42);
+  assert.equal(seedFromText("-7"), 7);
+  assert.equal(seedFromText(""), 1);
+  assert.equal(seedFromText(null), 1);
+  assert.equal(seedFromText("nope"), seedFromText("nope"));
+  assert.notEqual(seedFromText("golf"), seedFromText("Golf"));
+  assert.notEqual(seedFromText("golf"), seedFromText("links"));
+  for (const word of ["golf", "links", "ma map", "é", "0"]) {
+    const value = seedFromText(word);
+    assert.ok(Number.isInteger(value) && value >= 1, "seed invalide pour " + word + ": " + value);
+  }
+
+  assert.equal(normalizeSeed(0), 1);
+  assert.equal(normalizeSeed(-3), 3);
+  assert.equal(normalizeSeed("abc"), 1);
+  assert.equal(normalizeSeed(3.4), 3);
+
+  /* Le mix est stable et dépend de chaque argument. */
+  assert.equal(mixSeeds(1, 2, 3, 4, 5), mixSeeds(1, 2, 3, 4, 5));
+  assert.notEqual(mixSeeds(1, 2, 3, 4, 5), mixSeeds(5, 4, 3, 2, 1));
+  assert.notEqual(mixSeeds(1, 2, 3, 4, 5), mixSeeds(1, 2, 3, 4, 6));
+  assert.ok(Number.isInteger(mixSeeds(1e9, -1e9, 7, 8, 9)));
+});
+
+test("la génération ne tire rien au sort : pas un seul Math.random", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const files = ["src/core/gen.js", "src/game/generator.js", "src/game/paint.js", "src/game/actions.js"];
+  for (const name of files) {
+    /* Les commentaires ont le droit d'en parler ; le CODE, non. */
+    const code = fs
+      .readFileSync(path.join(root, name), "utf8")
+      .split("\n")
+      .filter((line) => {
+        const trimmed = line.trim();
+        return trimmed.indexOf("//") !== 0 && trimmed.indexOf("*") !== 0;
+      })
+      .join("\n");
+    assert.equal(code.indexOf("Math.random"), -1, "Math.random dans " + name);
   }
 });

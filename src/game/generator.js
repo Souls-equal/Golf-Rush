@@ -3,9 +3,10 @@
  * Le plan est calculé à part (`src/core/gen.js`, pur et testé). Ici on ne fait
  * que trois choses, et dans cet ordre :
  *
- *   1. choisir un point AU HASARD très loin des parcours construits à la main
- *      (±100 000 en X/Z, Y entre 1 000 et 100 000) — deux zones générées ne
- *      peuvent donc jamais se marcher dessus ;
+ *   1. calculer le point de la zone À PARTIR DU SEED (`spotForSeed`) : très
+ *      loin des parcours construits à la main (±100 000 en X/Z, Y entre 1 000
+ *      et 100 000), et toujours le même pour un seed donné — deux zones ne se
+ *      marchent dessus que si on le demande (même seed) ;
  *   2. poser les blocs par paquets (`setBlockRect`), quelques centaines par
  *      tick : une zone de 128 × 128 ne doit pas figer le serveur une seconde,
  *      et seulement dans des chunks CHARGÉS (sinon l'écriture est perdue) ;
@@ -21,7 +22,7 @@
  */
 
 import { GEN } from "../config.js";
-import { createPlan, createStream, heightAt } from "../core/gen.js";
+import { createStream, heightAt, normalizeSeed, planForSeed } from "../core/gen.js";
 import { clamp } from "../utils/math.js";
 import { afterTicks } from "../utils/scheduler.js";
 import { text } from "../utils/text.js";
@@ -44,15 +45,13 @@ function report(error) {
   } catch (_) {}
 }
 
-function pick(range) {
-  const min = Array.isArray(range) ? Number(range[0]) : 0;
-  const max = Array.isArray(range) ? Number(range[1]) : 0;
-  return Math.round(min + Math.random() * (max - min));
-}
-
-/** Un point au hasard dans la plage configurée (`GEN.range`). */
-export function randomSpot() {
-  return [pick(GEN.range.x), pick(GEN.range.y), pick(GEN.range.z)];
+/** Une map déjà construite avec ce seed (donc le même terrain), ou null. */
+function sameSeedCourse(seed) {
+  const list = store.allCourses();
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] && Number(list[i].seed) === Number(seed)) return list[i];
+  }
+  return null;
 }
 
 export function isRunning() {
@@ -62,7 +61,8 @@ export function isRunning() {
 /**
  * Démarre une génération.
  * @param {string} playerId le joueur qui la lance (téléporté à la fin)
- * @param {{size?:number}} [options]
+ * @param {{size?:number, seed?:number}} [options] le seed est obligatoire pour
+ *   retrouver un terrain : c'est lui, et lui seul, qui décide de tout
  * @returns {{ok:boolean, reason?:string, plan?:object}}
  */
 export function start(playerId, options) {
@@ -71,15 +71,19 @@ export function start(playerId, options) {
   }
 
   const size = clamp(Math.round(Number(options && options.size) || GEN.size), GEN.minSize, GEN.maxSize);
-  const spot = randomSpot();
-  const seed = Math.floor(Math.random() * 2147483647) + 1;
-  const plan = createPlan({ seed, centre: spot, size });
+  /* TOUT vient du seed : le seed seul décide de l'endroit et du relief. Deux
+   * générations du même seed donnent le même monde, bloc pour bloc — pas de
+   * `Math.random` nulle part dans la génération. */
+  const seed = normalizeSeed(options && options.seed);
+  const plan = planForSeed(seed, size);
+  const spot = plan.centre;
 
   job = {
     playerId,
     /* Appelé quand la map existe : `actions.generateZone` s'en sert pour
      * sélectionner la nouvelle zone dans le brouillon du joueur. */
     onCourse: options && typeof options.onCourse === "function" ? options.onCourse : null,
+    seed,
     plan,
     stream: createStream(plan),
     queue: [],
@@ -96,10 +100,22 @@ export function start(playerId, options) {
   zoneCounter++;
 
   hud.info(playerId, [
-    text("Generating a " + size + "×" + size + " zone at ", hud.COLOURS.info),
+    text("Generating a " + size + "×" + size + " zone · seed ", hud.COLOURS.info),
+    text(String(seed), hud.COLOURS.stroke),
+    text(" at ", hud.COLOURS.info),
     text("[" + spot.join(", ") + "]", hud.COLOURS.stroke),
     text(" — the ground is being laid, you will be teleported when it is done.", hud.COLOURS.info),
   ]);
+  /* Le même seed = le même terrain : le dire, plutôt que laisser croire à une
+   * nouvelle zone. */
+  const twin = sameSeedCourse(seed);
+  if (twin) {
+    hud.info(playerId, [
+      text("Seed " + seed + " is also ", hud.COLOURS.warn),
+      text(twin.id, hud.COLOURS.stroke),
+      text("'s terrain: same spot, same hills (that is what a seed is for).", hud.COLOURS.warn),
+    ]);
+  }
   schedule();
   return { ok: true, plan };
 }
@@ -255,9 +271,13 @@ function finish() {
 
   const seconds = Math.max(0, (Date.now() - current.startedMs) / 1000);
 
-  /* La map est enregistrée VIDE : ni départ ni trou. Le joueur les marque. */
-  let courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter);
-  if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter);
+  /* La map est enregistrée VIDE : ni départ ni trou. Le joueur les marque.
+   * Le seed (et la taille) sont enregistrés avec elle : c'est tout ce qu'il
+   * faut pour retrouver ce terrain, et les marques s'en servent comme seed de
+   * peinture. */
+  const meta = { seed: current.seed, size: plan.size };
+  let courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter, meta);
+  if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter, meta);
   if (courseRef && current.onCourse) {
     try {
       current.onCourse(courseRef);
@@ -268,6 +288,7 @@ function finish() {
 
   hud.info(current.playerId, [
     text("Zone ready in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
+    text(" · seed " + current.seed, hud.COLOURS.good),
     text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
     text(" · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]", hud.COLOURS.stroke),
   ]);

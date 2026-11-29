@@ -63,6 +63,90 @@ export function fractalNoise(x, z, seed, scale, octaves) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Seeds : tout le terrain vient d'un nombre
+ * ------------------------------------------------------------------ */
+
+/** Le plus grand seed accepté (31 bits) : on reste dans un entier sûr. */
+export const SEED_MAX = 2147483647;
+
+/** Un seed propre : entier, positif, jamais 0 ni NaN. */
+export function normalizeSeed(value) {
+  const number = Math.round(Math.abs(Number(value)));
+  if (!Number.isFinite(number) || number < 1) return 1;
+  const wrapped = number % SEED_MAX;
+  return wrapped < 1 ? 1 : wrapped;
+}
+
+/**
+ * Un seed à partir de ce que tape le joueur : « 42 » vaut 42, « golf » vaut un
+ * nombre stable. FNV-1a sur les codes de caractères — aucune horloge, aucun
+ * `Math.random` : le même texte donne toujours le même seed, partout.
+ */
+export function seedFromText(value) {
+  const raw = String(value === undefined || value === null ? "" : value).trim();
+  if (!raw) return 1;
+  if (/^-?\d+$/.test(raw)) return normalizeSeed(raw);
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i) | 0;
+    hash = Math.imul(hash, 16777619);
+    hash ^= hash >>> 13;
+  }
+  return normalizeSeed(hash >>> 0);
+}
+
+/**
+ * Un seed dérivé de plusieurs nombres : `(map, départ, trou)` donne un seed de
+ * peinture stable. Même entrées, même sortie — l'ordre des arguments fait
+ * partie de la formule, donc on les passe toujours dans le même ordre.
+ */
+export function mixSeeds(a, b, c, d, e) {
+  const values = [a, b, c, d, e];
+  let hash = 2166136261;
+  for (let i = 0; i < values.length; i++) {
+    const value = Math.round(Number(values[i]) || 0);
+    hash ^= value;
+    hash = Math.imul(hash, 16777619);
+    hash ^= hash >>> 15;
+    hash = Math.imul(hash, 1274126177);
+  }
+  return normalizeSeed(hash >>> 0);
+}
+
+/**
+ * L'endroit d'une zone, déduit de son seed seul : deux générations du même seed
+ * retombent exactement au même endroit, donc sur le même relief. Un seed
+ * différent donne un endroit différent (à 1/200 000 près).
+ *
+ * @returns {number[]} `[x, y, z]` dans `GEN.range`
+ */
+export function spotForSeed(seed) {
+  const value = normalizeSeed(seed);
+  const range = GEN.range || {};
+  const pick = function (axis, salt) {
+    const span = Array.isArray(range[axis]) ? range[axis] : [0, 0];
+    const min = Number(span[0]) || 0;
+    const max = Number(span[1]) || 0;
+    return Math.round(min + hash2D(value, salt, 7919) * (max - min));
+  };
+  return [pick("x", 1), pick("y", 2), pick("z", 3)];
+}
+
+/**
+ * Le plan complet d'une zone, à partir du seul seed (et de sa taille) :
+ * l'endroit, le relief, tout. C'est LA fonction qui définit une map — deux
+ * appels avec les mêmes arguments donnent le même monde, bloc pour bloc.
+ *
+ * @param {number|string} seed
+ * @param {number} [size]
+ * @returns {object} plan (voir `createPlan`)
+ */
+export function planForSeed(seed, size) {
+  const value = typeof seed === "string" ? seedFromText(seed) : normalizeSeed(seed);
+  return createPlan({ seed: value, centre: spotForSeed(value), size: size });
+}
+
+/* ------------------------------------------------------------------ *
  * Plan
  * ------------------------------------------------------------------ */
 

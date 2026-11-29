@@ -15,6 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { firstAirCell, randomBallSpawn } from "../src/game/course.js";
 import { BALL, COURSES, GEN } from "../src/config.js";
+import { spotForSeed } from "../src/core/gen.js";
 import { createWorld } from "./support/harness.js";
 
 test("the bundle loads and defines every expected callback", () => {
@@ -473,7 +474,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   world.callbacks.onPlayerJoin("p1");
 
   world.callbacks.playerCommand("p1", "/gr random 48");
-  assert.match(world.text(), /Generating a 48×48 zone at/);
+  assert.match(world.text(), /Generating a 48×48 zone · seed 1 at/);
   world.tick(200);
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.rectCalls > 0, "no rect was placed");
@@ -484,11 +485,13 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block in the zone: " + [...new Set(placed)].join(","));
   for (const block of palette) assert.ok(placed.includes(block), "missing block: " + block);
 
-  /* `Math.random = 0.5` → the middle of the zone is [0, 50500, 0]. */
+  /* The seed alone decides where the zone is: seed 1 is at `spotForSeed(1)`.
+   * No `Math.random` is involved, so this is reproducible. */
+  const centre = spotForSeed(1);
   const pos = world.api.getPosition("p1");
-  assert.equal(Math.floor(pos[0]), 0);
-  assert.equal(Math.floor(pos[2]), 0);
-  assert.ok(pos[1] > 50500 && pos[1] <= 50500 + 5.5, "spawn Y out of the hills: " + pos[1]);
+  assert.equal(Math.floor(pos[0]), centre[0]);
+  assert.equal(Math.floor(pos[2]), centre[2]);
+  assert.ok(pos[1] > centre[1] && pos[1] <= centre[1] + 5.5, "spawn Y out of the hills: " + pos[1]);
 
   /* The map exists, with NO hole: the player decides where it starts and ends. */
   assert.match(world.text(), /created with no hole yet/);
@@ -506,34 +509,36 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
     "no grass apron around the tee",
   );
 
-  /* Walk 20 blocks north (same chunk) and mark the finish. */
+  /* Walk 20 blocks north and mark the finish. */
+  const holeX = centre[0];
+  const holeZ = centre[2] + 20;
   let surface = null;
   for (let y = Math.floor(pos[1]) + 4; y >= Math.floor(pos[1]) - 6; y--) {
-    const name = world.api.getBlock(0, y, 20);
+    const name = world.api.getBlock(holeX, y, holeZ);
     if (name !== "Air" && name !== GEN.blocks.vegetation) {
       surface = y;
       break;
     }
   }
   assert.ok(surface !== null, "no ground 20 blocks north");
-  world.api.setPosition("p1", 0.5, surface + 1.05, 20.5);
+  world.api.setPosition("p1", holeX + 0.5, surface + 1.05, holeZ + 0.5);
 
   world.callbacks.playerCommand("p1", "/gr holepos");
   world.tick(60);
   assert.match(world.text(), /Finish painted/);
-  assert.equal(world.api.getBlock(0, surface, 20), GEN.blocks.finish, "no Finish Block");
+  assert.equal(world.api.getBlock(holeX, surface, holeZ), GEN.blocks.finish, "no Finish Block");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0, "no grass ring");
 
   /* The relief did not move: the surface of the hole is still where it was. */
-  const underFinish = world.api.getBlock(0, surface - 1, 20);
+  const underFinish = world.api.getBlock(holeX, surface - 1, holeZ);
   assert.notEqual(underFinish, "Air", "the finish block floats");
 
   /* Add the hole: the map becomes playable. */
   world.callbacks.playerCommand("p1", "/gr add 3");
   assert.match(world.text(), /Hole 1 added to gen-1/);
 
-  world.api.setPosition("p1", 0.5, 21, 0.5);
+  world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 3, centre[2] + 0.5);
   world.callbacks.onBlockStandStart("p1", tee[0], tee[1], tee[2], GEN.blocks.tee);
   world.tick(10);
   assert.match(world.text(), /Starting "Procedural Zone 1"/);

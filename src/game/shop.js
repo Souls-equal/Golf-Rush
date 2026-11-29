@@ -302,7 +302,7 @@ function buildPlay() {
  * @param {object|null} editing la map éditée (pour rédiger la description)
  * @param {object|null} draft le brouillon du joueur (tee / trou en attente)
  */
-function createItems(list, currentId, editing, draft) {
+function createItems(list, currentId, editing, draft, seed) {
   const maps = mapInput(list, currentId);
   const none = list.length === 0;
   const ready = Boolean(draft && draft.tee && draft.hole);
@@ -311,10 +311,20 @@ function createItems(list, currentId, editing, draft) {
     "create.zone": {
       image: "Overgrown Grass Block",
       title: "Generate a zone",
-      description: "Basic hills of fairway, far away. Pick a size, then press Generate: you are teleported there.",
+      description:
+        "Seed " + seed + ": basic hills of fairway, always the same ones. Pick a size, then press Generate.",
       buy: "Generate",
       priority: 900,
       userInput: numberInput(SIZES, GEN.size),
+    },
+    "create.seed": {
+      image: "Stick",
+      title: "Map seed",
+      description:
+        "Now " + seed + ". Type a number or a word, then press Set: the same seed always rebuilds the same hills at the same place.",
+      buy: "Set",
+      priority: 890,
+      userInput: { type: "text", placeholderText: "seed or word", initialValue: String(seed) },
     },
     "create.new": {
       image: "Book",
@@ -336,7 +346,8 @@ function createItems(list, currentId, editing, draft) {
     "create.tee": {
       image: "Block of Gold",
       title: "Mark the tee",
-      description: "Stand where the hole starts, pick the map, then press Mark: Block of Gold under you, a grass apron around.",
+      description:
+        "Stand where the hole starts, pick the map, then press Mark: Block of Gold under you, a grass apron around. Seed + spot decide the exact shape.",
       buy: "Mark",
       priority: 620,
       canBuy: !none,
@@ -345,7 +356,8 @@ function createItems(list, currentId, editing, draft) {
     "create.hole": {
       image: "Finish Block",
       title: "Mark the hole",
-      description: "Stand where the hole ends, pick the map, then press Mark: Finish Block, a grass ring, a green and the path from the tee.",
+      description:
+        "Stand where the hole ends, pick the map, then press Mark: Finish Block, a grass ring, a green and the path from the tee. Seed + both spots decide the shape.",
       buy: "Mark",
       priority: 610,
       canBuy: !none,
@@ -415,7 +427,8 @@ function writeCreate(playerId, owner) {
   const draft = playerId ? actions.draftOf(playerId) : null;
   const editing = draft && draft.courseId ? store.findCourse(draft.courseId) : null;
   const currentId = editing ? editing.id : list.length ? list[0].id : null;
-  const specs = createItems(list, currentId, editing, draft);
+  const seed = playerId ? actions.mapSeed(playerId) : actions.freeSeed();
+  const specs = createItems(list, currentId, editing, draft, seed);
   for (const key in specs) {
     const spec = owner ? specs[key] : hiddenCopy();
     if (playerId) putFor(playerId, CREATE, key, spec);
@@ -649,7 +662,8 @@ function draftSummary(editing, draft) {
     (draft.hole ? "Finish ✓" : "Finish —") +
     " · " +
     editing.holes.length +
-    " hole(s)"
+    " hole(s)" +
+    (Number(editing.seed) >= 1 ? " · seed " + editing.seed : "")
   );
 }
 
@@ -738,6 +752,10 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       actions.generateZone(playerId, size);
       break;
     }
+    case "create.seed":
+      if (!ownerOnly(playerId)) break;
+      actions.setSeed(playerId, input);
+      break;
     case "create.new":
       if (!ownerOnly(playerId)) break;
       if (!String(input).trim()) {

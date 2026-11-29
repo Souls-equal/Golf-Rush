@@ -213,7 +213,11 @@ src/utils/               scheduler en ticks, maths, texte
 ## 9 bis. Zones procédurales
 
 ```
-createPlan(seed, centre, size)  ─► plan (coordonnées monde, baseY, fréquence)
+seedFromText(texte)             ─► un seed stable (« golf » → toujours le même nombre)
+mixSeeds(a, b, c, d, e)         ─► un seed dérivé (map + positions → peinture)
+spotForSeed(seed)               ─► [x, y, z] de la zone, dans GEN.range
+planForSeed(seed, size)         ─► le plan complet, à partir du seed seul
+createPlan({seed, centre, size}) ─► plan (coordonnées monde, baseY, fréquence)
 reliefAt(plan, x, z)            ─► 0 → GEN.hills.amplitude
 cellAt(plan, x, z)              ─► { kind:"fairway", y, block, vegetation }
 rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
@@ -222,12 +226,25 @@ discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
 pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
 ```
 
-Une zone, c'est **des collines, et rien d'autre** : du fairway partout
-(`Overgrown Pine Grass Block` + `Pine Grass` au-dessus), sur `thick` couches, à
-un endroit tiré au hasard dans `GEN.range` (±100 000 en X/Z, Y entre 1 000 et
-100 000). Le bruit est un value noise sur hash entier, à deux octaves, dont la
-fréquence est `GEN.hills.waves / size` : la même allure quelle que soit la
-taille, et **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé).
+**Une zone est une fonction pure de son seed.** Une map, c'est un **seed**, une
+**taille**, et les deux positions marquées. Rien n'est tiré au sort :
+
+- `spotForSeed(seed)` place la zone dans `GEN.range` (±100 000 en X/Z, Y entre
+  1 000 et 100 000) : le même seed tombe **toujours** au même endroit, donc sur
+  le même relief. Un autre seed tombe ailleurs ;
+- le bruit est un value noise sur hash entier, deux octaves, fréquence
+  `GEN.hills.waves / size` : la même allure quelle que soit la taille, et
+  **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé) ;
+- `mixSeeds(seed de la map, position)` sème les tabliers, l'anneau et le tracé
+  du chemin : mêmes positions, mêmes blocs ; autre trou, autre tracé.
+
+Le seed s'écrit (`Create → Map seed`, un nombre ou un mot), il est enregistré
+dans la map (`course.seed`, avec `course.size`) et sort avec
+`Export the map table` : `seed + size + holes` suffisent à rejouer la map à
+l'identique. Aucun `Math.random` dans `src/core/gen.js`,
+`src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
+lit les sources et le vérifie. (Le jeu garde son hasard : dispersion de la
+balle au départ, vent, sons. Ce n'est pas de la génération.)
 
 La zone sort de terre **sans trou** : `src/game/generator.js` pose les
 rectangles (900 blocs et 60 appels par tick), enregistre la map (`gen-N`, zéro
@@ -240,9 +257,9 @@ C'est le joueur qui décide où la map commence et où elle finit, et ces marque
 on l'échange (`src/game/paint.js`).
 
 ```
-Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius)
-                  puis le bloc du dessous → "Block of Gold"
-Mark the hole  ─► chemin tiré au sort (voir plus bas)
+Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius), semé par
+                  (seed de la map, position) · puis le bloc du dessous → "Block of Gold"
+Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis grand disque d'herbe (finishRadius)
                   puis green d'herbe de jungle (greenRadius)
                   puis la surface du centre → "Finish Block"
@@ -250,8 +267,10 @@ Add the hole   ─► store.addHole(tee, hole, par) — la map devient jouable
 ```
 
 Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
-la bande qui les relie : une allure tirée au sort parmi trois — `straight`,
-`curve` (un arc qui bombe d'un côté) et `s` (une sinusoïde). La bande fait
+la bande qui les relie : l'allure sort de `pathStyle(mixSeeds(seed, départ,
+trou))`, parmi trois — `straight`, `curve` (un arc qui bombe d'un côté) et `s`
+(une sinusoïde). Même map + mêmes positions = même tracé, dans un sens comme
+dans l'autre (le seed est toujours calculé (départ, trou) dans cet ordre). La bande fait
 `2 × pathHalfWidth + 1` blocs de large, part du tablier du départ et s'arrête
 `greenRadius + 1` blocs avant le centre du green, pour rejoindre l'anneau
 d'herbe sans recouvrir le green. Le chemin est enqueue **avant** les disques de
@@ -299,8 +318,9 @@ est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité)
 Play       play.hole.N (un par trou du parcours principal), play.practice,
            play.map (liste des maps), play.again, play.stop
 Create     create.draft (état, non cliquable), create.zone (taille),
-           create.new (nom), create.select, create.tee, create.hole (liste des
-           maps), create.add (par), create.undo, create.remove, create.autopar
+           create.seed (seed de la prochaine zone), create.new (nom),
+           create.select, create.tee, create.hole (liste des maps),
+           create.add (par), create.undo, create.remove, create.autopar
            (liste des maps), create.dump, create.reload
 Clubhouse  status, ball, top, pb, maps, clubs, give, rename, wind, gust, toggle
 Tuning     tune.<clé> (texte), un article par réglage
@@ -345,9 +365,14 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
 
 ## 10. Tests
 
+- `tests/gen.test.js` (10 cas) : la zone sans monde Bloxd — même seed = mêmes
+  collines, même seed = même endroit (`spotForSeed`), `planForSeed` stable,
+  `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre),
+  `mixSeeds` sensible à chaque argument, et **aucun `Math.random`** dans les
+  quatre fichiers de génération (test sur les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/shop.test.js` (11 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (14 cas) : charge le bundle, vérifie que le Shop a ses
   quatre catégories, un bouton par trou et **aucun prix**, qu'un clic sur
   `play.hole.3` démarre le trou 3, que la pratique n'écrit aucun bloc, qu'une
   map construite en marchant apparaît dans la liste déroulante et se joue, qu'un
@@ -357,7 +382,13 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   moteur : le test exige zéro écriture perdue), et que chaque `image` du Shop
   est un vrai nom de bloc ou d'item. Trois cas couvrent les **saisies** : chaque
   bouton qui agit sur une map porte sa liste avec l'`initialValue` dedans (et
-  aucun article n'a d'`autoSubmit`), un clic sur « Mark the tee » marque la map
+  aucun article n'a d'`autoSubmit`), deux cas couvrent les **seeds** (le même
+  seed + les mêmes positions donnent exactement les mêmes blocs, alors que
+  `Math.random` change entre les deux mondes ; un autre seed donne un autre
+  terrain ; le bouton *Map seed* prend un nombre ou un mot et refuse le vide ;
+  la table exportée porte `seed` et `size`, et le bouton propose le seed
+  suivant),
+  un clic sur « Mark the tee » marque la map
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
   génère rien et désactive les boutons qui demandent une map.

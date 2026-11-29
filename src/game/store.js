@@ -38,7 +38,7 @@ function cloneCourses(list) {
   for (let i = 0; i < list.length; i++) {
     const course = list[i];
     if (!course || !course.id) continue;
-    out.push({
+    const entry = {
       id: String(course.id),
       name: String(course.name || course.id),
       holes: Array.isArray(course.holes)
@@ -50,7 +50,13 @@ function cloneCourses(list) {
             };
           })
         : [],
-    });
+    };
+    /* Le seed et la taille d'une zone générée : ce sont eux qui refont le
+     * terrain à l'identique. On les garde, sinon la map perd son origine au
+     * premier rechargement (et les marques changeraient de forme). */
+    if (Number.isFinite(Number(course.seed)) && Number(course.seed) >= 1) entry.seed = Math.round(Number(course.seed));
+    if (Number.isFinite(Number(course.size)) && Number(course.size) >= 1) entry.size = Math.round(Number(course.size));
+    out.push(entry);
   }
   return out;
 }
@@ -198,9 +204,17 @@ export function firstCourse() {
   return courses[0] || null;
 }
 
-export function addCourse(id, name) {
+/**
+ * Ajoute une map. `extra` porte le seed et la taille d'une zone générée : c'est
+ * tout ce qu'il faut pour reconstruire son terrain (`planForSeed`).
+ */
+export function addCourse(id, name, extra) {
   if (!id || findCourse(id)) return null;
   const course = { id: String(id), name: String(name || id), holes: [] };
+  if (extra && typeof extra === "object") {
+    if (Number.isFinite(Number(extra.seed)) && Number(extra.seed) >= 1) course.seed = Math.round(Number(extra.seed));
+    if (Number.isFinite(Number(extra.size)) && Number(extra.size) >= 1) course.size = Math.round(Number(extra.size));
+  }
   courses.push(course);
   saveCourses();
   return course;
@@ -282,6 +296,11 @@ export function coursesAsCode() {
     lines.push("  {");
     lines.push('    id: ' + JSON.stringify(course.id) + ",");
     lines.push('    name: ' + JSON.stringify(course.name) + ",");
+    if (course.seed) {
+      lines.push("    /* The terrain, rebuilt from this seed alone (same seed = same hills). */");
+      lines.push("    seed: " + course.seed + ",");
+    }
+    if (course.size) lines.push("    size: " + course.size + ",");
     lines.push("    holes: [");
     for (let j = 0; j < course.holes.length; j++) {
       const hole = course.holes[j];

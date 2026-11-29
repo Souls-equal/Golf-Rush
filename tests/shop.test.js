@@ -14,6 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN } from "../src/config.js";
+import { spotForSeed } from "../src/core/gen.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
  * recopiés de `Bloxdy/code-api/BLOCK_NAMES.txt` et `ITEM_NAMES.txt`. Une seule
@@ -233,6 +234,9 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.tick(400);
 
   assert.match(world.text(), /Zone ready/);
+  /* Tout vient du seed : la première zone libre est le seed 1, et son endroit
+   * est `spotForSeed(1)`. Pas de tirage, donc reproductible. */
+  assert.match(world.text(), /seed 1/);
   assert.equal(world.state.lostWrites, 0, "blocks were written into unloaded chunks");
   assert.ok(world.state.rectCalls > 0, "nothing was built");
 
@@ -246,45 +250,49 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   /* Pas de trou : c'est au joueur de décider où la map commence et finit. */
   assert.match(world.text(), /created with no hole yet/);
   const pos = world.api.getPosition("p1");
-  assert.equal(Math.floor(pos[0]), 0);
-  assert.equal(Math.floor(pos[2]), 0);
+  const centre = spotForSeed(1);
+  assert.equal(Math.floor(pos[0]), centre[0], "the zone is not where its seed says");
+  assert.equal(Math.floor(pos[2]), centre[2], "the zone is not where its seed says");
+  const cx = centre[0];
+  const cz = centre[2];
 
   /* Le relief est photographié AVANT : il ne doit pas bouger d'un bloc. */
-  const before = heights(world, 0, 8, 22, Math.floor(pos[1]) + 4);
+  const before = heights(world, cx, cz + 8, 20, Math.floor(pos[1]) + 4);
 
   /* Il va marquer le départ au sud de la zone (z = -20) : bloc d'or sous lui,
    * tablier d'herbe autour. */
-  const south = topAt(world, 0, -20, Math.floor(pos[1]) + 4);
+  const south = topAt(world, cx, cz - 20, Math.floor(pos[1]) + 4);
   assert.ok(south !== null, "no ground at z = -20");
-  world.api.setPosition("p1", 0.5, south + 1.05, -19.5);
+  world.api.setPosition("p1", cx + 0.5, south + 1.05, cz - 19.5);
   world.buy("p1", "create.tee");
   world.tick(60);
   assert.match(world.text(), /Tee painted/);
-  assert.equal(world.api.getBlock(0, south, -20), GEN.blocks.tee, "no Block of Gold under the tee");
+  assert.equal(world.api.getBlock(cx, south, cz - 20), GEN.blocks.tee, "no Block of Gold under the tee");
   assert.ok(Array.from(world.state.blocks.values()).indexOf(GEN.blocks.grass) >= 0, "no grass apron");
 
-  /* Puis la fin, tout au nord (z = 20) : le chemin qui les relie est tiré au
-   * sort à ce moment-là. */
-  const north = topAt(world, 0, 20, Math.floor(pos[1]) + 4);
+  /* Puis la fin, tout au nord (z = 20) : le chemin qui les relie est tracé à ce
+   * moment-là, à partir du seed et des deux positions. */
+  const north = topAt(world, cx, cz + 20, Math.floor(pos[1]) + 4);
   assert.ok(north !== null, "no ground at z = 20");
-  world.api.setPosition("p1", 0.5, north + 1.05, 20.5);
+  world.api.setPosition("p1", cx + 0.5, north + 1.05, cz + 20.5);
   world.buy("p1", "create.hole");
   world.tick(120);
   assert.match(world.text(), /Finish painted/);
   assert.match(world.text(), /(straight|curved|S-shaped) path from the tee/);
-  assert.equal(world.api.getBlock(0, north, 20), GEN.blocks.finish, "no Finish Block");
+  assert.match(world.text(), /seed 1/);
+  assert.equal(world.api.getBlock(cx, north, cz + 20), GEN.blocks.finish, "no Finish Block");
   const blocks = Array.from(world.state.blocks.values());
   assert.ok(blocks.indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.equal(world.state.lostWrites, 0, "a mark was written into an unloaded chunk");
 
-  /* Au milieu (z = 0), ni le tablier du départ (r6) ni l'anneau du green (r13)
-   * ne passent : seul le chemin peut y être. */
-  const middle = topAt(world, 0, 0, Math.floor(pos[1]) + 4);
-  assert.equal(world.api.getBlock(0, middle, 0), GEN.blocks.path, "no path between the two marks");
+  /* Au milieu, ni le tablier du départ (r6) ni l'anneau du green (r13) ne
+   * passent : seul le chemin peut y être. */
+  const middle = topAt(world, cx, cz, Math.floor(pos[1]) + 4);
+  assert.equal(world.api.getBlock(cx, middle, cz), GEN.blocks.path, "no path between the two marks");
 
   /* Même relief qu'avant les marques, partout : on a échangé des blocs, pas
    * déplacé le terrain. */
-  const after = heights(world, 0, 8, 22, Math.floor(pos[1]) + 4);
+  const after = heights(world, cx, cz + 8, 20, Math.floor(pos[1]) + 4);
   assert.deepEqual(Array.from(after.entries()), Array.from(before.entries()), "the marks moved the terrain");
 
   /* Enfin le trou : la map devient jouable. */
@@ -376,4 +384,110 @@ test("a button values nothing without its input", () => {
   assert.equal(world.shopItem("p1", "create.select").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").userInput, undefined);
+});
+
+test("a zone and its marks are a pure function of the seed and the two spots", () => {
+  /** Construit une zone au seed donné, puis marque le départ et le trou aux
+   * mêmes endroits (relatifs au centre du plan). `random` change le
+   * `Math.random` du monde : il ne doit RIEN changer aux blocs. */
+  const build = function (seed, random) {
+    const world = createWorld();
+    world.state.random = random;
+    join(world);
+    world.simulateChunks();
+
+    world.buy("p1", "create.seed", String(seed));
+    world.buy("p1", "create.zone", "48");
+    world.tick(600);
+    assert.match(world.text(), /Zone ready/);
+
+    const centre = spotForSeed(seed);
+    const teeZ = centre[2] - 20;
+    const holeZ = centre[2] + 20;
+    const teeY = topAt(world, centre[0], teeZ, centre[1] + 8);
+    const holeY = topAt(world, centre[0], holeZ, centre[1] + 8);
+    assert.ok(teeY !== null && holeY !== null, "no ground for the marks");
+
+    world.api.setPosition("p1", centre[0] + 0.5, teeY + 1.05, teeZ + 0.5);
+    world.buy("p1", "create.tee");
+    world.tick(150);
+    world.api.setPosition("p1", centre[0] + 0.5, holeY + 1.05, holeZ + 0.5);
+    world.buy("p1", "create.hole");
+    world.tick(300);
+
+    const style = (world.text().match(/(straight|curved|S-shaped) path from the tee/) || [])[1];
+    return {
+      style,
+      blocks: JSON.stringify(Array.from(world.state.blocks.entries()).sort()),
+      seed: world.shopItem("p1", "create.seed").userInput.initialValue,
+    };
+  };
+
+  const first = build(7, 0.1);
+  const second = build(7, 0.9);
+  assert.ok(first.style, "no path was traced");
+  /* Même seed, mêmes positions : les mêmes blocs, au bloc près — alors que
+   * `Math.random` a changé entre les deux mondes. */
+  assert.equal(second.blocks, first.blocks, "the same seed must rebuild the same world");
+  assert.equal(second.style, first.style, "the path shape must not depend on luck");
+
+  /* Un autre seed : un autre endroit, un autre relief. */
+  const other = build(8, 0.5);
+  assert.notEqual(other.blocks, first.blocks, "another seed must give another terrain");
+  assert.notEqual(other.style, undefined);
+
+  /* Le seed reste celui de la map : le bouton propose le suivant, et la map
+   * garde le sien. */
+  assert.equal(first.seed, "8");
+});
+
+test("the seed button takes a number or a word, never a draw", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world);
+
+  const button = world.shopItem("p1", "create.seed");
+  assert.ok(button, "no seed button");
+  assert.equal(button.buyButtonText, "Set");
+  assert.equal(button.userInput.type, "text");
+  /* Le premier seed libre : 1, aucune map n'existe encore. */
+  assert.equal(button.userInput.initialValue, "1");
+
+  world.buy("p1", "create.seed", "golf");
+  assert.match(world.text(), /Seed \d+ \(from "golf"\)/);
+  const seed = world.shopItem("p1", "create.seed").userInput.initialValue;
+  assert.equal(seed, String(world.shopItem("p1", "create.seed").userInput.initialValue));
+  assert.notEqual(seed, "1");
+
+  /* Le même mot redonne le même seed, toujours. */
+  const twice = world.shopItem("p1", "create.seed").userInput.initialValue;
+  world.buy("p1", "create.seed", "42");
+  assert.match(world.text(), /Seed 42 /);
+  world.buy("p1", "create.seed", "golf");
+  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, twice);
+
+  /* Un seed vide est refusé, sans casser le Shop. */
+  world.buy("p1", "create.seed", "   ");
+  assert.match(world.text(), /Type a seed/);
+  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, twice);
+});
+
+test("the exported map table carries the seed, so a zone can be replayed", () => {
+  const world = createWorld();
+  join(world);
+  world.simulateChunks();
+
+  world.buy("p1", "create.seed", "42");
+  world.buy("p1", "create.zone", "48");
+  world.tick(600);
+  assert.match(world.text(), /Zone ready/);
+
+  /* Export the map table : `seed` + `size` + les trous, tout ce qu'il faut
+   * pour refaire le terrain ailleurs. */
+  world.buy("p1", "create.dump");
+  assert.match(world.text(), /seed: 42/);
+  assert.match(world.text(), /size: 48/);
+
+  /* La map garde son seed ; le bouton propose le suivant (aucun tirage). */
+  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "43");
 });
