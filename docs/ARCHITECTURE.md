@@ -269,6 +269,11 @@ partie, sa map en cours d'édition, le vent, la valeur d'un réglage — est ré
 construction et de réglage sont `hidden` pour les non-propriétaires : le Shop ne
 montre pas ce que le joueur ne peut pas faire.
 
+Les `image` des articles sont des noms de **blocs et d'items** de Bloxd
+(`BLOCK_NAMES.txt`, `ITEM_NAMES.txt`), jamais des icônes : une seule famille
+d'images dans tout le Shop, et `tests/shop.test.js` vérifie que chaque nom
+existe (une faute de frappe donnerait une case vide).
+
 `src/game/actions.js` contient une fonction par geste ; `shop.onBought` traduit
 `(clé d'article, saisie)` en appel. La console `/gr` du propriétaire appelle les
 mêmes fonctions, donc les tests couvrent les deux chemins.
@@ -277,14 +282,15 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/shop.test.js` (7 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (8 cas) : charge le bundle, vérifie que le Shop a ses
   quatre catégories, un bouton par trou et **aucun prix**, qu'un clic sur
   `play.hole.3` démarre le trou 3, que la pratique n'écrit aucun bloc, qu'une
   map construite en marchant apparaît dans la liste déroulante et se joue, qu'un
   non-propriétaire ne voit pas les boutons de construction, qu'un bouton de
   réglage écrit la valeur, et qu'une zone générée n'écrit **que** dans des
   chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
-  moteur : le test exige zéro écriture perdue).
+  moteur : le test exige zéro écriture perdue), et que chaque `image` du Shop
+  est un vrai nom de bloc ou d'item.
 - `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique

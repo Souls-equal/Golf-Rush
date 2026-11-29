@@ -45,6 +45,14 @@ et chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
 | **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
 
+Les images des articles sont **uniquement des blocs et des items de Bloxd**
+(`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
+jouer, `Compass` pour choisir, `Book` pour lire, `Iron Hoe`/`Iron Hammer` pour
+les clubs, `Wrench` pour régler, `Bedrock` pour supprimer, `Stick` pour mesurer,
+`Snowball` pour le vent). Une seule famille d'images dans tout le Shop — jamais
+d'icône Font Awesome, jamais d'icône d'effet — et un test vérifie que chaque nom
+existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
+
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 vent — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne peut pas
 afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
