@@ -31,12 +31,34 @@ test("the bundle loads and defines every expected callback", () => {
     "onAttemptKillPlayer",
     "onPlayerAttemptChangeBlock",
     "onPlayerDropItem",
+    "onWorldAttemptSpawnMob",
     "onMobDespawned",
     "onBlockStandStart",
     "playerCommand",
   ]) {
     assert.equal(typeof world.callbacks[name], "function", "missing callback: " + name);
   }
+});
+
+test("nothing spawns by itself: only the ball (an NPC) may be born", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(2);
+
+  /* Le monde refuse tout ce qui n'est pas la balle : animaux, monstres,
+   * projectiles, quel que soit leur nom. */
+  for (const type of ["Cow", "Zombie", "Pig", "Sheep", "", undefined, null]) {
+    assert.equal(world.callbacks.onWorldAttemptSpawnMob(type, 0, 20, 0), "preventSpawn", "a mob got through: " + type);
+  }
+
+  /* La balle, elle, est un NPC : sans elle, plus de golf. */
+  assert.equal(world.callbacks.onWorldAttemptSpawnMob(BALL.mobType, 0, 20, 0), undefined);
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(10);
+  assert.ok(world.ballOf("p1"), "practice mode could not spawn the ball");
+  assert.equal(world.ballOf("p1").mob.type, BALL.mobType);
 });
 
 test("the ball is always white, carries a coloured name tag, and the player gets an arrow", () => {

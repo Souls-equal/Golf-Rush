@@ -234,6 +234,20 @@ onPlayerDropItem = (playerId) => {
 };
 
 /* ------------------------------------------------------------------ *
+ * Rien ne pousse tout seul
+ * ------------------------------------------------------------------ */
+
+/* Ni animaux, ni monstres, ni rien qui sorte du sol : le monde ne contient que
+ * ce que Golf Rush y met. La balle est un mob « NPC » (`BALL.mobType`), le seul
+ * type autorisé — sans cette exception, plus une seule balle. */
+onWorldAttemptSpawnMob = (type) => {
+  try {
+    if (type === BALL.mobType) return;
+    return "preventSpawn";
+  } catch (_) {}
+};
+
+/* ------------------------------------------------------------------ *
  * Entités
  * ------------------------------------------------------------------ */
 

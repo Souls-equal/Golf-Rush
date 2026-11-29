@@ -123,6 +123,10 @@ propriétaire, par la console (aucune aide affichée, aucune commande joueur) :
 | Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
 | Jouer un trou | une flèche d'écran pointe vers le trou à atteindre — la fin de ton parcours, jamais le suivant |
 
+**Rien ne pousse tout seul** : le monde refuse tout mob qui n'est pas la balle
+(`onWorldAttemptSpawnMob` → `preventSpawn`). Ni vache, ni zombie, ni projectile
+naturel — la balle est un `NPC`, c'est le seul type autorisé.
+
 ## Les clubs
 
 Un club est un **item Bloxd tenu en main** : c'est lui qui décide de la
