@@ -15,6 +15,30 @@ import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN } from "../src/config.js";
 
+/* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
+ * recopiés de `Bloxdy/code-api/BLOCK_NAMES.txt` et `ITEM_NAMES.txt`. Une seule
+ * famille d'images dans tout le Shop — jamais d'icône Font Awesome (`fa-…`),
+ * jamais d'icône d'effet (`Damage`, `Speed`, …) : la grille doit rester
+ * cohérente. Ce test attrape une faute de frappe, qui donnerait une case vide
+ * dans le Shop et nulle part ailleurs. */
+const VALID_IMAGES = [
+  "White Wool",
+  "Pine Grass",
+  "Grass",
+  "Bedrock",
+  "Overgrown Grass Block",
+  "Overgrown Pine Grass Block",
+  "Overgrown Jungle Grass Block",
+  "Iron Hoe",
+  "Iron Hammer",
+  "Wrench",
+  "Homing Beacon",
+  "Compass",
+  "Book",
+  "Stick",
+  "Snowball",
+];
+
 function join(world, id, pos) {
   world.addPlayer(id || "p1", "Alice", pos || [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin(id || "p1");
@@ -50,6 +74,29 @@ test("the shop has four categories, fourteen holes and free buttons", () => {
 
   /* Les catégories sont décrites, pas vides. */
   for (const key of categories) assert.ok(world.state.categories.get(key).description, "no description for " + key);
+});
+
+test("every shop image is a real block or item name", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world);
+  /* Un article par joueur existe aussi : les deux familles sont vérifiées. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.new", "links");
+
+  const items = Array.from(world.state.shop.values());
+  for (const own of world.state.playerShop.values()) items.push(...Array.from(own.values()));
+  assert.ok(items.length > 40, "not enough items to check");
+
+  const seen = new Set();
+  for (const entry of items) {
+    assert.equal(typeof entry.image, "string", "no image on " + entry.key);
+    assert.ok(entry.image.indexOf("fa-") !== 0, "Font Awesome icon on " + entry.key + ": " + entry.image);
+    assert.ok(VALID_IMAGES.indexOf(entry.image) >= 0, "unknown image on " + entry.key + ": " + entry.image);
+    if (!entry.hidden) seen.add(entry.image);
+  }
+  /* Assez de variété pour que la grille se lise. */
+  assert.ok(seen.size >= 8, "only " + seen.size + " different images");
 });
 
 test("buying a hole starts the round on that hole", () => {

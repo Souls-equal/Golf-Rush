@@ -15,6 +15,18 @@
  * articles qui dépendent du joueur (brouillon en cours, map choisie, vent)
  * sont réécrits pour ce joueur à l'ouverture du Shop — c'est le seul moment où
  * l'affichage peut mentir.
+ *
+ * IMAGES : uniquement des noms de BLOCS ou d'ITEMS de Bloxd (`BLOCK_NAMES.txt`,
+ * `ITEM_NAMES.txt`). Jamais une icône Font Awesome, jamais une icône d'effet :
+ * une seule famille d'images pour tout le Shop, sinon la grille ressemble à un
+ * patchwork. Les blocs et les items sont deux familles que Bloxd dessine de la
+ * même façon, et c'est leur variété qui rend la lecture possible :
+ *
+ *   laine blanche = la balle · herbe = terrain · beacon = jouer · boussole =
+ *   choisir · livre = lire · hache = club · clé = régler · bedrock = supprimer
+ *   · bâton = mesurer · boule de neige = vent.
+ *
+ * `tests/shop.test.js` vérifie que chaque image existe vraiment dans ces listes.
  */
 
 import { GEN } from "../config.js";
@@ -191,7 +203,7 @@ function buildPlay() {
     return sum + (Number(hole.par) || 0);
   }, 0);
   put(PLAY, "play.main", {
-    image: "Compass",
+    image: "Homing Beacon",
     title: "The main course",
     description: holes.length + " holes · par " + par + " · start at hole 1 and play to the end.",
     buy: "Play",
@@ -206,7 +218,7 @@ function buildPlay() {
     priority: 500,
   });
   put(PLAY, "play.map", {
-    image: "Homing Beacon",
+    image: "Compass",
     title: "A player's map",
     description: "Pick a map made by a player and play it.",
     buy: "Play",
@@ -291,14 +303,14 @@ const CREATE_ITEMS = {
     priority: 400,
   },
   "create.autopar": {
-    image: "Compass",
+    image: "Stick",
     title: "Recompute the pars",
     description: "Every par from the real tee-to-hole distance.",
     buy: "Recompute",
     priority: 300,
   },
   "create.dump": {
-    image: "Compass",
+    image: "Book",
     title: "Export the map table",
     description: "Print the maps to paste into src/config.js.",
     buy: "Print",
@@ -382,14 +394,14 @@ function buildClub() {
     priority: 200,
   });
   put(CLUB, "club.wind", {
-    image: "Homing Beacon",
+    image: "Snowball",
     title: "The wind",
     description: "Direction and speed. High shots drift more.",
     buy: "Show",
     priority: 150,
   });
   put(CLUB, "club.gust", {
-    image: "Wrench",
+    image: "Snowball",
     title: "Force a gust",
     description: "Turn the wind now instead of waiting.",
     buy: "Gust",
@@ -449,7 +461,7 @@ export function refresh(playerId) {
     return sum + (Number(hole.par) || 0);
   }, 0);
   putFor(playerId, PLAY, "play.main", {
-    image: "Compass",
+    image: "Homing Beacon",
     title: "The main course",
     description: mainHoles.length + " holes · par " + mainPar + " · start at hole 1 and play to the end.",
     buy: "Play",
@@ -457,7 +469,7 @@ export function refresh(playerId) {
     canBuy: mainHoles.length > 0,
   });
   putFor(playerId, PLAY, "play.map", {
-    image: "Homing Beacon",
+    image: "Compass",
     title: maps.length ? "A player's map" : "A player's map (none yet)",
     description: maps.length
       ? "Pick one of the " + maps.length + " map(s) made here."
@@ -489,7 +501,7 @@ export function refresh(playerId) {
   /* --- Create --- */
   const editing = draft.courseId ? store.findCourse(draft.courseId) : null;
   putFor(playerId, CREATE, "create.draft", {
-    image: "Pine Grass",
+    image: "Overgrown Pine Grass Block",
     title: editing ? "Editing " + editing.id : "No map selected",
     description: draftSummary(editing, draft),
     buy: "—",
@@ -565,7 +577,7 @@ function hiddenCopy() {
 }
 
 function gustCopy() {
-  return { image: "Wrench", title: "Force a gust", description: "Turn the wind now instead of waiting.", buy: "Gust", priority: 100 };
+  return { image: "Snowball", title: "Force a gust", description: "Turn the wind now instead of waiting.", buy: "Gust", priority: 100 };
 }
 
 function windToggleCopy() {
@@ -752,7 +764,7 @@ export function rebuild() {
   buildHoles();
   if (typeof api.createShopItem !== "function") return;
   put(PLAY, "play.map", {
-    image: "Homing Beacon",
+    image: "Compass",
     title: "A player's map",
     description: "Pick a map made by a player and play it.",
     buy: "Play",
