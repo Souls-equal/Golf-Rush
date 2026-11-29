@@ -119,9 +119,9 @@ test("a built hole: tee, charge, shot, hole, end of course", () => {
   world.callbacks.playerCommand("p1", "/gr tee"); /* standing on [0,20,0] */
   world.api.setPosition("p1", 10.5, 21, 10.5);
   world.callbacks.playerCommand("p1", "/gr holepos"); /* [10,20,10] */
-  world.callbacks.playerCommand("p1", "/gr add 3");
-  /* Le nom de la map, jamais son identifiant : `links` est interne. */
-  assert.match(world.text(), /Hole 1 added · par 3 · My course/);
+  /* Les deux marques posent le trou : plus de `/gr add`, plus de bouton. Son par
+   * viendra de la manche de validation. */
+  assert.match(world.text(), /Hole 1 added\./);
 
   world.callbacks.playerCommand("p1", "/gr dump");
   assert.match(world.text(), /tee: \[0, 20, 0\]/);
@@ -583,7 +583,8 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
 
   world.callbacks.playerCommand("p1", "/gr holepos");
   world.tick(60);
-  assert.match(world.text(), /Finish marked\./);
+  /* Départ + trou marqués : le trou est posé dans la même foulée. */
+  assert.match(world.text(), /Hole 1 added\./);
   assert.equal(world.api.getBlock(holeX, surface, holeZ), GEN.blocks.finish, "no Finish Block");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0, "no grass ring");
@@ -596,15 +597,71 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   const underFinish = world.api.getBlock(holeX, surface - 1, holeZ);
   assert.notEqual(underFinish, "Air", "the finish block floats");
 
-  /* Add the hole: the map becomes playable. */
-  world.callbacks.playerCommand("p1", "/gr add 3");
-  assert.match(world.text(), /Hole 1 added · par \d · Procedural Zone 1/);
+  /* Le trou est déjà posé : la map est jouable. */
+  assert.equal(JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((c) => c.name === "Procedural Zone 1")[0].holes.length, 1);
 
   world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 3, centre[2] + 0.5);
   world.callbacks.onBlockStandStart("p1", tee[0], tee[1], tee[2], GEN.blocks.tee);
   world.tick(10);
   assert.match(world.text(), /Starting "Procedural Zone 1"/);
   assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
+});
+
+test("publishing a map plays it, and its par is the round minus one", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addPlayer("p1", "Alice", [2.5, 21, 2.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(2);
+
+  /* Un trou : le départ et le trou marqués suffisent (plus de bouton « Add the
+     hole »). Son par est provisoire tant que la map n'a pas été jouée. */
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+  world.callbacks.playerCommand("p1", "/gr tee");
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.callbacks.playerCommand("p1", "/gr holepos");
+  assert.match(world.text(), /Hole 1 added\./);
+  const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((c) => c.id === "links")[0];
+  assert.equal(saved().holes[0].par, 3, "the par is provisional until the map is played");
+
+  /* Publier = jouer : la manche de validation démarre toute seule. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.publish", "Sunset Links");
+  world.tick(5);
+  assert.match(world.text(), /New course: Sunset Links/);
+  assert.match(world.text(), /Hole 1\/1 .* Sunset Links/);
+  const ball = world.ballOf("p1");
+  assert.ok(ball, "publishing did not start the validation round");
+
+  /* Des coups, sans quitter le sol : la balle est reposée au départ après
+   * chaque frappe pour que la manche reste propre. */
+  for (let i = 0; i < 3; i++) {
+    const at = world.api.getPosition(ball.id);
+    world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+    world.state.clock += 400;
+    world.callbacks.onPlayerClickUp("p1");
+    world.tick(1);
+    world.api.setVelocity(ball.id, 0, 0, 0);
+    world.api.setPosition(ball.id, at[0], at[1], at[2]);
+    world.tick(1);
+  }
+
+  /* La balle tombe dans le trou : la manche se termine, et le par de la map
+   * devient le total joué moins un coup. */
+  world.api.setVelocity(ball.id, 0, 0, 0);
+  world.api.setPosition(ball.id, 10.5, 20.5, 10.5);
+  world.tick(60);
+  const done = /Course complete · (\d+) strokes/.exec(world.text());
+  assert.ok(done, "the validation round never finished: " + world.text().split("\n").slice(-4).join(" | "));
+  const strokes = Number(done[1]);
+  assert.equal(saved().holes[0].par, strokes - 1, "the par is not the round minus one");
+  assert.match(world.text(), /Par set to \d+\./);
+
+  /* La map garde ce par après la manche : c'est lui qui rend les maps
+   * comparables, et il est écrit dans la base du lobby. */
+  assert.equal(saved().holes[0].par, strokes - 1);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.match(world.shopItem("p1", "play.map").description, /1 map/);
 });
 
 test("the ball spawn point is random, in a circle, and always in air", () => {

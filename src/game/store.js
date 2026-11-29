@@ -341,6 +341,24 @@ export function addHole(course, tee, hole, par) {
   return record;
 }
 
+/**
+ * Fixe le par de chaque trou — le résultat d'une manche de validation (voir
+ * `core/round.js: parsFromStrokes`). La map garde le par qu'elle a joué : c'est
+ * ce qui la rend comparable à celles des autres.
+ *
+ * @param {object} course
+ * @param {Array<number>} pars un par par trou, dans l'ordre du parcours
+ */
+export function setCoursePars(course, pars) {
+  if (!course || !Array.isArray(course.holes) || !Array.isArray(pars)) return false;
+  if (pars.length < course.holes.length) return false;
+  for (let i = 0; i < course.holes.length; i++) {
+    course.holes[i].par = Math.max(1, Math.round(Number(pars[i]) || 1));
+  }
+  saveCourses();
+  return true;
+}
+
 export function removeHole(course, index) {
   if (!course || !Array.isArray(course.holes)) return false;
   if (index < 0 || index >= course.holes.length) return false;

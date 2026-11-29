@@ -9,6 +9,7 @@ import {
   createRound,
   currentHole,
   estimatePar,
+  parsFromStrokes,
   holeCount,
   rank,
   totalPar,
@@ -132,4 +133,23 @@ test("le par estimé suit la distance, borné 3 → 7", () => {
   assert.equal(estimatePar(9000, 90), 7);
   assert.equal(estimatePar(180, 90), 4);
   assert.equal(estimatePar(190, 90), 5);
+});
+
+test("le par d'une map vient de la manche : le total joué moins un coup", () => {
+  /* Un seul trou : exactement un coup sous le total. */
+  assert.deepEqual(parsFromStrokes([4]), [3]);
+  assert.deepEqual(parsFromStrokes([1]), [1]);
+  assert.deepEqual(parsFromStrokes([9]), [8]);
+
+  /* Plusieurs trous : la somme vaut total - 1, au prorata des coups joués. */
+  assert.deepEqual(parsFromStrokes([3, 3]), [3, 2]);
+  assert.deepEqual(parsFromStrokes([8, 3]), [7, 3]);
+
+  const pars = parsFromStrokes([4, 2, 6]);
+  assert.equal(pars.reduce((a, b) => a + b, 0), 11, "the pars do not add up");
+  assert.deepEqual(pars, [4, 2, 5]);
+
+  /* Jamais de par 0 ni négatif, même sur une manche catastrophique. */
+  assert.deepEqual(parsFromStrokes([1, 1, 1]), [1, 1, 1]);
+  assert.deepEqual(parsFromStrokes([]), []);
 });

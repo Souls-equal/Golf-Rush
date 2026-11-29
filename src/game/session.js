@@ -16,7 +16,7 @@
  */
 
 import { TERRAIN, WIND } from "../config.js";
-import { addPenalty, addStroke, advanceHole, completeHole, createRound, currentHole, holeCount, totals } from "../core/round.js";
+import { addPenalty, addStroke, advanceHole, completeHole, createRound, currentHole, holeCount, parsFromStrokes, totals } from "../core/round.js";
 import { applyScatter, clubTuning, launchVelocity, speedOf } from "../core/swing.js";
 import { TICK_SECONDS, driftByWind } from "../core/wind.js";
 import { materialOf, reactToTerrain } from "../core/terrain.js";
@@ -43,6 +43,15 @@ function report(error) {
   try {
     api.log("[Golf Rush] " + message);
   } catch (_) {}
+}
+
+/* Le Shop s'inscrit ici : une manche de validation change le par de la map,
+ * donc son article dans Play. `session` ne connaît pas `shop` (ce serait un
+ * cycle d'imports) — c'est `shop` qui vient s'inscrire. */
+let finishHook = null;
+
+export function setFinishHook(fn) {
+  finishHook = typeof fn === "function" ? fn : null;
 }
 
 export function settings() {
@@ -105,6 +114,8 @@ export function start(playerId, courseRef, nowMs, options) {
     spawnAttempts: 0,
     /* Practice mode: no capture, no score, no record. See `tutorial.js`. */
     tutorial: !!(options && options.tutorial),
+    /* Manche de validation : elle fixe le par de la map en la jouant. */
+    validation: !!(options && options.validation),
     startedAt: nowMs,
   };
   sessions.set(playerId, session);
@@ -716,8 +727,41 @@ function nextHole(session) {
   }
 }
 
+/**
+ * La manche de validation d'une map : son par est celui qu'elle vient de coûter,
+ * moins un coup. Le par de CHAQUE trou est recalé sur la manche, donc le total
+ * de la map vaut bien `coups - 1` — et la carte de score affiche +1.
+ *
+ * Une manche qui n'a pas joué tous les trous ne dit rien du par des autres :
+ * dans ce cas on ne touche à rien (les pars provisoires restent).
+ *
+ * @returns {boolean} vrai si les pars ont été écrits
+ */
+function validateRound(session) {
+  const courseRef = store.findCourse(session.course.id);
+  /* La map a pu être supprimée pendant la manche : on ne réécrit rien. */
+  if (!courseRef || !Array.isArray(courseRef.holes) || !courseRef.holes.length) return false;
+  if (!store.owns(courseRef, session.playerId)) return false;
+  const played = session.round.strokes || [];
+  if (played.length !== courseRef.holes.length) return false;
+  const pars = parsFromStrokes(played.map(function (entry) { return entry.strokes; }));
+  if (pars.length !== courseRef.holes.length) return false;
+  if (!store.setCoursePars(courseRef, pars)) return false;
+  /* La carte de score du joueur suit : chaque trou porte le par qu'il vient de
+   * recevoir, donc l'écart affiché est le vrai. */
+  for (let i = 0; i < played.length; i++) {
+    played[i].par = pars[i];
+    played[i].diff = played[i].strokes - pars[i];
+  }
+  store.saveOwnMaps(session.playerId);
+  return true;
+}
+
 function finish(session) {
   const nowMs = Date.now();
+  /* AVANT les totaux : le par de la map devient celui de la manche, et la carte
+   * de score doit afficher le parcours tel qu'il est désormais. */
+  const validated = session.validation ? validateRound(session) : false;
   const sum = totals(session.round, session.course, nowMs);
   session.state = "finished";
   /* Le parcours est fini : la partie est finie, donc les clubs rangés. */
@@ -747,6 +791,18 @@ function finish(session) {
    * parcours suivant. La flèche du trou qu'on vient de finir s'en va avec la
    * dernière balle (voir plus haut). */
   hud.clearDirectionArrow(session.playerId, hud.HOLE_ARROW_ID);
+
+  /* Map validée : une ligne, le par qu'elle vient de prendre. */
+  if (validated) {
+    hud.info(session.playerId, chatText("Par set to " + sum.par + ".", hud.COLOURS.info));
+  }
+  /* Le Shop s'est inscrit ici : `play.map` affiche le par des maps, et il vient
+   * de changer. */
+  if (finishHook) {
+    try {
+      finishHook(session, sum);
+    } catch (_) {}
+  }
 }
 
 /* ------------------------------------------------------------------ *

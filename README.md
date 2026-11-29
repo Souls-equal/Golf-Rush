@@ -42,7 +42,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) → **Path mode** (une liste de six modes, puis `Apply` : le parcours est entièrement retracé) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de six modes, puis `Apply` : le parcours est entièrement retracé) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
@@ -81,9 +81,9 @@ et chaque libellé retrouve exactement sa map.
 répond là où tu l'as fait — `api.sendOverShopInfo`, la même ligne que le message
 d'achat d'un article, deux secondes puis elle s'efface. La ligne est **courte et
 d'une seule teinte sombre** (`MESSAGES.shop` : vert foncé, rouge foncé pour un
-refus), parce qu'on lit par-dessus le fond vert lime du Shop : `Tee marked.`,
-`Hole 1 added · par 3 · My course`, `Path redrawn · Large Whirl`, `Published
-Sunset Links`, ou `✖ Mark the hole first.` Rien d'autre — ni décompte de blocs,
+refus), parce qu'on lit par-dessus le fond vert lime du Shop :
+`Tee marked.`, `Hole 1 added.`, `Path redrawn · Large Whirl`, `Renamed to
+Sunset Links`, ou `✖ Add a hole first.` Rien d'autre — ni décompte de blocs,
 ni couleur par mot. Le chat reste pour la partie — un coup, un trou, un score —
 et les annonces à tout le monde. Si le Shop est fermé quand le message arrive
 (une génération qui se termine après), la ligne repart dans le chat avec les
@@ -362,7 +362,7 @@ Create → Mark the tee      ← là où on se tient : un Block of Gold sous les
                              et un tablier d'herbe normale de forme organique autour
 Create → Mark the hole     ← là où on se tient : un Finish Block, un grand anneau
                              d'herbe normale (r13), puis un green d'herbe de jungle (r6)
-Create → Add the hole      ← le trou est gardé, la map devient jouable
+                             → les deux marques = le trou est gardé, la map devient jouable
 ```
 
 **Les deux cercles sont reliés par un chemin tracé à partir du seed** : ligne
@@ -417,9 +417,10 @@ Create → Generate a zone, 48      ← crée la map ET t'y téléporte
 Create → Mark the tee             ← Block of Gold + tablier d'herbe
 (se placer sur le bloc du trou)
 Create → Mark the hole            ← Finish Block + anneau d'herbe + green
-Create → Add the hole, 3          ← le nombre de coups se tape
+                                  → le trou est posé (par provisoire 3)
 Create → Publish the map,
-         « Sunset Links »         ← le nom de la course se tape
+         « Sunset Links »         ← le nom se tape ; la map est publiée
+                                  → la partie démarre : ton par = tes coups − 1
 ```
 
 Pas de bouton « New map » : générer une zone **crée** la map et y téléporte le
@@ -463,6 +464,16 @@ Deux joueurs qui génèrent en même temps ne tombent jamais sur le même terrai
 le bouton **Map seed** propose le premier seed libre, recalculé à chaque fois,
 sauf si le joueur tape le sien.
 
+**Valider, c'est jouer — et le par vient du jeu.** `Publish the map` demande un
+nom, publie la map, puis **lance la partie dessus** : le joueur part de son
+départ et joue sa manche de validation. À la fin, le par de la map est le
+**total joué moins un coup** (un seul trou : 4 coups joués → par 3 ; plusieurs
+trous : la somme des pars vaut le total − 1, répartie au prorata des coups).
+Rien à chiffrer à la main — c'est pour ça que le bouton **Add the hole** et sa
+saisie de coups ont disparu. Un trou ajouté APRÈS la publication garde le par
+provisoire (3) : la manche de validation n'a lieu qu'une fois, à la première
+publication.
+
 **Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
 map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**
 apparaît dès que la map a un trou (avant, elle ne se jouerait pas) : il demande
@@ -491,7 +502,9 @@ indique où elle est.
 
 ### Recaculer les pars
 
-`/gr autopar` (console du propriétaire) recalcule chaque par à partir de la distance réelle
+Une map **construite en jeu** n'a pas besoin de ça : son par vient de la manche
+de validation jouée à la publication. Pour celles de `config.js` et les maps
+d'avant, `/gr autopar` (console du propriétaire) recalcule chaque par à partir de la distance réelle
 `tee → hole` et de la portée d'un coup plein (`shotEstimate`, 90 blocs) :
 
 ```

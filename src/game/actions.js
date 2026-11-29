@@ -236,6 +236,8 @@ export function startCourse(playerId, courseId, options) {
    * partir du seed, l'herbe des trous à partir des marques, et la partie
    * démarre seulement quand c'est prêt. */
   const holeIndex = options && options.holeIndex;
+  /* `validation` : la manche qui fixe le par de la map (voir `publishCourse`). */
+  const validation = !!(options && options.validation);
   if (!Array.isArray(target.holes) || !target.holes.length) {
     hud.shopError(playerId, [
       text(target.name + " has no hole yet.", hud.COLOURS.bad),
@@ -246,13 +248,13 @@ export function startCourse(playerId, courseId, options) {
     rebuild.ensure(target, {
       playerId: playerId,
       onDone: function () {
-        startCourse(playerId, target.id, { holeIndex: holeIndex });
+        startCourse(playerId, target.id, { holeIndex: holeIndex, validation: validation });
       },
     });
     return { ok: true, pending: true };
   }
 
-  const result = session.start(playerId, target, Date.now(), { holeIndex: holeIndex });
+  const result = session.start(playerId, target, Date.now(), { holeIndex: holeIndex, validation: validation });
   if (!result.ok) {
     hud.shopError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
     return result;
@@ -492,7 +494,15 @@ export function markTee(playerId) {
     },
   );
 
-  hud.overShop(playerId, text("Tee marked.", hud.COLOURS.info));
+  /* Le trou était déjà marqué (marques faites dans l'autre ordre) : les deux
+   * points existent, le trou se pose — et c'est la seule ligne du retour. */
+  const placed = placeDraftHole(playerId, PROVISIONAL_PAR);
+  hud.overShop(
+    playerId,
+    placed
+      ? text("Hole " + placed.target.holes.length + " added.", hud.COLOURS.info)
+      : text("Tee marked.", hud.COLOURS.info),
+  );
   return true;
 }
 
@@ -533,7 +543,15 @@ export function markHole(playerId) {
     },
   );
 
-  hud.overShop(playerId, text("Finish marked.", hud.COLOURS.info));
+  /* Départ + trou marqués : le trou est posé, sans bouton. Son par viendra de
+   * la manche de validation — marquer un trou ne demande plus de le chiffrer. */
+  const placed = placeDraftHole(playerId, PROVISIONAL_PAR);
+  hud.overShop(
+    playerId,
+    placed
+      ? text("Hole " + placed.target.holes.length + " added.", hud.COLOURS.info)
+      : text("Finish marked.", hud.COLOURS.info),
+  );
   return true;
 }
 
@@ -603,6 +621,36 @@ export function applyPathMode(playerId, token) {
 }
 
 
+/* Le par d'attente d'un trou, avant sa manche de validation : le par définitif
+ * vient de ce que le joueur joue (voir `session.finish`). */
+const PROVISIONAL_PAR = 3;
+
+/**
+ * Le trou en attente (départ marqué + trou marqué) devient un vrai trou. Appelé
+ * par les DEUX marques : dès que les deux points existent, le trou est posé —
+ * il n'y a pas de bouton « Add the hole ».
+ *
+ * @returns {{hole:object, target:object}|null} null s'il manque une marque
+ */
+function placeDraftHole(playerId, par) {
+  const target = editingCourse(playerId);
+  if (!target) return null;
+  const state = draftOf(playerId);
+  if (!state.tee || !state.hole) return null;
+  const hole = store.addHole(target, state.tee, state.hole, par);
+  /* Ses tabliers, son chemin et ses marques sont posés : la map est habillée
+   * pour ce monde-ci (voir `rebuild.js`). */
+  zones.markDressed(target.id);
+  store.saveOwnMaps(playerId);
+  state.tee = null;
+  state.hole = null;
+  return { hole, target };
+}
+
+/**
+ * Pose le trou en attente avec un par donné — la console du propriétaire
+ * (`/gr add <par>`). Le Shop, lui, n'a plus de bouton : marquer suffit.
+ */
 export function addHole(playerId, parToken) {
   const target = editingCourse(playerId);
   if (!target) {
@@ -618,18 +666,11 @@ export function addHole(playerId, parToken) {
     hud.shopError(playerId, [text("Mark the hole first.", hud.COLOURS.bad)]);
     return false;
   }
-  const par = Math.max(1, Math.round(Number(parToken) || 3));
-  const hole = store.addHole(target, state.tee, state.hole, par);
-  /* Ses tabliers, son chemin et ses marques sont posés : la map est habillée
-   * pour ce monde-ci (voir `rebuild.js`). */
-  zones.markDressed(target.id);
-  store.saveOwnMaps(playerId);
+  const placed = placeDraftHole(playerId, Math.max(1, Math.round(Number(parToken) || PROVISIONAL_PAR)));
   hud.overShop(
     playerId,
-    text("Hole " + target.holes.length + " added · par " + hole.par + " · " + target.name, hud.COLOURS.info),
+    text("Hole " + placed.target.holes.length + " added · par " + placed.hole.par + " · " + placed.target.name, hud.COLOURS.info),
   );
-  state.tee = null;
-  state.hole = null;
   return true;
 }
 
@@ -681,9 +722,16 @@ export function publishCourse(playerId, nameToken) {
    * autre serveur (voir `store.saveOwnMaps`). */
   store.saveOwnMaps(playerId);
   const holes = target.holes.length;
-  hud.overShop(playerId, text((first ? "Published " : "Renamed to ") + name, hud.COLOURS.info));
+  if (!first) {
+    hud.overShop(playerId, text("Renamed to " + name, hud.COLOURS.info));
+    return true;
+  }
   /* Tout le monde l'apprend : c'est le moment où la map devient publique. */
   hud.published(name, holes, session.playerName(playerId));
+  /* Valider, c'est jouer : la map vient d'être publiée, le joueur part de son
+   * départ et son par se déduit de SA manche — le total joué moins un coup
+   * (voir `session.finish`). Rien à taper, rien à estimer. */
+  startCourse(playerId, target.id, { validation: true });
   return true;
 }
 
