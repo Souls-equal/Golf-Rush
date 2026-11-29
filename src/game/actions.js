@@ -1,0 +1,549 @@
+/* Les actions du jeu, une par geste.
+ *
+ * Ce module ne lit aucun texte : il reçoit `(playerId, …)` et fait. Le Shop
+ * (`src/game/shop.js`) est la seule interface du joueur, et il appelle ces
+ * fonctions une par une ; il n'y a plus de commande à taper.
+ *
+ * Trois familles :
+ *   - PLAY   : jouer un trou, pratiquer sur place, rejouer, quitter ;
+ *   - BUILD  : créer un parcours en marchant (départ, trou, ajout), générer
+ *              une zone, supprimer, exporter ;
+ *   - SYSTEM : vent, clubs, réglages, classements.
+ *
+ * Tout ce qu'un joueur lit ici est en anglais ; les commentaires restent en
+ * français comme le reste du projet.
+ */
+
+import { estimatePar, rank } from "../core/round.js";
+import { formatDuration, formatToPar } from "../utils/math.js";
+import { bold, say, text } from "../utils/text.js";
+import * as clubs from "./clubs.js";
+import * as course from "./course.js";
+import * as generator from "./generator.js";
+import * as hud from "./hud.js";
+import * as session from "./session.js";
+import * as store from "./store.js";
+import * as tutorial from "./tutorial.js";
+import * as wind from "./wind.js";
+
+/* Brouillon de construction, joueur par joueur : le dernier départ et le
+ * dernier trou marqués, en attendant « Add hole ». */
+const drafts = new Map();
+
+export function draftOf(playerId) {
+  let state = drafts.get(playerId);
+  if (!state) {
+    state = { courseId: null, tee: null, hole: null };
+    drafts.set(playerId, state);
+  }
+  return state;
+}
+
+export function forgetPlayer(playerId) {
+  drafts.delete(playerId);
+}
+
+/* ------------------------------------------------------------------ *
+ * Choix du parcours
+ * ------------------------------------------------------------------ */
+
+/** Le parcours en cours d'édition, ou le premier de la liste. */
+export function editingCourse(playerId) {
+  const state = draftOf(playerId);
+  const selected = state.courseId ? store.findCourse(state.courseId) : null;
+  if (selected) return selected;
+  const list = store.allCourses();
+  if (!list.length) return null;
+  state.courseId = list[0].id;
+  return list[0];
+}
+
+export function selectCourse(playerId, courseId) {
+  const target = store.findCourse(courseId);
+  if (!target) {
+    hud.plainError(playerId, [text("Unknown map: " + courseId + ".", hud.COLOURS.bad)]);
+    return false;
+  }
+  draftOf(playerId).courseId = target.id;
+  hud.info(playerId, [
+    text("Editing ", hud.COLOURS.info),
+    bold(target.name, hud.COLOURS.title),
+    text(" · " + target.holes.length + " hole(s)", hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Jouer
+ * ------------------------------------------------------------------ */
+
+/**
+ * Lance une partie.
+ * @param {string} playerId
+ * @param {string|null} courseId null → le parcours sélectionné, sinon le premier
+ * @param {{holeIndex?:number}} [options] démarrer à un trou précis
+ */
+export function startCourse(playerId, courseId, options) {
+  let target = courseId ? store.findCourse(courseId) : null;
+  if (courseId && !target) {
+    hud.plainError(playerId, [text("That map is gone: " + courseId + ".", hud.COLOURS.bad)]);
+    return { ok: false };
+  }
+  if (!target) {
+    const state = draftOf(playerId);
+    target = (state.courseId && store.findCourse(state.courseId)) || store.firstCourse();
+  }
+  if (!target) {
+    hud.plainError(playerId, [text("No map yet — build one in Create.", hud.COLOURS.bad)]);
+    return { ok: false };
+  }
+  const result = session.start(playerId, target, Date.now(), { holeIndex: options && options.holeIndex });
+  if (!result.ok) {
+    hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
+    return result;
+  }
+  return result;
+}
+
+/** Pratique sur place : rien n'est construit, rien n'est compté. */
+export function practice(playerId) {
+  const result = tutorial.start(playerId, Date.now());
+  if (!result.ok) {
+    hud.plainError(playerId, [text("Practice unavailable: " + result.reason + ".", hud.COLOURS.bad)]);
+    return result;
+  }
+  return result;
+}
+
+export function stopRound(playerId) {
+  if (session.stop(playerId)) hud.info(playerId, text("Round left.", hud.COLOURS.info));
+  else hud.info(playerId, text("You were not in a round.", hud.COLOURS.info));
+  return true;
+}
+
+export function again(playerId) {
+  const active = session.get(playerId);
+  if (active && active.course) {
+    /* Le parcours lui-même, pas son id : le mode pratique n'est pas dans la
+     * table et serait introuvable par id. */
+    const result = session.start(playerId, active.course, Date.now(), {
+      tutorial: active.tutorial,
+      holeIndex: 0,
+    });
+    if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
+    return result;
+  }
+  return startCourse(playerId, null);
+}
+
+export function status(playerId) {
+  const info = session.describe(playerId, Date.now());
+  if (!info) {
+    hud.info(playerId, [text("No round in progress. Open the Shop and pick a hole.", hud.COLOURS.info)]);
+    return false;
+  }
+  const weather =
+    info.wind && info.wind.enabled
+      ? "wind " + Math.round(info.wind.speed * 10) / 10 + " b/s " + info.wind.direction
+      : "no wind";
+  if (info.tutorial) {
+    hud.info(playerId, [
+      bold(info.course, hud.COLOURS.title),
+      text(" · practice · " + info.strokes + " stroke(s) this ball", hud.COLOURS.stroke),
+      text(" · " + (info.club ? info.club + " in hand" : "no club in hand"), info.club ? hud.COLOURS.good : hud.COLOURS.warn),
+      text(" · " + weather, hud.COLOURS.info),
+      text(" · " + Math.round(info.distance) + " blocks to the ball", hud.COLOURS.info),
+      text(" · " + info.time, hud.COLOURS.info),
+    ]);
+    return true;
+  }
+  hud.info(playerId, [
+    bold(info.course, hud.COLOURS.title),
+    text(" · hole " + (info.holeIndex + 1) + "/" + info.holeCount, hud.COLOURS.info),
+    text(" · par " + info.par, hud.COLOURS.info),
+    text(" · " + info.strokes + " stroke(s)", hud.COLOURS.stroke),
+    text(" · " + Math.round(info.distance) + " blocks to the hole", hud.COLOURS.info),
+    text(" · " + info.time, hud.COLOURS.info),
+    text(" · total " + info.total.strokes + " (" + formatToPar(info.total.toPar) + ")", hud.COLOURS.info),
+    text(" · " + (info.club ? info.club + " in hand" : "no club in hand"), info.club ? hud.COLOURS.good : hud.COLOURS.warn),
+    text(" · " + weather, hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+export function bringBall(playerId) {
+  if (session.bringBallToPlayer(playerId)) {
+    hud.info(playerId, text("Ball brought to your feet · +1 stroke.", hud.COLOURS.info));
+    return true;
+  }
+  hud.info(playerId, text("You are not in a round.", hud.COLOURS.info));
+  return false;
+}
+
+export function ranking(playerId) {
+  const state = draftOf(playerId);
+  const active = session.get(playerId);
+  const courseId = active ? active.course.id : state.courseId;
+  const entries = rank(store.resultsFor(courseId || null));
+  say(playerId, hud.ranking(entries.slice(0, 12)));
+  return true;
+}
+
+export function records(playerId) {
+  const list = store.allCourses();
+  const rows = [[bold("Personal bests", hud.COLOURS.title)]];
+  let found = false;
+  for (let i = 0; i < list.length; i++) {
+    const best = store.personalBest(playerId, list[i].id);
+    if (!best) continue;
+    found = true;
+    rows.push([
+      text("  " + list[i].id + " ", hud.COLOURS.stroke),
+      text(formatDuration(best.timeMs) + " · " + best.strokes + " strokes", hud.COLOURS.info),
+    ]);
+  }
+  if (!found) rows.push([text("  No record yet: finish a course.", hud.COLOURS.info)]);
+  hud.help(playerId, rows);
+  return true;
+}
+
+export function listCourses(playerId) {
+  const list = store.allCourses();
+  const rows = [[bold("Maps", hud.COLOURS.title)]];
+  if (!list.length) rows.push([text("  None yet.", hud.COLOURS.info)]);
+  const state = draftOf(playerId);
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    const par = item.holes.reduce(function (sum, hole) {
+      return sum + (Number(hole.par) || 0);
+    }, 0);
+    rows.push([
+      text("  " + item.id, hud.COLOURS.stroke),
+      text("  " + item.name + " · " + item.holes.length + " hole(s) · par " + par, hud.COLOURS.info),
+      text(state.courseId === item.id ? "  ← editing" : "", hud.COLOURS.good),
+    ]);
+  }
+  hud.help(playerId, rows);
+  return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Construire
+ * ------------------------------------------------------------------ */
+
+export function createCourse(playerId, id, name) {
+  const clean = String(id || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .slice(0, 24);
+  if (!clean) {
+    hud.plainError(playerId, [text("Give the map a name (letters and digits).", hud.COLOURS.bad)]);
+    return null;
+  }
+  const created = store.addCourse(clean, name || clean);
+  if (!created) {
+    hud.plainError(playerId, [text("A map named \"" + clean + "\" already exists — pick it in Edit a map.", hud.COLOURS.bad)]);
+    return null;
+  }
+  draftOf(playerId).courseId = created.id;
+  hud.info(playerId, [
+    text("Map ", hud.COLOURS.good),
+    bold(created.name, hud.COLOURS.title),
+    text(" created · stand on the tee block and buy ", hud.COLOURS.info),
+    text("Mark the tee", hud.COLOURS.stroke),
+    text(".", hud.COLOURS.info),
+  ]);
+  return created;
+}
+
+export function markTee(playerId) {
+  const standing = course.standingBlock(playerId);
+  if (!standing) {
+    hud.plainError(playerId, [text("Could not read the block under you.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const state = draftOf(playerId);
+  state.tee = standing;
+  const target = editingCourse(playerId);
+  hud.info(playerId, [
+    text("Tee marked ", hud.COLOURS.good),
+    bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
+    text(" · map " + (target ? target.id : "none — create one first"), hud.COLOURS.info),
+    text(" · now stand on the hole and buy Mark the hole.", hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+export function markHole(playerId) {
+  const standing = course.standingBlock(playerId);
+  if (!standing) {
+    hud.plainError(playerId, [text("Could not read the block under you.", hud.COLOURS.bad)]);
+    return false;
+  }
+  draftOf(playerId).hole = standing;
+  hud.info(playerId, [
+    text("Hole marked ", hud.COLOURS.good),
+    bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
+    text(" · buy Add the hole to keep it.", hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+export function addHole(playerId, parToken) {
+  const target = editingCourse(playerId);
+  if (!target) {
+    hud.plainError(playerId, [text("No map yet: create one in Create.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const state = draftOf(playerId);
+  if (!state.tee) {
+    hud.plainError(playerId, [text("Stand on the tee and buy Mark the tee first.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (!state.hole) {
+    hud.plainError(playerId, [text("Stand on the hole and buy Mark the hole first.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const par = Math.max(1, Math.round(Number(parToken) || 3));
+  const hole = store.addHole(target, state.tee, state.hole, par);
+  say(playerId, [
+    text("Hole " + target.holes.length + " added to ", hud.COLOURS.good),
+    bold(target.id, hud.COLOURS.stroke),
+    text(" · " + target.holes.length + " hole(s) total · " + Math.round(course.holeDistance(hole)) + " blocks", hud.COLOURS.info),
+  ]);
+  say(playerId, [text("  " + course.pasteHole(hole.tee, hole.hole, hole.par), hud.COLOURS.stroke)]);
+  state.tee = null;
+  state.hole = null;
+  return true;
+}
+
+export function removeLastHole(playerId) {
+  const target = editingCourse(playerId);
+  if (!target || !target.holes.length) {
+    hud.plainError(playerId, [text("That map has no hole to remove.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const index = target.holes.length;
+  store.removeHole(target, index - 1);
+  hud.info(playerId, text("Hole " + index + " removed from " + target.id + " · " + target.holes.length + " left.", hud.COLOURS.info));
+  return true;
+}
+
+export function deleteCourse(playerId, courseId) {
+  if (!courseId || !store.removeCourse(courseId)) {
+    hud.plainError(playerId, [text("Unknown map: " + (courseId || "?"), hud.COLOURS.bad)]);
+    return false;
+  }
+  if (draftOf(playerId).courseId === courseId) draftOf(playerId).courseId = null;
+  hud.info(playerId, text("Map \"" + courseId + "\" removed.", hud.COLOURS.info));
+  return true;
+}
+
+export function generateZone(playerId, size) {
+  const result = generator.start(playerId, { size: Number(size) || undefined });
+  if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
+  return result;
+}
+
+/** Recalcule chaque par depuis la distance réelle départ → trou, puis sauve. */
+export function recomputePars(playerId) {
+  const reach = Number(store.settings().shotEstimate) || 90;
+  const rows = [[bold("Pars from a " + reach + "-block shot", hud.COLOURS.title)]];
+  const courses = store.allCourses();
+  for (let i = 0; i < courses.length; i++) {
+    const item = courses[i];
+    let total = 0;
+    let changed = 0;
+    for (let j = 0; j < item.holes.length; j++) {
+      const hole = item.holes[j];
+      const par = estimatePar(course.holeDistance(hole), reach);
+      if (hole.par !== par) changed++;
+      hole.par = par;
+      total += par;
+    }
+    rows.push([
+      text("  " + item.id + " ", hud.COLOURS.stroke),
+      text(item.holes.length + " holes · par " + total + " · " + changed + " changed", hud.COLOURS.info),
+    ]);
+  }
+  store.saveCourses();
+  rows.push([text("  Saved.", hud.COLOURS.good)]);
+  hud.help(playerId, rows);
+  return true;
+}
+
+export function dumpCourses(playerId) {
+  hud.info(playerId, text("Map table (paste it into src/config.js):", hud.COLOURS.info));
+  hud.help(playerId, store.coursesAsCode().split("\n"));
+  return true;
+}
+
+export function reloadStore(playerId) {
+  store.reload();
+  hud.info(playerId, text("Maps and tuning reloaded from the lobby database.", hud.COLOURS.info));
+  return true;
+}
+
+export function clearResults(playerId) {
+  store.clearResults();
+  hud.info(playerId, text("Session leaderboard cleared.", hud.COLOURS.info));
+  return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Vent, clubs, réglages
+ * ------------------------------------------------------------------ */
+
+export function windInfo(playerId) {
+  const info = wind.state();
+  if (!info.enabled) {
+    hud.info(playerId, [text("Wind is off", hud.COLOURS.warn), text(" · shots fly straight.", hud.COLOURS.info)]);
+    return info;
+  }
+  hud.info(playerId, [
+    text("Wind ", hud.COLOURS.title),
+    text(info.direction, hud.COLOURS.stroke),
+    text(info.enabled ? " · " + Math.round(info.speed * 10) / 10 + " b/s · higher shots drift more" : " · shots fly straight", hud.COLOURS.info),
+  ]);
+  return info;
+}
+
+export function windToggle(playerId) {
+  const info = wind.state();
+  wind.setEnabled(!info.enabled, Date.now());
+  hud.info(playerId, text("Wind " + (info.enabled ? "off" : "on") + ".", hud.COLOURS.info));
+  return true;
+}
+
+export function windGust(playerId) {
+  wind.gust(Date.now());
+  const info = wind.state();
+  hud.info(playerId, [
+    text("Gust: ", hud.COLOURS.good),
+    text(info.direction + " · " + Math.round(info.speed * 10) / 10 + " b/s", hud.COLOURS.stroke),
+  ]);
+  return true;
+}
+
+export function clubsInfo(playerId) {
+  const list = clubs.all();
+  const held = clubs.held(playerId);
+  const rows = [[bold("Clubs — hold the item to swing", hud.COLOURS.title)]];
+  for (let i = 0; i < list.length; i++) {
+    const club = list[i];
+    const current = held && held.id === club.id;
+    rows.push([
+      text("  " + club.name + (current ? " (in hand)" : ""), current ? hud.COLOURS.good : hud.COLOURS.stroke),
+      text("  " + club.item, hud.COLOURS.title),
+      text("  · " + club.description, hud.COLOURS.info),
+    ]);
+  }
+  rows.push([text("  Each club sets the power and the arc; aim with the camera. No club in hand, no swing.", hud.COLOURS.info)]);
+  hud.help(playerId, rows);
+  return true;
+}
+
+export function giveClubs(playerId) {
+  const added = clubs.giveMissing(playerId);
+  hud.info(playerId, [
+    text("Clubs missing from your inventory: ", hud.COLOURS.info),
+    bold(String(added), added > 0 ? hud.COLOURS.good : hud.COLOURS.info),
+    text(added > 0 ? " added (named and described)." : " none left to add.", hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+export function renameClubs(playerId) {
+  const renamed = clubs.reissue(playerId);
+  hud.info(playerId, [
+    text("Clubs renamed in your inventory: ", hud.COLOURS.info),
+    bold(String(renamed), renamed > 0 ? hud.COLOURS.good : hud.COLOURS.info),
+    text(renamed > 0 ? " — the plain items were replaced by named clubs." : " nothing to rename.", hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+export function setSetting(playerId, key, value) {
+  if (!key || value === undefined || value === null || value === "") {
+    hud.plainError(playerId, [text("Missing value for " + key + ".", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (!store.setSetting(key, value)) {
+    hud.plainError(playerId, [text("Bad value: " + key + " = " + value, hud.COLOURS.bad)]);
+    return false;
+  }
+  store.saveSettings();
+  hud.info(playerId, [
+    text(key + " = ", hud.COLOURS.info),
+    bold(String(store.settings()[key]), hud.COLOURS.good),
+    text(" (saved)", hud.COLOURS.info),
+  ]);
+  return true;
+}
+
+export function resetSettings(playerId) {
+  store.resetSettings();
+  hud.info(playerId, text("Tuning reset to the config.js values.", hud.COLOURS.info));
+  return true;
+}
+
+export function settingsInfo(playerId, which) {
+  const values = which === "defaults" ? store.defaultSettings() : store.settings();
+  const keys = store.settingKeys();
+  const rows = [[bold(which === "defaults" ? "Defaults (config.js)" : "Current tuning", hud.COLOURS.title)]];
+  let line = [];
+  for (let i = 0; i < keys.length; i++) {
+    line.push(keys[i] + "=" + values[keys[i]]);
+    if (line.length === 3) {
+      rows.push([text("  " + line.join("  "), hud.COLOURS.info)]);
+      line = [];
+    }
+  }
+  if (line.length) rows.push([text("  " + line.join("  "), hud.COLOURS.info)]);
+  hud.help(playerId, rows);
+  return true;
+}
+
+export function showPosition(playerId) {
+  let pos = null;
+  try {
+    pos = api.getPosition(playerId);
+  } catch (_) {}
+  const standing = course.standingBlock(playerId);
+  if (!pos || !standing) {
+    hud.plainError(playerId, [text("Could not read your position.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const under = course.blockName(standing[0], standing[1], standing[2]);
+  const facing = course.facingHorizontal(playerId);
+  const front = [
+    Math.floor(pos[0] + facing[0] * 2),
+    Math.floor(pos[1] - 0.5),
+    Math.floor(pos[2] + facing[1] * 2),
+  ];
+  const frontBlock = course.blockName(front[0], front[1], front[2]);
+  hud.info(playerId, [
+    text("standing on ", hud.COLOURS.info),
+    bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
+    text(" " + (under || "?"), hud.COLOURS.info),
+    text(" · ahead: " + (frontBlock || "?") + " [" + front.join(", ") + "]", hud.COLOURS.info),
+  ]);
+  say(playerId, [text(course.pasteHole(standing, null, 3), hud.COLOURS.stroke)]);
+  return true;
+}
+
+/** Les règles, en chat : le Shop n'a pas de place pour un paragraphe. */
+export function howToPlay(playerId) {
+  hud.help(playerId, [
+    [bold("Golf Rush", hud.COLOURS.title)],
+    [text("  1. Open the Shop and pick a hole, or Practice where you stand.", hud.COLOURS.info)],
+    [text("  2. Your ball appears nearby — follow the arrow to it.", hud.COLOURS.info)],
+    [text("  3. Hold a club (Putter, Iron, Driver, Wedge) and stand next to the ball.", hud.COLOURS.info)],
+    [text("  4. Hold left click to charge, release to shoot. Aim with the camera:", hud.COLOURS.info)],
+    [text("     look up for a high arc, down for a flat putt.", hud.COLOURS.info)],
+    [text("  5. Wind pushes high shots further than low ones.", hud.COLOURS.info)],
+    [text("  Lowest total time wins; strokes break ties.", hud.COLOURS.stroke)],
+  ]);
+  return true;
+}

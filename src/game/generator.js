@@ -7,7 +7,8 @@
  *      (±100 000 en X/Z, Y entre 1 000 et 100 000) — deux zones générées ne
  *      peuvent donc jamais se marcher dessus ;
  *   2. poser les blocs par paquets (`setBlockRect`), quelques centaines par
- *      tick : une zone de 128 × 128 ne doit pas figer le serveur une seconde ;
+ *      tick : une zone de 128 × 128 ne doit pas figer le serveur une seconde,
+ *      et seulement dans des chunks CHARGÉS (sinon l'écriture est perdue) ;
  *   3. téléporter le joueur sur le départ et enregistrer le trou dans les
  *      parcours, pour qu'il puisse jouer tout de suite.
  *
@@ -21,6 +22,7 @@ import { estimatePar } from "../core/round.js";
 import { clamp } from "../utils/math.js";
 import { afterTicks } from "../utils/scheduler.js";
 import { text } from "../utils/text.js";
+import * as chunks from "./chunks.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as store from "./store.js";
@@ -78,6 +80,12 @@ export function start(playerId, options) {
     rects: 0,
     blocks: 0,
     startedMs: Date.now(),
+    /* Un chunk n'est chargé qu'autour d'un joueur : sans ces appels, les
+     * `setBlockRect` d'une zone à 60 000 blocs ne feraient RIEN, sans erreur. */
+    loader: chunks.createLoader(),
+    warm: warmPoints(plan),
+    stalls: 0,
+    finishWaits: 0,
   };
   zoneCounter++;
 
@@ -92,6 +100,32 @@ export function start(playerId, options) {
 
 function schedule() {
   afterTicks(step, 1);
+}
+
+/**
+ * Les points à « toucher » pour charger la zone : un par chunk, plus un au
+ * niveau du relief le plus haut (le chunk vertical n'est pas le même si la
+ * zone monte de plus de 32 blocs — rare, mais gratuit à couvrir).
+ */
+function warmPoints(plan) {
+  const points = [];
+  const low = plan.centre[1] + 1;
+  const high = plan.centre[1] + Math.max(1, Number(GEN.heights.roughMax) || 1);
+  for (let x = plan.minX; x <= plan.maxX + 32; x += 32) {
+    for (let z = plan.minZ; z <= plan.maxZ + 32; z += 32) {
+      points.push([x, low, z]);
+      if (high !== low) points.push([x, high, z]);
+    }
+  }
+  return points;
+}
+
+/** Trop de ticks sans poser un bloc : le moteur refuse de charger la zone. */
+function abort(message) {
+  const current = job;
+  job = null;
+  if (!current) return;
+  hud.plainError(current.playerId, [text(message, hud.COLOURS.bad)]);
 }
 
 /** Pose un rectangle : `setBlockRect` si disponible, sinon case par case. */
@@ -122,6 +156,9 @@ function placeRect(rect) {
   return placed;
 }
 
+const CHUNKS_PER_TICK = 8;
+const MAX_STALL_TICKS = 400;
+
 function step() {
   if (!job) return;
   const budget = GEN.budget || {};
@@ -129,23 +166,49 @@ function step() {
   const blocksPerTick = Math.max(1, Number(budget.blocksPerTick) || 900);
   const buffer = Math.max(1, Number(budget.buffer) || 256);
 
-  /* Remplir la file de rectangles pré-calculés. */
+  job.loader.beginTick();
+
+  /* 1. Demander les chunks de la zone, quelques-uns par tick. Rien ne presse :
+   *    poser un bloc dans un chunk non chargé le perdrait. */
+  let warmed = 0;
+  while (job.warm.length > 0 && warmed < CHUNKS_PER_TICK) {
+    const point = job.warm[job.warm.length - 1];
+    if (job.loader.ensure(point[0], point[1], point[2])) job.warm.pop();
+    warmed++;
+  }
+
+  /* 2. Remplir la file de rectangles pré-calculés. */
   while (job.queue.length < buffer) {
     const rect = job.stream.next();
     if (!rect) break;
     job.queue.push(rect);
   }
 
-  /* Poser en respectant DEUX limites : nombre d'appels et nombre de blocs. */
+  /* 3. Poser en respectant TROIS limites : les chunks chargés, le nombre
+   *    d'appels, le nombre de blocs. On s'arrête au premier rect dont le chunk
+   *    n'est pas prêt : l'ordre des lignes est conservé, la zone se remplit
+   *    proprement du sud au nord. */
   let calls = 0;
   let placed = 0;
   while (job.queue.length > 0 && calls < rectsPerTick && placed < blocksPerTick) {
-    const rect = job.queue.shift();
+    const rect = job.queue[0];
+    if (!job.loader.ensure(rect.p1[0], rect.p1[1], rect.p1[2])) break;
+    job.queue.shift();
     const cost = placeRect(rect);
     placed += cost;
     job.blocks += cost;
     job.rects++;
     calls++;
+  }
+
+  if (placed === 0) {
+    job.stalls++;
+    if (job.stalls > MAX_STALL_TICKS) {
+      abort("The world refused to load the chunks of this zone — nothing was built, nobody was moved.");
+      return;
+    }
+  } else {
+    job.stalls = 0;
   }
 
   if (job.stream.done && job.queue.length === 0) {
@@ -157,17 +220,34 @@ function step() {
 
 function finish() {
   const current = job;
-  job = null;
   if (!current) return;
 
   const plan = current.plan;
+  const teeBlock = [plan.tee.x, plan.tee.y, plan.tee.z];
+  const holeBlock = [plan.hole.x, plan.hole.y, plan.hole.z];
+
+  /* Le chunk du départ doit être chargé AVANT de vérifier le bloc et de
+   * téléporter : sinon on lirait « Unloaded » et le joueur arriverait dans une
+   * zone pas encore là. */
+  if (!chunks.isLoaded(teeBlock[0], teeBlock[1], teeBlock[2])) {
+    chunks.touch(teeBlock[0], teeBlock[1], teeBlock[2]);
+    current.finishWaits++;
+    if (current.finishWaits > 100) {
+      abort("The world refused to load the zone — nothing was saved, nobody was moved.");
+      return;
+    }
+    afterTicks(function () {
+      if (job === current) finish();
+    }, 2);
+    return;
+  }
+
+  job = null;
   const seconds = Math.max(0, (Date.now() - current.startedMs) / 1000);
 
   /* Enregistrer le trou : la zone est jouable tout de suite. */
   let courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter);
   if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter);
-  const teeBlock = [plan.tee.x, plan.tee.y, plan.tee.z];
-  const holeBlock = [plan.hole.x, plan.hole.y, plan.hole.z];
   if (courseRef) {
     const par = estimatePar(course.holeDistance({ tee: teeBlock, hole: holeBlock }), store.settings().shotEstimate);
     store.addHole(courseRef, teeBlock, holeBlock, par);
@@ -183,9 +263,9 @@ function finish() {
     hud.info(current.playerId, [
       text("Course ", hud.COLOURS.info),
       text(courseRef.id, hud.COLOURS.stroke),
-      text(" added (par " + (courseRef.holes[0] ? courseRef.holes[0].par : "?") + ") · step on the tee or ", hud.COLOURS.info),
-      text("/gr start " + courseRef.id, hud.COLOURS.stroke),
-      text(" to play · /gr delmap " + courseRef.id + " to forget it.", hud.COLOURS.info),
+      text(" added (par " + (courseRef.holes[0] ? courseRef.holes[0].par : "?") + ") · step on the tee, or open the Shop → ", hud.COLOURS.info),
+      text("Play", hud.COLOURS.stroke),
+      text(" and pick it from your maps.", hud.COLOURS.info),
     ]);
   }
 
@@ -227,4 +307,15 @@ export function reset() {
   job = null;
   zoneCounter = 0;
   lastError = "";
+}
+
+/** Où en est la génération en cours (diagnostic) : `null` s'il n'y en a pas. */
+export function progress() {
+  if (!job) return null;
+  return {
+    size: job.plan.size,
+    rects: job.rects,
+    blocks: job.blocks,
+    waiting: job.warm.length + job.loader.pending(),
+  };
 }

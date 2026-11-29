@@ -19,6 +19,7 @@ import * as commands from "./game/commands.js";
 import * as hud from "./game/hud.js";
 import * as identity from "./game/identity.js";
 import * as session from "./game/session.js";
+import * as shop from "./game/shop.js";
 import * as store from "./game/store.js";
 import * as wind from "./game/wind.js";
 import * as scheduler from "./utils/scheduler.js";
@@ -45,6 +46,13 @@ function bootstrap() {
     store.load();
   } catch (error) {
     reportError("lecture de la base", error);
+  }
+  /* Le Shop est l'interface : il est construit dès le premier tick, avant le
+   * premier joueur, pour que personne ne voie un menu vide. */
+  try {
+    shop.boot();
+  } catch (error) {
+    reportError("shop", error);
   }
   applyMobDefaults();
 }
@@ -110,6 +118,9 @@ onPlayerJoin = (playerId) => {
         text("Wind: toward the " + weather.direction + " at " + Math.round(weather.speed * 10) / 10 + " b/s · higher shots drift more.", hud.COLOURS.info),
       ]);
     }
+    /* Les articles du Shop qui dépendent de ce joueur (sa partie, son
+     * brouillon de map, son vent) sont réécrits pour lui. */
+    shop.refresh(playerId);
     /* One club of each kind, a few ticks later: a player who joins must be
      * able to swing without an admin opening their inventory. `giveMissing`
      * does nothing when the item is already there. */
@@ -149,7 +160,10 @@ onBlockStandStart = (playerId, x, y, z) => {
     const target = store.courseStartingAt(x, y, z);
     if (!target) return;
     const result = session.start(playerId, target, Date.now());
-    if (result.ok) hud.info(playerId, [text("Starting \"" + target.name + "\" · hold left click to charge, release to shoot.", hud.COLOURS.good)]);
+    if (result.ok) {
+      hud.info(playerId, [text("Starting \"" + target.name + "\" · hold left click to charge, release to shoot.", hud.COLOURS.good)]);
+      shop.refresh(playerId);
+    }
   } catch (error) {
     reportError("onBlockStandStart", error);
   }
@@ -236,7 +250,34 @@ onMobDespawned = (mobId) => {
 };
 
 /* ------------------------------------------------------------------ *
- * Commandes
+ * Le Shop : toute l'interface du joueur
+ * ------------------------------------------------------------------ */
+
+onPlayerBoughtShopItem = (playerId, categoryKey, itemKey, item, userInput) => {
+  try {
+    bootstrap();
+    /* 5e argument = la saisie du joueur (liste déroulante, texte). Le 4e est
+     * l'article résolu, on n'en a pas besoin : nos articles ne coûtent rien. */
+    shop.onBought(playerId, categoryKey, itemKey, userInput);
+  } catch (error) {
+    reportError("onPlayerBoughtShopItem", error);
+  }
+};
+
+/** Le Shop vient de s'ouvrir (ou de se fermer) : les articles du joueur sont
+ * rafraîchis à l'ouverture, pour ne jamais afficher un état périmé. */
+onPlayerToggledShopMenu = (playerId, isOpen) => {
+  try {
+    if (!isOpen) return;
+    bootstrap();
+    shop.refresh(playerId);
+  } catch (error) {
+    reportError("onPlayerToggledShopMenu", error);
+  }
+};
+
+/* ------------------------------------------------------------------ *
+ * Console du propriétaire (le reste est dans le Shop)
  * ------------------------------------------------------------------ */
 
 playerCommand = (playerId, command) => {

@@ -24,6 +24,7 @@ import { clamp, distance3, distanceXZ, formatDuration } from "../utils/math.js";
 import { say as sayChat, text as chatText } from "../utils/text.js";
 import { afterTicks } from "../utils/scheduler.js";
 import * as balls from "./ball.js";
+import * as chunks from "./chunks.js";
 import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
@@ -86,7 +87,9 @@ export function start(playerId, courseRef, nowMs, options) {
 
   stop(playerId);
 
-  const round = createRound(target.id, nowMs);
+  /* `holeIndex` : le bouton « Hole 7 » du Shop démarre au trou 7, et la partie
+   * continue ensuite jusqu'au 14 comme d'habitude. */
+  const round = createRound(target.id, nowMs, options && options.holeIndex);
   const session = {
     playerId,
     course: target,
@@ -168,6 +171,9 @@ function placeOnHole(session, nowMs) {
 
   const spawn = course.teeSpawn(hole);
   session.lastSafe = spawn.slice();
+  /* Demander le chunk AVANT d'y déposer le joueur : un chunk non chargé fait
+   * tomber le joueur dans le vide le temps qu'il arrive. */
+  chunks.touch(spawn[0], spawn[1], spawn[2]);
   try {
     api.setPosition(session.playerId, spawn[0], spawn[1], spawn[2]);
   } catch (_) {}
@@ -215,6 +221,22 @@ export function refreshArrow(session) {
 function spawnBall(session) {
   const hole = currentHole(session.round, session.course);
   if (!hole) return;
+
+  /* Un chunk non chargé ne renvoie pas « Air » mais « Unloaded » : la balle
+   * refuserait de naître dans de l'air parfaitement vide. On demande le chunk
+   * et on réessaie deux ticks plus tard, sans compter d'échec. */
+  /* La balle naît autour du DÉPART, pas du trou : c'est ce chunk-là qu'il faut. */
+  const anchor = hole.tee;
+  if (anchor && !chunks.isLoaded(anchor[0], anchor[1], anchor[2])) {
+    chunks.touch(anchor[0], anchor[1], anchor[2]);
+    const token = session.token;
+    afterTicks(function () {
+      const current = sessions.get(session.playerId);
+      if (!current || current.token !== token || current.state !== "playing") return;
+      spawnBall(current);
+    }, 2);
+    return;
+  }
 
   /* A random point in a circle around the tee, always in air (see
    * `course.randomBallSpawn`). The ball is never right under the player's

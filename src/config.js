@@ -2,9 +2,9 @@
  * Golf Rush — configuration.
  *
  * Two things live here: the tuning of the game, and the course table.
- * Everything can also be changed IN GAME (`/gr set <key> <value>`), and the
- * course can be built by walking (`/gr tee`, `/gr holepos`, `/gr add`), so you
- * rarely need to paste the World Code again just to adjust a shot.
+ * Everything can also be changed IN GAME (Shop → Tuning), and a course can be
+ * built by walking (Shop → Create), so you rarely need to paste the World Code
+ * again just to adjust a shot.
  *
  * In-game text is English: the game is for English-speaking players. Code
  * comments stay French, like the rest of this project.
@@ -125,7 +125,7 @@ export const DEFAULT_CLUB = "iron";
 /* ------------------------------------------------------------------ *
  * Game tuning (defaults)
  * ------------------------------------------------------------------ *
- * Every key can be changed in game with `/gr set <key> <value>`.
+ * Every key can be changed in game with Shop → Tuning (one button per key).
  * Units are Bloxd's: blocks and seconds, 20 ticks per second.
  */
 export const DEFAULTS = {
@@ -163,7 +163,7 @@ export const DEFAULTS = {
   /* Strokes added by a penalty (water, lava, lost ball). */
   penalty: 1,
   /* Blocks a full-power, mid-loft shot is expected to carry. Used to
-   * estimate par (`/gr autopar`) and to report distances. */
+   * estimate par (`Create → Recompute the pars`) and to report distances. */
   shotEstimate: 90,
   /* Stop players from breaking/placing blocks and dropping items. */
   protectBlocks: true,
@@ -204,7 +204,7 @@ export const TERRAIN = {
 /* ------------------------------------------------------------------ *
  * Procedural zones
  * ------------------------------------------------------------------ *
- * `/gr random` builds a whole golf zone from a seed, far away from every
+ * `Create → Generate a zone` builds a whole golf zone from a seed, far from every
  * hand-built course, so a generated zone can never walk over an existing one.
  *
  * The zone is an island in the sky: a thick plate of ground, a fairway strip
@@ -324,8 +324,8 @@ export const WIND = {
  *
  * Pars below are estimates (`2 + distance / shotEstimate`, clamped 3→7) from
  * the real distances below, with the default 55 blocks/s launch speed. Once
- * you have calibrated the shot in game, run `/gr autopar` to recompute them
- * for real, then `/gr dump` to paste the table back here.
+ * you have calibrated the shot in game, run `Create → Recompute the pars` and
+ * then `Create → Export the map table` to paste the table back here.
  *
  * Walking on the FIRST hole's tee starts the round (like the difficulty pads
  * in Dungeon Break).

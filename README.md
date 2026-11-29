@@ -23,13 +23,36 @@ sur le bloc de départ du trou 1 et la course commence.
 
 1. Ouvre le **World Code** (`F8` par défaut) dans ton monde.
 2. Colle l'intégralité de [`world-code/worldCode.js`](world-code/worldCode.js).
-3. Sauvegarde, entre dans le monde, tape `/gr help`.
-4. Pour tester tout de suite **sans rien construire** : `/gr practice`.
+3. Sauvegarde, entre dans le monde et **ouvre le Shop** : tout se joue là.
+4. Pour tester tout de suite **sans rien construire** : `Play → Practice here`.
    Une balle apparaît à côté de toi, une flèche la pointe, et rien n'est
-   construit : le tutoriel utilise le sol que tu as sous les pieds.
+   construit : la pratique utilise le sol que tu as sous les pieds.
 
 > Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
 > à la main : `npm run build` l'écrase.
+
+---
+
+## Le Shop : toute l'interface
+
+Plus une commande à taper. Le Shop du monde est découpé en quatre catégories,
+et chaque case est un **bouton** (aucun prix, rien n'est débité) :
+
+| Catégorie | Boutons |
+| --- | --- |
+| **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
+| **Create** | **Generate a zone** (taille au choix), **New map**, **Edit a map** (liste déroulante), **Mark the tee**, **Mark the hole**, **Add the hole** (par au choix), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+| **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
+| **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
+
+Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
+vent — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne peut pas
+afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
+qu'en partie ; les boutons de construction n'apparaissent qu'au propriétaire.
+
+> Il reste une **console cachée** pour le propriétaire (réparation en jeu,
+> `/gr reload`, `/gr dump`, `/gr status`). Elle n'affiche aucune aide et ne
+> répond pas aux joueurs : tout le reste est dans le Shop.
 
 ---
 
@@ -58,15 +81,15 @@ puissance, de l'arc et de la précision du coup.
 | **Wedge** | `Wrench` | arc très haut, courte distance, retombe vite |
 
 ```
-/gr clubs          ← la liste, l'item et ce que fait chaque club
-/gr clubs give     ← reçoit les clubs manquants
-/gr clubs rename   ← remplace les items nus déjà possédés par les clubs nommés
+Clubhouse → My clubs              ← la liste, l'item et ce que fait chaque club
+Clubhouse → Get the missing clubs ← reçoit les clubs manquants
+Clubhouse → Rename my clubs       ← remplace les items nus déjà possédés
 ```
 
 Les items distribués sont **renommés** : `giveItem(joueur, item, 1, attributes)`
 avec `attributes = { customDisplayName: "Putter", customDescription: "…" }`.
 Sans ça, l'inventaire affiche « Iron Hoe » et le joueur ne sait pas qu'il tient
-un club. `/gr clubs rename` retire l'item nu (`removeItemName`) et redonne la
+un club. `Rename my clubs` retire l'item nu (`removeItemName`) et redonne la
 version nommée, pour les inventaires remplis avant cette version.
 
 Les quatre clubs sont aussi **donnés automatiquement** à l'arrivée (20 ticks
@@ -93,10 +116,9 @@ poussée maximale. Un wedge (arc très haut) est donc bien plus sensible qu'un
 putter qui roule.
 
 ```
-/gr wind        ← direction (boussole), vitesse, état
-/gr wind now    ← provoque une rafale immédiate (propriétaire)
-/gr wind off    ← coupe le vent et les particules
-/gr wind on     ← le remet
+Clubhouse → The wind          ← direction (boussole), vitesse, état
+Clubhouse → Force a gust      ← tourne le vent tout de suite (propriétaire)
+Clubhouse → Wind on/off       ← coupe le vent et les particules, ou les remet
 ```
 
 La seule indication **visible** est une volée de **particules blanches** autour
@@ -107,35 +129,19 @@ sont dans `WIND` (`src/config.js`) : `minSpeed`/`maxSpeed`, `changeMs`,
 
 **Aucun téléport après un coup** : se déplacer vite jusqu'à sa balle fait
 partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
-braquée sur la balle et `/gr status` donne la distance.
+braquée sur la balle et `Clubhouse → My round` donne la distance.
 
 Quand le parcours est fini, une **flèche d'écran** (`setDirectionArrow`, avec le
 nom du parcours suivant et la distance) pointe vers le départ où aller — celui
 du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 
-| Commande | Effet |
-| --- | --- |
-| `/gr start [map]` | lancer une partie (ou marcher sur le bloc de départ d'une map) |
-| `/gr stop` · `/gr again` | abandonner · rejouer |
-| `/gr status` | trou, coups, distance au trou, chrono |
-| `/gr ball` | ramener sa balle à ses pieds (+1 coup) |
-| `/gr clubs` | les quatre clubs, leur item, et `give` / `rename` |
-| `/gr wind` | direction et vitesse du vent (`now`, `off`, `on` pour le propriétaire) |
-| `/gr random [taille]` | génère une zone procédurale au hasard et t'y téléporte (propriétaire) |
-| `/gr top` · `/gr pb` | classement de la session · records personnels |
-| `/gr practice` | mode entraînement : rien n'est construit, rien n'est compté |
-
 ---
 
-## Zones procédurales (`/gr random`)
+## Zones procédurales (`Create → Generate a zone`)
 
-Une commande construit une zone complète **très loin** des parcours construits à
-la main, pour que deux parcours ne puissent jamais se superposer :
-
-```
-/gr random          ← zone de 128 × 128
-/gr random 96       ← taille choisie (48 → 192)
-```
+Le bouton construit une zone complète **très loin** des parcours construits à la
+main, pour que deux parcours ne puissent jamais se superposer. La liste
+déroulante choisit la taille (`GEN.size`, 128 par défaut, 48 → 192).
 
 - **Position aléatoire** : X et Z dans ±100 000, Y entre 1 000 et 100 000
   (`GEN.range`).
@@ -146,10 +152,17 @@ la main, pour que deux parcours ne puissent jamais se superposer :
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
   900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
 - **Le joueur est téléporté à la fin**, pas pendant : il n'y a pas de sol avant.
+- **Les chunks sont chargés avant d'être écrits** : une zone à 60 000 blocs du
+  joueur est dans des chunks que le moteur ne garde pas en mémoire. La
+  génération demande donc chaque chunk (`api.getBlock` dans le chunk), attend
+  qu'il soit là (`isBlockInLoadedChunk`), et ne pose un rectangle que dans un
+  chunk chargé — sinon l'écriture serait perdue **sans erreur**. Voir
+  `src/game/chunks.js`.
 - Le trou est **enregistré comme parcours** (`gen-1`, `gen-2`, …) : marcher sur
-  le départ lance la partie, ou `/gr start gen-1`. `/gr delmap gen-1` l'oublie.
+  le départ lance la partie, ou `Play → A player's map`. `Create → Delete a map`
+  l'oublie.
 
-Commande réservée au propriétaire (elle écrit des milliers de blocs), une seule
+Bouton réservé au propriétaire (il écrit des milliers de blocs), une seule
 génération à la fois. Tout le tracé (forme du green, largeur du fairway, relief
 du rough, épaisseur du sol) est dans `GEN` (`src/config.js`) ; le plan est calculé
 par `src/core/gen.js` (pur, testé) et posé par `src/game/generator.js`.
@@ -166,23 +179,22 @@ Une map est une liste de trous ; un trou est **deux blocs et un par** :
 | `hole` | le bloc du trou : la case où la balle doit s'arrêter |
 | `par` | nombre de coups attendu |
 
-### En marchant (recommandé)
+### En marchant, avec les boutons de Create (recommandé)
 
 ```
-/gr new links Mon parcours      ← crée la map
-/gr use links                   ← map à éditer
+Create → New map « links »            ← crée la map (elle devient celle qu'on édite)
 (se placer sur le bloc de départ)
-/gr tee
+Create → Mark the tee
 (se placer sur le bloc du trou)
-/gr holepos
-/gr add 3                       ← ajoute le trou, par 3
+Create → Mark the hole
+Create → Add the hole, par 3
 ```
 
-Répète pour chaque trou, puis `/gr dump` affiche la table prête à coller dans
-[`src/config.js`](src/config.js). Les maps sont aussi sauvegardées dans la base
-du lobby : elles survivent à un redémarrage même sans rebuild.
-
-`/gr pos` affiche le bloc sous tes pieds et la ligne à coller.
+Répète pour chaque trou, puis `Create → Export the map table` affiche la table
+prête à coller dans [`src/config.js`](src/config.js). Les maps sont aussi
+sauvegardées dans la base du lobby : elles survivent à un redémarrage même sans
+rebuild. Le bouton **Editing …** affiche en permanence la map choisie et l'état
+du brouillon (`Tee ✓ · Hole — · 3 holes`).
 
 Le **premier trou** d'une map sert de plaque de départ : monter sur son bloc
 lance la partie, sans commande (comme les pads de difficulté de Dungeon Break).
@@ -199,7 +211,7 @@ indique où elle est.
 
 ### Recaculer les pars
 
-`/gr autopar` recalcule chaque par à partir de la distance réelle
+`Create → Recompute the pars` recalcule chaque par à partir de la distance réelle
 `tee → hole` et de la portée d'un coup plein (`shotEstimate`, 90 blocs) :
 
 ```
@@ -207,8 +219,8 @@ par = 2 + ceil(distance / shotEstimate), borné 3 → 7
 ```
 
 Les 14 pars livrés viennent de ce calcul (42 blocs → par 3, 400 blocs → par 7).
-Une fois `maxSpeed` calibré en jeu, relance `/gr autopar` puis `/gr dump` si tu
-veux figer la table dans `src/config.js`.
+Une fois `maxSpeed` calibré en jeu, relance **Recompute the pars** puis **Export
+the map table** si tu veux figer la table dans `src/config.js`.
 
 ### À la main
 
@@ -257,13 +269,15 @@ façon dont un mob réagit à une impulsion dépend du moteur. D'où la boucle d
 réglage en jeu :
 
 ```
-/gr practice              ← une balle à côté de toi, rien n'est construit
-/gr set maxSpeed 38      ← frappe plus fort
-/gr set chargeMs 1000    ← charge plus lente
-/gr set baseLoft 0.35    ← arc plus haut
-/gr settings             ← tout voir
-/gr dump                 ← (pour les maps) / les valeurs restent en base
+Play → Practice here                 ← une balle à côté de toi, rien n'est construit
+Tuning → maxSpeed   → 38             ← frappe plus fort
+Tuning → chargeMs   → 1000           ← charge plus lente
+Tuning → baseLoft   → 0.35           ← arc plus haut
+Tuning → …                           ← chaque bouton affiche « Now … · default … »
 ```
+
+Chaque bouton de Tuning porte sa valeur actuelle et sa valeur par défaut dans sa
+description, et se réécrit à l'ouverture du Shop après un changement.
 
 | Clé | Rôle | Défaut |
 | --- | --- | --- |
@@ -282,8 +296,9 @@ réglage en jeu :
 | `penalty` | coups par pénalité | 1 |
 | `protectBlocks` | protège le parcours des joueurs | true |
 
-Les réglages sont stockés dans la base du lobby (`/gr reload` les relit).
-`/gr reset` revient aux valeurs de `src/config.js`.
+Les réglages sont stockés dans la base du lobby (`Create → Reload from the
+database` les relit). Ils reviennent aux valeurs de `src/config.js` par
+`/gr reset` (console du propriétaire).
 
 ---
 
@@ -308,13 +323,20 @@ L'architecture et les limites vérifiées de l'API sont dans
 Le code est testé de bout en bout contre une `api` simulée, mais trois choses
 ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 
-1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par `/gr practice`, puis `/gr autopar` ;
+1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par
+   `Play → Practice here`, puis `Create → Recompute the pars` ;
 2. **la friction du moteur** : si la balle s'arrête trop vite ou trop lentement,
    ajuste `restSpeed`/`restTicks` puis les matériaux ;
 3. **`setClientOption(playerId, "groundArrowPath", …)`** : flèche au sol côté
    client (documentée depuis mai 2026). Si ta version l'ignore, la balle reste
-   jouable mais il faut la chercher à la vue — `/gr status` donne sa distance ;
+   jouable mais il faut la chercher à la vue — `Clubhouse → My round` donne sa
+   distance ;
 4. **le nametag riche** (`nameTagInfo` : contenu, sous-titre, bordure) : si un
    champ est refusé, seule la décoration tombe, le nom reste.
 
-Signale ce qui se comporte mal : c'est le rôle des commandes `/gr`.
+5. **les chunks** : `api.getBlock` déclenche bien le chargement, et le chunk est
+   prêt au tick suivant. Si une zone générée arrive vide, c'est là qu'il faut
+   regarder (`src/game/chunks.js`, réglage `retryTicks`).
+
+Signale ce qui se comporte mal : chaque bouton du Shop fait une chose précise,
+c'est facile à pointer.
