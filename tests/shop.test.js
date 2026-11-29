@@ -1,0 +1,177 @@
+/*
+ * Le Shop, de bout en bout.
+ *
+ * Tout ce que le joueur peut faire passe par un article de shop : ces tests
+ * cliquent les articles comme le ferait un joueur, et vérifient l'effet dans le
+ * monde — un trou qui démarre, une map qui se construit en marchant, une zone
+ * générée qui n'écrit QUE dans des chunks chargés, un réglage qui change.
+ *
+ * Aucune commande n'est utilisée : si elle disparaissait demain, ces tests
+ * passeraient encore.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createWorld } from "./support/harness.js";
+import { GEN } from "../src/config.js";
+
+function join(world, id, pos) {
+  world.addPlayer(id || "p1", "Alice", pos || [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin(id || "p1");
+  world.tick(2);
+}
+
+test("the shop has four categories, fourteen holes and free buttons", () => {
+  const world = createWorld();
+  world.tick(1);
+
+  const categories = Array.from(world.state.categories.keys()).sort();
+  assert.equal(categories.join(","), "golf.club,golf.create,golf.play,golf.tune");
+  for (const key of categories) assert.ok(world.state.categories.get(key).customTitle, "no title for " + key);
+
+  const holes = Array.from(world.state.shop.values()).filter((entry) => entry.key.indexOf("play.hole.") === 0);
+  assert.equal(holes.length, 14, "one button per hole of the main course");
+  assert.equal(holes[0].time, undefined);
+
+  /* Aucun article n'a de prix : ce sont des boutons, rien n'est débité. */
+  for (const entry of world.state.shop.values()) {
+    assert.equal(entry.cost, undefined, "priced item: " + entry.key);
+  }
+
+  const zone = world.state.shop.get("golf.create/create.zone");
+  assert.ok(zone, "no zone generator button");
+  assert.equal(zone.userInput.type, "dropdown");
+  assert.equal(Array.from(zone.userInput.dropdownOptions).join(","), "48,64,96,128,192");
+
+  assert.ok(world.state.shop.get("golf.play/play.main"), "no full-course button");
+  assert.ok(world.state.shop.get("golf.play/play.practice"));
+  assert.ok(world.state.shop.get("golf.club/club.status"));
+  assert.ok(world.state.shop.get("golf.tune/tune.chargeMs"));
+
+  /* Les catégories sont décrites, pas vides. */
+  for (const key of categories) assert.ok(world.state.categories.get(key).description, "no description for " + key);
+});
+
+test("buying a hole starts the round on that hole", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  join(world);
+
+  assert.equal(world.ballOf("p1"), null);
+  world.buy("p1", "play.hole.3");
+  world.tick(5);
+
+  assert.match(world.text(), /Hole 3\/14/);
+  assert.ok(world.ballOf("p1"), "the hole did not spawn a ball");
+
+  /* Le bouton « Leave » n'apparaît qu'en partie, et il arrête le chrono. */
+  assert.equal(world.shopItem("p1", "play.stop").hidden, undefined);
+  world.buy("p1", "play.stop");
+  assert.match(world.text(), /Round left/);
+  assert.equal(world.ballOf("p1"), null);
+  assert.equal(world.shopItem("p1", "play.stop").hidden, true);
+
+  /* Le bouton « The main course » démarre au trou 1. */
+  world.buy("p1", "play.main");
+  world.tick(5);
+  assert.match(world.text(), /Hole 1\/14/);
+});
+
+test("practice from the shop writes no block and drops a real ball", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  join(world);
+  const before = JSON.stringify(Array.from(world.state.blocks.entries()));
+
+  world.buy("p1", "play.practice");
+  world.tick(10);
+
+  assert.equal(JSON.stringify(Array.from(world.state.blocks.entries())), before, "practice must not touch the world");
+  assert.ok(world.ballOf("p1"), "practice did not spawn a ball");
+  assert.match(world.text(), /Practice mode/);
+});
+
+test("a map built by walking with the shop buttons shows up in Play", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+
+  world.buy("p1", "create.new", "links");
+  assert.match(world.text(), /Map links created/);
+
+  world.buy("p1", "create.tee");
+  assert.match(world.text(), /Tee marked \[2, 20, 2\]/);
+  world.api.setPosition("p1", 10.5, 21, 20.5);
+  world.buy("p1", "create.hole");
+  assert.match(world.text(), /Hole marked \[10, 20, 20\]/);
+  world.buy("p1", "create.add", "3");
+  assert.match(world.text(), /Hole 1 added to links/);
+
+  /* La liste déroulante du bouton Play est à jour à l'ouverture du Shop. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const mapButton = world.shopItem("p1", "play.map");
+  assert.ok(mapButton.userInput, "no map dropdown");
+  assert.ok(Array.from(mapButton.userInput.dropdownOptions).join(",").indexOf("links") >= 0);
+
+  world.buy("p1", "play.map", "links · links");
+  world.tick(5);
+  assert.match(world.text(), /Hole 1\/1/);
+  assert.ok(world.ballOf("p1"));
+});
+
+test("a player who is not the owner sees no build button", () => {
+  const world = createWorld();
+  world.api.ownerDbId = "db-p2";
+  join(world);
+
+  assert.equal(world.shopItem("p1", "create.zone").hidden, true);
+  assert.equal(world.shopItem("p1", "tune.chargeMs").hidden, true);
+  world.buy("p1", "create.zone", "48");
+  assert.match(world.text(), /Only the world owner/);
+  assert.equal(world.state.rectCalls, 0, "a non-owner must not write blocks");
+});
+
+test("a tuning button writes the value and updates its own label", () => {
+  const world = createWorld();
+  join(world);
+
+  world.buy("p1", "tune.chargeMs", "1200");
+  assert.match(world.text(), /chargeMs = 1200 \(saved\)/);
+
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.match(world.shopItem("p1", "tune.chargeMs").description, /^Now 1200 /);
+  assert.equal(world.shopItem("p1", "tune.chargeMs").userInput.initialValue, "1200");
+
+  /* Une valeur absurde est refusée, sans casser le Shop. */
+  world.buy("p1", "tune.chargeMs", "nope");
+  assert.match(world.text(), /Bad value: chargeMs = nope/);
+});
+
+test("a generated zone is only written into loaded chunks", () => {
+  const world = createWorld();
+  join(world);
+
+  /* Le moteur ne charge un chunk que s'il est demandé, au tick suivant : c'est
+   * la règle de Bloxd, et la raison de tout le code de chargement. */
+  world.simulateChunks();
+  world.buy("p1", "create.zone", "48");
+  assert.match(world.text(), /Generating a 48×48 zone/);
+  world.tick(400);
+
+  assert.match(world.text(), /Zone ready/);
+  assert.equal(world.state.lostWrites, 0, "blocks were written into unloaded chunks");
+  assert.ok(world.state.rectCalls > 0, "nothing was built");
+
+  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation, GEN.blocks.green, GEN.blocks.rough]);
+  const placed = Array.from(world.state.blocks.values());
+  assert.ok(placed.every((block) => palette.has(block)), "unexpected block: " + Array.from(new Set(placed)).join(","));
+  for (const block of palette) assert.ok(placed.indexOf(block) >= 0, "missing block: " + block);
+
+  /* Le joueur est arrivé sur le départ, et le trou se joue tout de suite. */
+  const pos = world.api.getPosition("p1");
+  assert.equal(pos.join(","), "0.5,50504.05,-15.5");
+  world.callbacks.onBlockStandStart("p1", 0, 50503, -16, GEN.blocks.fairway);
+  world.tick(5);
+  assert.match(world.text(), /Starting "Procedural Zone 1"/);
+  assert.ok(world.ballOf("p1"));
+});

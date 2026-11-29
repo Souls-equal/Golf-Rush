@@ -149,8 +149,8 @@ export function welcome(playerId, tutorialRunning) {
     text("Hold ", COLOURS.info),
     text("left click", COLOURS.stroke),
     text(" to charge, release to shoot. ", COLOURS.info),
-    text("/gr help", COLOURS.stroke),
-    text(" for commands.", COLOURS.info),
+    text("Open the Shop", COLOURS.stroke),
+    text(" to play a hole, practice, or build a map. ", COLOURS.info),
     text(" Hold a club (Putter, Iron, Driver, Wedge) to swing.", COLOURS.info),
     text(tutorialRunning ? " Follow your arrow to the ball." : "", COLOURS.info),
   ]);
@@ -175,8 +175,8 @@ export function tutorialStart(playerId) {
     text("· nothing is built, nothing is scored. Your ball is nearby: ", COLOURS.info),
     text("follow the arrow", COLOURS.good),
     text(". Hold left click, release to shoot. ", COLOURS.info),
-    text("/gr leave", COLOURS.stroke),
-    text(" when you are done.", COLOURS.info),
+    text("Leave the round", COLOURS.stroke),
+    text(" in the Shop → Clubhouse when you are done.", COLOURS.info),
   ]);
 }
 
@@ -184,7 +184,7 @@ export function tutorialRest(playerId, strokes) {
   say(playerId, [
     text("Practice ", COLOURS.info),
     text("· " + strokes + " stroke" + (strokes === 1 ? "" : "s") + " ", COLOURS.stroke),
-    text("· keep going, or /gr leave", COLOURS.info),
+    text("· keep going, or leave from the Shop", COLOURS.info),
   ]);
 }
 

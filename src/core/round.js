@@ -9,11 +9,12 @@
  * deux — un trou fini ne peut pas être compté deux fois.
  */
 
-/** Nouvelle partie sur un parcours. */
-export function createRound(courseId, nowMs) {
+/** Nouvelle partie sur un parcours, à partir du trou `startHoleIndex`. */
+export function createRound(courseId, nowMs, startHoleIndex) {
+  const start = Math.max(0, Math.round(Number(startHoleIndex) || 0));
   return {
     courseId,
-    holeIndex: 0,
+    holeIndex: start,
     current: 0,
     strokes: [],
     penalties: 0,

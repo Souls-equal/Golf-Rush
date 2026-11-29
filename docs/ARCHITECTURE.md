@@ -195,13 +195,16 @@ src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
 src/game/wind.js         vent du monde : horloge, annonces, particules blanches
 src/game/generator.js    pose la zone par paquets, téléporte, enregistre le trou
+src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
+src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
+src/game/shop.js         le Shop : catégories, boutons, clics
 src/game/charge.js       clic maintenu → puissance (garde : club + près de sa balle)
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
 src/game/identity.js     une couleur par joueur (nametag + flèche)
 src/game/tutorial.js     mode entraînement, ne construit RIEN
 src/game/hud.js          chat, sons, barre, flèche au sol, carte de score
 src/game/store.js        base du lobby, records, classement
-src/game/commands.js     /gr …
+src/game/commands.js     console du propriétaire (plus aucune commande joueur)
 src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
 src/utils/               scheduler en ticks, maths, texte
 ```
@@ -215,21 +218,77 @@ rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
 createStream(plan)              ─► les rectangles, ligne par ligne, sans tout matérialiser
 ```
 
-`/gr random` choisit un point au hasard dans `GEN.range` (±100 000 en X/Z, Y
-entre 1 000 et 100 000), calcule le plan, puis `src/game/generator.js` pose les
-rectangles **900 blocs et 60 appels par tick** au maximum (`GEN.budget`), avec un
-repli `setBlock` si `setBlockRect` manque. Une seule génération à la fois.
-À la fin : le trou est enregistré dans `store` (`gen-N`) et le joueur est
-téléporté sur le départ — pas avant, il n'y aurait pas de sol.
+`Create → Generate a zone` choisit un point au hasard dans `GEN.range` (±100 000
+en X/Z, Y entre 1 000 et 100 000), calcule le plan, puis
+`src/game/generator.js` pose les rectangles **900 blocs et 60 appels par tick**
+au maximum (`GEN.budget`), avec un repli `setBlock` si `setBlockRect` manque.
+Une seule génération à la fois. À la fin : le trou est enregistré dans `store`
+(`gen-N`) et le joueur est téléporté sur le départ — pas avant, il n'y aurait
+pas de sol.
+
+### Chunks : demander, attendre, écrire
+
+Bloxd ne garde que les chunks proches d'un joueur, et une zone générée est à
+60 000 blocs de tout le monde. Écrire dans un chunk non chargé **ne fait rien et
+ne lève rien** : la zone arriverait vide, et le joueur tomberait dedans.
+
+```
+api.getBlock(x, y, z)            ─► demande le chunk (n'importe quel bloc du chunk)
+                                     … le chunk est là au tick suivant
+api.isBlockInLoadedChunk(x,y,z)  ─► est-il chargé, maintenant ?
+```
+
+`src/game/chunks.js` emballe les deux : `createLoader().ensure(x, y, z)` demande
+le chunk puis répond `true` quand on peut écrire. La génération s'en sert **deux
+fois** : une phase de chargement au début (les chunks de la zone, huit par tick),
+puis un garde-fou par rectangle (on s'arrête au premier rect dont le chunk n'est
+pas prêt, l'ordre des lignes est conservé). `finish()` attend aussi le chunk du
+départ avant de vérifier le bloc et de téléporter ; `spawnBall` attend le chunk
+du trou avant de chercher de l'air. Sans ça, `getBlock` répond `"Unloaded"`, qui
+n'est pas `"Air"`, et la balle refuserait de naître.
+
+## 9 ter. Le Shop
+
+Aucune commande : le joueur clique des articles de shop. Un article sans `cost`
+est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité).
+
+```
+Play       play.hole.N (un par trou du parcours principal), play.practice,
+           play.map (liste déroulante), play.again, play.stop
+Create     create.zone (liste de tailles), create.new (texte), create.select,
+           create.tee, create.hole, create.add (par), create.undo,
+           create.remove, create.autopar, create.dump, create.reload
+Clubhouse  status, ball, top, pb, maps, clubs, give, rename, wind, gust, toggle
+Tuning     tune.<clé> (texte), un article par réglage
+```
+
+Deux niveaux : `createShopItem` (global, construit une fois au premier tick) et
+`createShopItemForPlayer` (par joueur). Tout ce qui dépend du joueur — sa
+partie, sa map en cours d'édition, le vent, la valeur d'un réglage — est réécrit
+**pour lui** à l'arrivée et à chaque `onPlayerToggledShopMenu`. Les boutons de
+construction et de réglage sont `hidden` pour les non-propriétaires : le Shop ne
+montre pas ce que le joueur ne peut pas faire.
+
+`src/game/actions.js` contient une fonction par geste ; `shop.onBought` traduit
+`(clé d'article, saisie)` en appel. La console `/gr` du propriétaire appelle les
+mêmes fonctions, donc les tests couvrent les deux chemins.
 
 ## 10. Tests
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
+- `tests/shop.test.js` (7 cas) : charge le bundle, vérifie que le Shop a ses
+  quatre catégories, un bouton par trou et **aucun prix**, qu'un clic sur
+  `play.hole.3` démarre le trou 3, que la pratique n'écrit aucun bloc, qu'une
+  map construite en marchant apparaît dans la liste déroulante et se joue, qu'un
+  non-propriétaire ne voit pas les boutons de construction, qu'un bouton de
+  réglage écrit la valeur, et qu'une zone générée n'écrit **que** dans des
+  chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
+  moteur : le test exige zéro écriture perdue).
 - `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
-  est bien blanche avec son nametag coloré et sa flèche au sol, que
-  `/gr practice` **n'écrit aucun bloc**, joue un trou complet (construction en
+  est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
+  **n'écrit aucun bloc**, joue un trou complet (construction en
   marchant → départ sur la plaque → charge → coup → trou → fin), une frappe sur
   la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
   dans l'air, qu'un coup ne téléporte **jamais** le joueur, que la fin de
@@ -246,8 +305,8 @@ téléporté sur le départ — pas avant, il n'y aurait pas de sol.
   qui couvrent chaque ligne avec l'épaisseur, flux complet).
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
-`setVelocity` sur un mob, la friction réelle, la portée réelle du clic. D'où la
-boucle `/gr set` décrite dans le README.
+`setVelocity` sur un mob, la friction réelle, la portée réelle du clic, le rendu
+réel du Shop. D'où la catégorie Tuning décrite dans le README.
 
 ## 11. Limites connues
 
@@ -269,11 +328,16 @@ boucle `/gr set` décrite dans le README.
 - **Une seule balle possible : blanche.** Tous les joueurs partagent le même
   mob ; l'identité passe par le nametag (`nameTagInfo`) et la flèche au sol
   (`groundArrowPath`), tous deux propres à chaque joueur.
-- **`getBlock` sur un chunk non chargé** répond probablement `"Air"` : la
-  recherche d'air du spawn est donc optimiste hors zone chargée, et c'est
-  acceptable — la balle est de toute façon déplacée au tick suivant.
+- **`getBlock` sur un chunk non chargé répond `"Unloaded"`** (et non `"Air"`) :
+  tout ce qui lit des blocs doit demander le chunk d'abord. C'est fait pour le
+  spawn de la balle, le téléport de départ et la génération ; le reste lit le
+  terrain autour d'un joueur, donc dans des chunks chargés.
+- **Un chunk demandé peut ne jamais arriver** : la génération compte les ticks
+  sans écrire et abandonne proprement au bout de 400 (message clair, aucun
+  téléport, aucun parcours enregistré).
 - **Pas de sauvegarde de partie en cours** : quitter le lobby abandonne la
   partie (la balle est supprimée).
 - **`protectBlocks` protège tout le monde sauf le propriétaire** : un
-  constructeur non propriétaire doit passer par `/gr set protectBlocks false`.
-- **512 000 caractères** de World Code : le bundle actuel fait ~58 000.
+  constructeur non propriétaire doit passer par
+  `Tuning → protectBlocks → false`.
+- **512 000 caractères** de World Code : le bundle actuel fait ~98 000.
