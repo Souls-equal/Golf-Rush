@@ -42,7 +42,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) → **Path mode** (une liste de six modes, puis `Apply` : le parcours est entièrement retracé) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (pour la refaire) |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) → **Path mode** (une liste de six modes, puis `Apply` : le parcours est entièrement retracé) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
@@ -54,12 +54,12 @@ d'icône Font Awesome, jamais d'icône d'effet — et un test vérifie que chaqu
 existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
 
 **Chaque bouton porte sa propre saisie, et se valide avec son propre bouton.**
-La liste des maps est posée sur *tous* les boutons de Create qui agissent sur une
-map (**Mark the tee**, **Mark the hole**, **Delete a map**) : la map affichée est
-celle que le bouton va utiliser (`initialValue`), donc plus de sélection
-invisible à deviner. **Publish the map** n'en a pas besoin : il agit sur la map
-éditée et son texte la nomme (`Publishes Sunset Links · the map you last worked
-on.`).
+**Create n'a plus de liste de maps du tout** : le chantier est la **dernière map**
+du joueur — celle qu'il vient de générer ou de créer — et un nouveau Generate la
+remplace aussitôt. Rien à choisir, donc rien à deviner : **Mark the tee**,
+**Mark the hole**, **Publish the map** et **Delete a map** agissent sur ce seul
+terrain. **Publish the map** le nomme dans son texte.
+**Play**, lui, garde sa liste déroulante : il faut bien choisir la map qu'on joue.
 Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche jamais
 l'action, on choisit **puis** on appuie sur le bouton de l'article
 (`buyButtonText` : *Generate*, *Mark*, *Add*, *Publish*, *Delete*, *Set*). Un
@@ -449,13 +449,19 @@ tant qu'aucun mode ne lui est appliqué. Le mode est enregistré avec la map : i
 survit à la sauvegarde, au rechargement et à la reconstruction du terrain.
 
 **Tout le monde construit.** Chaque joueur génère sa zone, la marque, la
-publie : aucun bouton de Create n'est réservé au propriétaire du monde. Les
-listes de ces boutons ne contiennent que **ses** maps, en revanche — publier
-partage le droit de *jouer* une map, pas celui de la modifier : les maps d'un
-autre ne se marquent pas, ne se renomment pas et ne se suppriment pas (`Pick
-one of your maps.`, `That map is not yours.`). Deux joueurs qui génèrent en même
-temps ne tombent jamais sur le même terrain : le bouton **Map seed** propose le
-premier seed libre, recalculé à chaque fois, sauf si le joueur tape le sien.
+publie : aucun bouton de Create n'est réservé au propriétaire du monde.
+
+**Un seul chantier à la fois, et c'est le dernier.** Generate crée la map *et*
+la met en chantier : les boutons suivants (tee, trou, Add, Path mode, Publish,
+Delete) tombent dessus sans rien choisir — il n'y a plus de liste de maps dans
+Create. Générer une autre zone change de chantier toute seule. Ce que la
+publication partage, c'est le droit de *jouer* une map, pas celui de la
+modifier : celles des autres joueurs ne se marquent ni ne se suppriment, et
+elles n'entrent jamais dans le chantier d'un autre.
+
+Deux joueurs qui génèrent en même temps ne tombent jamais sur le même terrain :
+le bouton **Map seed** propose le premier seed libre, recalculé à chaque fois,
+sauf si le joueur tape le sien.
 
 **Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
 map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**

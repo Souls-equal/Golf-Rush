@@ -38,6 +38,24 @@ import * as zones from "./zones.js";
  * dernier trou marqués, en attendant « Add hole ». */
 const drafts = new Map();
 
+/* Un travail qui se termine APRÈS le clic (une génération de zone) change
+ * l'état du joueur alors que le Shop est déjà rouvert : les boutons de Create
+ * (Mark the tee, Mark the hole, Path mode, Publish) resteraient gris sur une
+ * map qui existe. `shop.js` installe ici sa réécriture d'articles, ce qui évite
+ * de faire dépendre `actions` de `shop`. */
+let changeHook = null;
+
+export function setChangeHook(fn) {
+  changeHook = fn;
+}
+
+function notifyChange(playerId) {
+  if (!changeHook || !playerId) return;
+  try {
+    changeHook(playerId);
+  } catch (_) {}
+}
+
 export function draftOf(playerId) {
   let state = drafts.get(playerId);
   if (!state) {
@@ -137,22 +155,24 @@ export function editableCourses(playerId) {
 }
 
 /**
- * Le parcours en cours d'édition. On ne retombe JAMAIS sur le parcours
- * principal : marquer un départ y peindrait un bloc d'or et un tablier sur un
- * trou construit exprès.
+ * La map en cours d'édition : la DERNIÈRE que le joueur a faite. Il n'y a plus
+ * de liste de maps dans les boutons — un joueur construit sur son chantier
+ * courant, celui qu'il vient de générer, et un nouveau Generate le remplace.
+ *
+ * On ne retombe JAMAIS sur le parcours principal : marquer un départ y
+ * peindrait un bloc d'or et un tablier sur un trou construit exprès.
  */
 export function editingCourse(playerId) {
   const state = draftOf(playerId);
   const selected = state.courseId ? store.findCourse(state.courseId) : null;
   /* La map éditée est forcément la sienne : un brouillon qui pointerait sur la
-   * map d'un autre joueur (clic d'avant les droits, brouillon restauré) est
-   * abandonné au profit de ses propres maps. */
+   * map d'un autre joueur (brouillon restauré, ancien clic) est abandonné. */
   if (selected && store.owns(selected, playerId)) return selected;
-  if (selected) state.courseId = null;
   const list = editableCourses(playerId);
   if (!list.length) return null;
-  state.courseId = list[0].id;
-  return list[0];
+  const latest = list[list.length - 1];
+  state.courseId = latest.id;
+  return latest;
 }
 
 export function selectCourse(playerId, courseId) {
@@ -679,20 +699,28 @@ export function removeLastHole(playerId) {
   return true;
 }
 
+/**
+ * Supprime une map : la dernière du joueur pour le bouton du Shop (aucun
+ * identifiant), celle qu'il nomme pour la console du propriétaire.
+ */
 export function deleteCourse(playerId, courseId) {
-  const doomed = courseId ? store.findCourse(courseId) : null;
-  const name = doomed ? doomed.name : courseId;
-  if (doomed && !store.owns(doomed, playerId)) {
+  const doomed = courseId ? store.findCourse(courseId) : editingCourse(playerId);
+  if (!doomed) {
+    hud.shopError(playerId, [text("No map to delete.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (!store.owns(doomed, playerId)) {
     hud.shopError(playerId, [text("That map is not yours.", hud.COLOURS.bad)]);
     return false;
   }
-  if (!courseId || !store.removeCourse(courseId)) {
+  const name = doomed.name;
+  if (!store.removeCourse(doomed.id)) {
     hud.shopError(playerId, [text("Unknown map.", hud.COLOURS.bad)]);
     return false;
   }
-  if (draftOf(playerId).courseId === courseId) draftOf(playerId).courseId = null;
+  if (draftOf(playerId).courseId === doomed.id) draftOf(playerId).courseId = null;
   store.saveOwnMaps(playerId);
-  hud.overShop(playerId, text((name || "Map") + " deleted.", hud.COLOURS.info));
+  hud.overShop(playerId, text(name + " deleted.", hud.COLOURS.info));
   return true;
 }
 
@@ -715,6 +743,9 @@ export function generateZone(playerId, size) {
       /* La map naît dans la base du lobby ET dans la sauvegarde de son auteur :
        * elle pourra être rejouée ailleurs (voir `store.saveOwnMaps`). */
       store.saveOwnMaps(playerId);
+      /* Les boutons de Create étaient gris (aucune map) : la zone existe
+       * maintenant, ils doivent s'allumer sans rouvrir le Shop. */
+      notifyChange(playerId);
     },
   });
   if (!result.ok) hud.shopError(playerId, [text(result.reason, hud.COLOURS.bad)]);

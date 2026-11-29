@@ -257,16 +257,17 @@ test("every player builds their own map, and only their own", () => {
   const playable = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join("|");
   assert.match(playable, /Guest Links/);
 
-  /* …mais elle n'est pas dans SES boutons de construction, et il ne peut ni la
-   * marquer ni la supprimer. */
-  const buildable = Array.from(world.shopItem("p2", "create.tee").userInput ? world.shopItem("p2", "create.tee").userInput.dropdownOptions : []).join("|");
-  assert.equal(buildable.indexOf("Guest Links"), -1, "another player's map is in the build list");
-  world.buy("p2", "create.tee", "Guest Links");
-  assert.match(world.text(), /Pick one of your maps\./);
-  world.buy("p2", "create.remove", "Guest Links");
-  assert.match(world.text(), /That map is not yours\./);
+  /* …mais il n'a aucun chantier : ses boutons de construction n'ont pas de
+   * map, et rien ne peut toucher celle de p1. */
+  assert.equal(world.shopItem("p2", "create.tee").userInput, undefined, "p2 must not get a list of maps");
+  assert.equal(world.shopItem("p2", "create.tee").canBuy, false, "p2 has no map to mark");
+  assert.equal(world.shopItem("p2", "create.remove").canBuy, false, "p2 has no map to delete");
+  const before = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "Guest Links");
+  assert.equal(before.length, 1, "p1's map must be there");
+  world.buy("p2", "create.remove");
   const stillThere = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "Guest Links");
   assert.equal(stillThere.length, 1, "another player's map was deleted");
+  assert.match(world.text(), /No map to delete\./);
 
   /* De son côté, p2 construit la sienne sans déranger celle de p1. */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
@@ -541,37 +542,41 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.ok(standing2.length < forest.length, "nothing was cleared");
 });
 
-test("every selection button carries its own list and its own buy button", () => {
+test("Create has no map picker: you build on the map you just made", () => {
   const world = createWorld();
   world.addFloor(0, 20, 0, 30, 20, "Grass");
-  join(world);
+  join(world, "p1", [2.5, 21, 2.5]);
   world.callbacks.playerCommand("p1", "/gr new alpha");
   world.callbacks.playerCommand("p1", "/gr new beta");
 
-  /* Le bouton affiche la map qu'il va utiliser : la map éditée. Plus de
-   * sélection invisible à confirmer avant de pouvoir agir. */
+  /* Aucune liste de maps : le bouton agit sur la dernière, sans rien choisir. */
   const tee = world.shopItem("p1", "create.tee");
   assert.equal(tee.buyButtonText, "Mark", "the tee button must ask to be pressed");
-  assert.equal(tee.userInput.type, "dropdown");
-  assert.equal(tee.userInput.initialValue, "beta");
-
-  /* Plus de bouton « Edit a map » : la map sur laquelle on agit EST la map
-   * éditée (`shop.targetMap` → `actions.focusCourse`). Supprimer et refaire
-   * suffit à choisir. */
-  assert.equal(world.shopItem("p1", "create.select"), null, "Edit a map is still in the shop");
-  world.buy("p1", "create.hole", "alpha");
-  world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha");
-
-  /* Chaque bouton qui agit sur une map porte la liste, et la liste contient
-   * bien les deux maps : on choisit, puis on appuie sur son bouton. */
   for (const key of ["create.tee", "create.hole", "create.remove"]) {
-    const entry = world.shopItem("p1", key);
-    assert.ok(entry.userInput, "no list on " + key);
-    const options = Array.from(entry.userInput.dropdownOptions).join(",");
-    assert.ok(options.indexOf("alpha") >= 0 && options.indexOf("beta") >= 0, "options of " + key + ": " + options);
-    assert.ok(options.indexOf(entry.userInput.initialValue) >= 0, "initialValue of " + key + " is not in its list");
+    assert.equal(world.shopItem("p1", key).userInput, undefined, "a map list is still on " + key);
   }
+  assert.equal(world.shopItem("p1", "create.remove").description, "Deletes your last map.");
+  assert.equal(world.shopItem("p1", "create.select"), null, "Edit a map is still in the shop");
+
+  /* Le chantier, c'est beta : c'est elle que le Shop nomme, et c'est elle que
+   * le clic marque. */
+  assert.match(world.shopItem("p1", "create.publish").description, /Publishes beta\./);
+  world.buy("p1", "create.tee");
+  world.tick(30);
+  assert.match(world.text(), /Tee marked\./);
+  assert.equal(world.api.getBlock(2, 20, 2), GEN.blocks.tee, "the newest map is not the one being built");
+
+  /* Générer une zone change de chantier TOUTE SEULE : la nouvelle map devient
+   * la dernière, donc celle des boutons, sans un clic de plus. */
+  world.simulateChunks();
+  world.buy("p1", "create.zone", "48");
+  for (let i = 0; i < 900 && !/Zone ready/.test(world.text()); i++) world.tick(1);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.match(
+    world.shopItem("p1", "create.publish").description,
+    /Procedural Zone 1/,
+    "the new zone did not become the map being built",
+  );
 
   /* Le bouton de génération a sa taille sélectionnée et son propre verbe. */
   const zone = world.shopItem("p1", "create.zone");
@@ -589,27 +594,53 @@ test("every selection button carries its own list and its own buy button", () =>
   }
 });
 
-test("a building button acts on the map named in its own list", () => {
+test("a zone that finishes wakes the Create buttons by itself", () => {
   const world = createWorld();
   world.addFloor(0, 20, 0, 30, 20, "Grass");
   join(world, "p1", [2.5, 21, 2.5]);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
 
+  /* Aucune map : les boutons du chantier sont gris. */
+  assert.equal(world.shopItem("p1", "create.tee").canBuy, false);
+  assert.equal(world.shopItem("p1", "create.remove").canBuy, false);
+
+  /* La génération se termine des centaines de ticks APRÈS le clic. Le Shop
+   * n'est pas rouvert : les articles sont réécrits par la fin du travail, sinon
+   * le joueur devrait fermer/rouvrir le menu pour marquer son départ. */
+  world.simulateChunks();
+  world.buy("p1", "create.zone", "48");
+  for (let i = 0; i < 900 && !/Zone ready/.test(world.text()); i++) world.tick(1);
+  assert.match(world.text(), /Zone ready/);
+  assert.notEqual(world.shopItem("p1", "create.tee").canBuy, false, "the tee button is still grey");
+  assert.notEqual(world.shopItem("p1", "create.remove").canBuy, false, "nothing can be deleted");
+  assert.equal(world.shopItem("p1", "create.tee").userInput, undefined, "a map list appeared");
+});
+
+test("Delete a map removes the last one, and the previous one takes over", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
   world.callbacks.playerCommand("p1", "/gr new alpha");
   world.callbacks.playerCommand("p1", "/gr new beta");
-  assert.match(world.text(), /Map beta created/);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.match(world.shopItem("p1", "create.publish").description, /beta/);
 
-  /* Le brouillon est sur beta, mais on choisit alpha dans la liste du bouton :
-   * c'est alpha qui est marquée, et le bouton suit. */
-  world.buy("p1", "create.tee", "alpha");
-  world.tick(30);
-  assert.match(world.text(), /Tee marked\./);
-  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha");
-  assert.equal(world.api.getBlock(2, 20, 2), GEN.blocks.tee, "no Block of Gold on alpha");
+  /* Un clic, aucune choix : c'est beta (la dernière) qui part. */
+  world.buy("p1", "create.remove");
+  assert.match(world.text(), /beta deleted\./);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.match(world.shopItem("p1", "create.publish").description, /alpha/);
+  assert.notEqual(world.shopItem("p1", "create.tee").canBuy, false, "the previous map cannot be marked");
 
-  /* Une map disparue (ou celle d'un autre) ne fait pas planter le Shop : le
-   * clic est refusé et le bouton continue d'agir sur ses propres maps. */
-  world.buy("p1", "create.hole", "ghost · Ghost");
-  assert.match(world.text(), /Pick one of your maps\./);
+  /* Plus une seule map : les boutons se désactivent, et le clic ne casse
+   * rien. */
+  world.buy("p1", "create.remove");
+  assert.match(world.text(), /alpha deleted\./);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "create.tee").canBuy, false, "a map can still be marked");
+  assert.equal(world.shopItem("p1", "create.remove").canBuy, false, "a map can still be deleted");
+  world.buy("p1", "create.remove");
+  assert.match(world.text(), /No map to delete\./);
 });
 
 test("a button values nothing without its input", () => {
@@ -960,15 +991,40 @@ test("une map s'appelle par le nom que le joueur a choisi, jamais par son identi
   assert.ok(publish.description.indexOf("Sunset Links") >= 0, "the shop does not name the map: " + publish.description);
   assert.equal(publish.userInput.initialValue, "Sunset Links");
 
-  /* Deux maps du même nom restent distinctes : la seconde est numérotée. */
+  /* Une map neuve portant le même nom prend la suite : le chantier bascule
+   * dessus tout seul, sans liste et sans identifiant affiché. */
   world.callbacks.playerCommand("p1", "/gr new alt Sunset Links");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  const both = Array.from(world.shopItem("p1", "create.tee").userInput.dropdownOptions).join("|");
-  assert.ok(both.indexOf("Sunset Links (2)") >= 0, "duplicate names are not told apart: " + both);
   world.api.setPosition("p1", 5.5, 21, 5.5);
-  world.buy("p1", "create.tee", "Sunset Links (2)");
+  world.buy("p1", "create.tee");
   world.tick(30);
-  assert.equal(world.api.getBlock(5, 20, 5), GEN.blocks.tee, "the numbered label did not reach its own map");
+  assert.equal(world.api.getBlock(5, 20, 5), GEN.blocks.tee, "the new map did not become the one being built");
+  assert.equal(world.text().indexOf("alt"), -1, "the internal id leaked into the chat");
+});
+
+test("two maps with the same name are told apart in the Play list", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+
+  /* Deux maps publiées sous le même nom : la liste de Play les numérote. */
+  const build = function (id, name) {
+    world.callbacks.playerCommand("p1", "/gr new " + id + " Twin Links");
+    world.callbacks.onPlayerToggledShopMenu("p1", true);
+    world.api.setPosition("p1", 2.5, 21, 2.5);
+    world.buy("p1", "create.tee");
+    world.api.setPosition("p1", 10.5, 21, 10.5);
+    world.buy("p1", "create.hole");
+    world.buy("p1", "create.add", "3");
+    world.tick(40);
+    world.buy("p1", "create.publish", name);
+  };
+  build("one", "Twin Links");
+  build("two", "Twin Links");
+
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const options = Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join("|");
+  assert.match(options, /Twin Links\|Twin Links \(2\)/, "duplicate names are not told apart: " + options);
 });
 
 test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {

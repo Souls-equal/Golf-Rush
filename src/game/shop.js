@@ -6,8 +6,8 @@
  *            maps des joueurs (une liste déroulante) ;
  *   Create   le seed, la génération d'une zone, le départ et le trou marqués en
  *            marchant, la publication de la map sous son nom, puis de quoi la
- *            supprimer. La map sur laquelle on agit est la map éditée : plus de
- *            bouton « Edit a map ».
+ *            supprimer. Un seul chantier, sans liste : la DERNIÈRE map du
+ *            joueur, celle qu'il vient de créer.
  *
  * Une map n'a pas de bouton « New map » : générer une zone CRÉE la map, et y
  * téléporte le joueur. Le seed est le premier bouton de Create parce que c'est
@@ -39,12 +39,11 @@
  * SAISIES : tout bouton qui a besoin d'une valeur porte sa propre saisie
  * (`userInput`) et se valide avec son propre bouton (`buyButtonText`) :
  *
- *   - la liste déroulante des maps est sur CHAQUE bouton qui agit sur une map
- *     (Select, Mark the tee, Mark the hole, Remove the last hole, Delete,
- *     Recompute) : plus de sélection invisible à deviner ni d'état caché qui
- *     laisse le joueur bloqué ;
- *   - `initialValue` reflète toujours la valeur courante (map éditée, taille de
- *     zone, seed, nombre de coups), donc l'article dit ce qu'il va faire ;
+ *   - Play garde sa liste déroulante (il faut bien choisir la map qu'on joue) ;
+ *     Create n'en a AUCUNE : le chantier est la dernière map du joueur, donc il
+ *     n'y a rien à choisir — ni sélection invisible, ni état caché ;
+ *   - `initialValue` reflète toujours la valeur courante (taille de zone, seed,
+ *     nombre de coups), donc l'article dit ce qu'il va faire ;
  *   - JAMAIS d'`autoSubmit` : dérouler la liste ne doit pas déclencher
  *     l'action, sinon on ne peut plus choisir sans agir (et le rafraîchissement
  *     de l'article pourrait rejouer un clic). On choisit, puis on appuie sur
@@ -229,10 +228,10 @@ function courseIdFromOption(option) {
 }
 
 /**
- * La liste déroulante des maps, posée sur chaque bouton qui agit sur une map.
- * `currentId` devient la sélection de départ : le bouton affiche donc la map
- * qu'il va utiliser, sans état caché. Pas d'`autoSubmit` — on choisit, puis on
- * valide avec le bouton de l'article.
+ * La liste déroulante des maps de Play (« A player's map »). Create n'en a
+ * plus : le joueur construit sur sa dernière map, sans rien choisir.
+ * `currentId` devient la sélection de départ. Pas d'`autoSubmit` — on choisit,
+ * puis on valide avec le bouton de l'article.
  */
 function mapInput(list, currentId) {
   if (!list.length) return undefined;
@@ -371,25 +370,18 @@ function buildPlay() {
 
 /**
  * Les articles de Create. Même table pour la version globale (le Shop n'a pas
- * encore de joueur) et pour la copie de chaque propriétaire : la liste des maps
- * et la map courante sont des paramètres, pas un état caché.
+ * encore de joueur) et pour la copie de chaque joueur.
  *
- * Chaque bouton qui agit sur une map porte la liste des maps (`mapInput`) et se
- * valide avec son propre bouton : on choisit, puis on appuie. Aucun
- * `autoSubmit` : dérouler la liste ne doit jamais lancer l'action.
+ * Aucun bouton ne propose de liste de maps : le chantier est TOUJOURS la
+ * dernière map du joueur (`actions.editingCourse`), et un Generate la remplace
+ * aussitôt. Un seul terrain à la fois, celui qu'on vient de créer — rien à
+ * choisir avant d'agir, aucune liste à tenir à jour.
  *
- * Il n'y a PAS de bouton « Edit a map » : la map sur laquelle on agit DEVIENT
- * la map éditée (`shop.targetMap` → `actions.focusCourse`). Marquer un départ
- * ou un trou sur `gen-2` suffit donc à basculer dessus, et supprimer une map
- * pour la refaire est le seul « choix » dont on a besoin.
- *
- * @param {Array<object>} list les maps éditables
- * @param {string|null} currentId la map que les boutons proposent par défaut
- * @param {object|null} editing la map éditée (pour rédiger la description)
+ * @param {Array<object>} list les maps éditables du joueur
+ * @param {object|null} editing la dernière map (pour rédiger la description)
  * @param {object|null} draft le brouillon du joueur (tee / trou en attente)
  */
-function createItems(list, currentId, editing, draft, seed) {
-  const maps = mapInput(list, currentId);
+function createItems(list, editing, draft, seed) {
   const none = list.length === 0;
   const ready = Boolean(draft && draft.tee && draft.hole);
   /* Une map est terminée quand elle a un trou : c'est le seul moment où la
@@ -420,7 +412,6 @@ function createItems(list, currentId, editing, draft, seed) {
       buy: "Mark",
       priority: 620,
       canBuy: !none,
-      userInput: maps,
     },
     "create.hole": {
       image: "Finish Block",
@@ -429,7 +420,6 @@ function createItems(list, currentId, editing, draft, seed) {
       buy: "Mark",
       priority: 610,
       canBuy: !none,
-      userInput: maps,
     },
     "create.add": {
       image: "Iron Hammer",
@@ -475,28 +465,26 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.remove": {
       image: "Bedrock",
       title: "Delete a map",
-      description: "Pick a map, then press Delete.",
+      description: "Deletes your last map.",
       buy: "Delete",
       priority: 400,
       canBuy: !none,
-      userInput: maps,
     },
   };
 }
 
 /**
  * Écrit les articles de Create pour tout le monde (`playerId` null) ou pour un
- * joueur. Un non-propriétaire ne reçoit que des copies masquées.
+ * joueur. La version globale sert de repli ; chaque joueur reçoit la sienne à
+ * l'arrivée et à chaque ouverture du Shop.
  */
 function writeCreate(playerId) {
-  /* Chacun reçoit la liste de SES maps : un joueur ne marque, ne renomme et ne
-   * supprime que ce qu'il a construit. */
+  /* Chacun reçoit SON chantier : la dernière map qu'il a faite, sans liste. */
   const list = playerId ? actions.editableCourses(playerId) : editableCourses();
   const draft = playerId ? actions.draftOf(playerId) : null;
-  const editing = draft && draft.courseId ? store.findCourse(draft.courseId) : null;
-  const currentId = editing ? editing.id : list.length ? list[0].id : null;
+  const editing = playerId ? actions.editingCourse(playerId) : null;
   const seed = playerId ? actions.mapSeed(playerId) : actions.freeSeed();
-  const specs = createItems(list, currentId, editing, draft, seed);
+  const specs = createItems(list, editing, draft, seed);
   for (const key in specs) {
     if (playerId) putFor(playerId, CREATE, key, specs[key]);
     else put(CREATE, key, specs[key]);
@@ -654,10 +642,10 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       actions.setSeed(playerId, input);
       break;
     case "create.tee":
-      if (targetMap(playerId, input)) actions.markTee(playerId);
+      actions.markTee(playerId);
       break;
     case "create.hole":
-      if (targetMap(playerId, input)) actions.markHole(playerId);
+      actions.markHole(playerId);
       break;
     case "create.add": {
       const shots = Math.round(Number(input) || 0);
@@ -680,15 +668,9 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       rebuild();
       break;
     }
-    case "create.remove": {
-      const doomed = courseIdFromOption(input);
-      if (!doomed) {
-        hud.overShop(playerId, text("Pick a map first.", hud.COLOURS.info));
-        break;
-      }
-      actions.deleteCourse(playerId, doomed);
+    case "create.remove":
+      actions.deleteCourse(playerId);
       break;
-    }
     default:
       return false;
   }
@@ -700,27 +682,16 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
   return true;
 }
 
-/**
- * La map sur laquelle un bouton de construction agit. Le bouton porte sa
- * propre liste : la valeur choisie devient la map éditée, donc un clic suffit
- * (pas besoin d'avoir « Select » avant). Sans valeur — cas dégénéré, aucune
- * map — on garde le brouillon et l'action dira elle-même qu'il manque une map.
- *
- * @returns {boolean} faux si la map choisie n'existe plus
- */
-function targetMap(playerId, input) {
-  const chosen = courseIdFromOption(input);
-  if (!chosen) return true;
-  if (actions.focusCourse(playerId, chosen)) return true;
-  hud.shopError(playerId, [text("Pick one of your maps.", hud.COLOURS.bad)]);
-  return false;
-}
-
 /* ------------------------------------------------------------------ *
  * Rechargement
  * ------------------------------------------------------------------ */
 
 /** Reconstruit les articles qui suivent la liste des maps. */
+/* Une génération qui se termine hors d'un clic (la zone met des centaines de
+ * ticks à sortir de terre) doit réveiller les boutons de Create : `actions`
+ * nous rappelle ici, sans dépendre de `shop`. */
+actions.setChangeHook(refresh);
+
 export function rebuild() {
   if (!built) return;
   buildHoles();
