@@ -813,7 +813,9 @@ README.
   téléport, aucun parcours enregistré).
 - **Pas de sauvegarde de partie en cours** : quitter le lobby abandonne la
   partie (la balle est supprimée).
-- **`protectBlocks` protège tout le monde sauf le propriétaire** : un
-  constructeur non propriétaire doit passer par
-  `/gr set protectBlocks false`.
-- **512 000 caractères** de World Code : le bundle actuel fait ~109 000.
+- **`protectBlocks` protège tout le monde sauf le propriétaire** : la main d'un
+  joueur ne casse ni ne pose de bloc, et il ne peut rien jeter par terre. Ce
+  réglage ne concerne **pas** la construction : les boutons de Create écrivent
+  par l'API du monde, jamais par la main du joueur. N'importe qui construit donc
+  sa map, protéger le décor ou non.
+- **512 000 caractères** de World Code : le bundle actuel fait ~126 600.
