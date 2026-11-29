@@ -220,16 +220,131 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   assert.ok(world.ballOf("p1"));
 });
 
-test("a player who is not the owner sees no build button", () => {
+test("every player builds their own map, and only their own", () => {
+  const world = createWorld();
+  /* p2 est le propriétaire du monde : p1 n'a AUCUN privilège de ce côté — et
+   * pourtant il construit, comme tout le monde. */
+  world.api.ownerDbId = "db-p2";
+  world.addFloor(0, 60, 0, 60, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+  join(world, "p2", [40.5, 21, 40.5]);
+
+  /* p1 voit les boutons de construction, et génère une zone. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "create.zone").hidden, undefined, "a guest must be able to build");
+  world.simulateChunks();
+  world.buy("p1", "create.zone", "48");
+  for (let i = 0; i < 900 && !/Zone ready/.test(world.text()); i++) world.tick(1);
+  assert.match(world.text(), /Zone ready/);
+  assert.ok(world.state.rectCalls > 0, "a guest must be allowed to write blocks");
+
+  const zone = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).pop();
+  assert.equal(zone.owner, "db-p1", "the map must belong to the player who built it");
+
+  /* p1 marque son trou : c'est SA map. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.tee");
+  const centre = spotForSeed(zone.seed);
+  world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 1.05, centre[2] - 12.5);
+  world.buy("p1", "create.hole");
+  world.tick(200);
+  world.buy("p1", "create.add", "3");
+  world.buy("p1", "create.publish", "Guest Links");
+  assert.match(world.text(), /Published Guest Links/);
+
+  /* p2 la voit dans Play et peut la jouer… */
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  const playable = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join("|");
+  assert.match(playable, /Guest Links/);
+
+  /* …mais elle n'est pas dans SES boutons de construction, et il ne peut ni la
+   * marquer ni la supprimer. */
+  const buildable = Array.from(world.shopItem("p2", "create.tee").userInput ? world.shopItem("p2", "create.tee").userInput.dropdownOptions : []).join("|");
+  assert.equal(buildable.indexOf("Guest Links"), -1, "another player's map is in the build list");
+  world.buy("p2", "create.tee", "Guest Links");
+  assert.match(world.text(), /Pick one of your maps\./);
+  world.buy("p2", "create.remove", "Guest Links");
+  assert.match(world.text(), /That map is not yours\./);
+  const stillThere = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "Guest Links");
+  assert.equal(stillThere.length, 1, "another player's map was deleted");
+
+  /* De son côté, p2 construit la sienne sans déranger celle de p1. */
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  world.buy("p2", "create.zone", "48");
+  for (let i = 0; i < 900 && !/Zone ready · Sunset/.test(world.text()) && JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).length < 3; i++) {
+    world.tick(1);
+  }
+  const all = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  assert.equal(all.length, 3, "the second player's map was not created");
+  assert.equal(all[2].owner, "db-p2", "the second map must belong to the second player");
+  assert.notEqual(all[2].seed, zone.seed, "two players must not build on the same ground");
+});
+
+test("two players build at the same time, each on their own ground", () => {
   const world = createWorld();
   world.api.ownerDbId = "db-p2";
-  join(world);
+  world.addFloor(0, 80, 0, 80, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+  join(world, "p2", [70.5, 21, 70.5]);
+  world.simulateChunks();
 
-  assert.equal(world.shopItem("p1", "create.zone").hidden, true);
-  assert.equal(world.shopItem("p1", "create.seed").hidden, true);
+  /* Deux zones, deux seeds : le premier libre, puis le suivant. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "create.zone", "48");
-  assert.match(world.text(), /Only the world owner/);
-  assert.equal(world.state.rectCalls, 0, "a non-owner must not write blocks");
+  for (let i = 0; i < 900 && !/Zone ready/.test(world.text()); i++) world.tick(1);
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  world.buy("p2", "create.zone", "48");
+  for (let i = 0; i < 900 && /Zone ready · Procedural Zone 2/.test(world.text()) === false; i++) world.tick(1);
+  for (let i = 0; i < 900 && /Zone ready · Procedural Zone 2/.test(world.text()) === false; i++) world.tick(1);
+
+  const all = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const one = all.filter((entry) => entry.name === "Procedural Zone 1")[0];
+  const two = all.filter((entry) => entry.name === "Procedural Zone 2")[0];
+  assert.ok(one && two, "both zones must exist: " + all.map((e) => e.name).join(","));
+  assert.notEqual(one.seed, two.seed, "two players must not share a ground");
+  assert.equal(one.owner, "db-p1");
+  assert.equal(two.owner, "db-p2");
+
+  /* Les deux marquent leur départ sans attendre que l'autre ait fini : les
+   * clics se suivent dans la même fenêtre de peinture. */
+  const c1 = spotForSeed(one.seed);
+  const c2 = spotForSeed(two.seed);
+  /* Le sol est en collines : on demande au monde où est la surface, colonne par
+   * colonne (comme un joueur qui marche dessus). */
+  const t1 = topAt(world, c1[0], c1[2] - 12, c1[1] + 8);
+  const t2 = topAt(world, c2[0], c2[2] - 12, c2[1] + 8);
+  const h1 = topAt(world, c1[0], c1[2] + 12, c1[1] + 8);
+  const h2 = topAt(world, c2[0], c2[2] + 12, c2[1] + 8);
+  assert.ok(t1 !== null && t2 !== null && h1 !== null && h2 !== null, "no ground in the zones");
+
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  world.api.setPosition("p1", c1[0] + 0.5, t1 + 1.05, c1[2] - 12.5);
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p2", c2[0] + 0.5, t2 + 1.05, c2[2] - 12.5);
+  world.buy("p2", "create.tee");
+  world.tick(200);
+  world.api.setPosition("p1", c1[0] + 0.5, h1 + 1.05, c1[2] + 12.5);
+  world.buy("p1", "create.hole");
+  world.api.setPosition("p2", c2[0] + 0.5, h2 + 1.05, c2[2] + 12.5);
+  world.buy("p2", "create.hole");
+  world.tick(300);
+  world.buy("p1", "create.add", "3");
+  world.buy("p2", "create.add", "4");
+  world.tick(10);
+
+  /* Chaque map a UN trou, le sien : les deux travaux ne se sont pas mélangés. */
+  const after = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const mineOne = after.filter((entry) => entry.name === "Procedural Zone 1")[0];
+  const mineTwo = after.filter((entry) => entry.name === "Procedural Zone 2")[0];
+  assert.equal(mineOne.holes.length, 1);
+  assert.equal(mineTwo.holes.length, 1);
+  assert.equal(mineOne.holes[0].par, 3);
+  assert.equal(mineTwo.holes[0].par, 4);
+  /* Le joueur se tenait à z - 12.5 : la colonne marquée est celle du sol. */
+  assert.equal(mineOne.holes[0].tee[2], c1[2] - 13, "the first tee is not where its author stood");
+  assert.equal(mineTwo.holes[0].tee[2], c2[2] - 13, "the second tee is not where its author stood");
+  assert.equal(world.state.lostWrites, 0, "a block was painted outside a loaded chunk");
 });
 
 test("settings left the shop: the console still sets them", () => {
@@ -491,9 +606,10 @@ test("a building button acts on the map named in its own list", () => {
   assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha");
   assert.equal(world.api.getBlock(2, 20, 2), GEN.blocks.tee, "no Block of Gold on alpha");
 
-  /* Une map disparue ne fait pas planter le Shop : le clic est refusé. */
+  /* Une map disparue (ou celle d'un autre) ne fait pas planter le Shop : le
+   * clic est refusé et le bouton continue d'agir sur ses propres maps. */
   world.buy("p1", "create.hole", "ghost · Ghost");
-  assert.match(world.text(), /Unknown map: ghost/);
+  assert.match(world.text(), /Pick one of your maps\./);
 });
 
 test("a button values nothing without its input", () => {
@@ -550,11 +666,14 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
     world.tick(300);
 
     const blocks = Array.from(world.state.blocks.entries()).sort();
+    const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).pop();
+    world.callbacks.onPlayerToggledShopMenu("p1", true);
     return {
       /* Le chemin tracé relie les deux marques : sans lui, pas de parcours. */
       path: blocks.filter((entry) => entry[1] === GEN.blocks.path).length,
       blocks: JSON.stringify(blocks),
-      seed: world.shopItem("p1", "create.seed").userInput.initialValue,
+      seed: saved.seed,
+      proposed: world.shopItem("p1", "create.seed").userInput.initialValue,
     };
   };
 
@@ -569,11 +688,13 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
   /* Un autre seed : un autre endroit, un autre relief. */
   const other = build(8, 0.5);
   assert.notEqual(other.blocks, first.blocks, "another seed must give another terrain");
+  assert.equal(first.seed, 7, "the zone must keep the seed the player typed");
+  assert.equal(second.seed, 7);
   assert.ok(other.path > 200);
 
-  /* Le seed reste celui de la map : le bouton propose le suivant, et la map
-   * garde le sien. */
-  assert.equal(first.seed, "8");
+  /* La map garde le seed tapé, et le prochain Generate prendra un autre
+   * terrain : le premier seed libre (ici 1, puisque 7 est pris). */
+  assert.equal(first.proposed, "1");
 });
 
 test("the seed button takes digits only, never a draw", () => {
@@ -618,10 +739,12 @@ test("the exported map table carries the seed, so a zone can be replayed", () =>
   assert.match(world.text(), /seed: 42/);
   assert.match(world.text(), /size: 48/);
 
-  /* La map garde son seed ; le bouton propose le suivant (aucun tirage) —
-   * lisible à la prochaine ouverture du Shop, comme pour un joueur. */
+  /* La map garde son seed 42. Le bouton propose le premier seed LIBRE (1) :
+   * un seed est recalculé à chaque fois, jamais mémorisé « pour plus tard » —
+   * deux joueurs qui construisent ensemble ne peuvent pas atterrir sur le même
+   * terrain. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "43");
+  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "1");
 });
 
 test("the ground of a generated zone is complete: missing columns are rebuilt", () => {

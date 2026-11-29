@@ -488,22 +488,23 @@ function createItems(list, currentId, editing, draft, seed) {
  * Écrit les articles de Create pour tout le monde (`playerId` null) ou pour un
  * joueur. Un non-propriétaire ne reçoit que des copies masquées.
  */
-function writeCreate(playerId, owner) {
-  const list = editableCourses();
+function writeCreate(playerId) {
+  /* Chacun reçoit la liste de SES maps : un joueur ne marque, ne renomme et ne
+   * supprime que ce qu'il a construit. */
+  const list = playerId ? actions.editableCourses(playerId) : editableCourses();
   const draft = playerId ? actions.draftOf(playerId) : null;
   const editing = draft && draft.courseId ? store.findCourse(draft.courseId) : null;
   const currentId = editing ? editing.id : list.length ? list[0].id : null;
   const seed = playerId ? actions.mapSeed(playerId) : actions.freeSeed();
   const specs = createItems(list, currentId, editing, draft, seed);
   for (const key in specs) {
-    const spec = owner ? specs[key] : hiddenCopy();
-    if (playerId) putFor(playerId, CREATE, key, spec);
-    else put(CREATE, key, spec);
+    if (playerId) putFor(playerId, CREATE, key, specs[key]);
+    else put(CREATE, key, specs[key]);
   }
 }
 
 function buildCreate() {
-  writeCreate(null, true);
+  writeCreate(null);
 }
 
 /** Le bouton « A player's map » : liste déroulante + Play. Global et par
@@ -542,7 +543,6 @@ export function refresh(playerId) {
 
   const maps = playerCourses(playerId);
   const draft = actions.draftOf(playerId);
-  const owner = store.isOwner(playerId);
   const inRound = playing(playerId);
 
   /* --- Play --- */
@@ -577,15 +577,11 @@ export function refresh(playerId) {
     hidden: !inRound,
   });
 
-  /* --- Create --- */
-  writeCreate(playerId, owner);
+  /* --- Create : pour TOUT LE MONDE, chacun sur ses maps --- */
+  writeCreate(playerId);
 
   /* --- Utilitaires (catégorie de Bloxd) : seulement avec une balle --- */
   putFor(playerId, UTIL, "util.ball", ballSpec(hasBall(playerId)));
-}
-
-function hiddenCopy() {
-  return { image: "Bedrock", title: "—", description: "", buy: "—", hidden: true, canBuy: false };
 }
 
 /* ------------------------------------------------------------------ *
@@ -646,7 +642,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
 
     case "create.zone": {
-      if (!ownerOnly(playerId)) break;
       const size = Math.round(Number(input) || 0);
       if (!size) {
         hud.overShop(playerId, text("Pick a size.", hud.COLOURS.info));
@@ -656,19 +651,15 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
     }
     case "create.seed":
-      if (!ownerOnly(playerId)) break;
       actions.setSeed(playerId, input);
       break;
     case "create.tee":
-      if (!ownerOnly(playerId)) break;
       if (targetMap(playerId, input)) actions.markTee(playerId);
       break;
     case "create.hole":
-      if (!ownerOnly(playerId)) break;
       if (targetMap(playerId, input)) actions.markHole(playerId);
       break;
     case "create.add": {
-      if (!ownerOnly(playerId)) break;
       const shots = Math.round(Number(input) || 0);
       if (!shots) {
         hud.overShop(playerId, text("Type the number of shots.", hud.COLOURS.info));
@@ -678,12 +669,10 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
     }
     case "create.mode": {
-      if (!ownerOnly(playerId)) break;
       actions.applyPathMode(playerId, input);
       break;
     }
     case "create.publish": {
-      if (!ownerOnly(playerId)) break;
       actions.publishCourse(playerId, input);
       /* La map entre (ou change) dans la liste publique de Play : elle doit
        * apparaître tout de suite pour tout le monde, pas au prochain
@@ -692,7 +681,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
     }
     case "create.remove": {
-      if (!ownerOnly(playerId)) break;
       const doomed = courseIdFromOption(input);
       if (!doomed) {
         hud.overShop(playerId, text("Pick a map first.", hud.COLOURS.info));
@@ -724,13 +712,7 @@ function targetMap(playerId, input) {
   const chosen = courseIdFromOption(input);
   if (!chosen) return true;
   if (actions.focusCourse(playerId, chosen)) return true;
-  hud.shopError(playerId, [text("Unknown map: " + chosen + ".", hud.COLOURS.bad)]);
-  return false;
-}
-
-function ownerOnly(playerId) {
-  if (store.isOwner(playerId)) return true;
-  hud.shopError(playerId, [text("Only the world owner can do that.", hud.COLOURS.bad)]);
+  hud.shopError(playerId, [text("Pick one of your maps.", hud.COLOURS.bad)]);
   return false;
 }
 

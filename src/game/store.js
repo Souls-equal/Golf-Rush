@@ -139,6 +139,19 @@ export function isOwner(playerId) {
  * Publiée / brouillon
  * ------------------------------------------------------------------ */
 
+/**
+ * Une map appartient-elle à ce joueur ? Toutes les maps d'un joueur portent son
+ * `ownerKey` : c'est ce qui sépare le travail de chacun, alors que la table des
+ * maps est commune (`golfrush.courses.v1`). Une map **sans auteur** (celles
+ * d'avant cette version, et les maps collées dans `config.js`) appartient au
+ * propriétaire du monde : lui seul la modifie.
+ */
+export function owns(course, playerId) {
+  if (!course) return false;
+  if (!course.owner) return isOwner(playerId);
+  return !!playerId && course.owner === ownerKey(playerId);
+}
+
 /** La clé d'auteur d'un joueur (l'id de base, stable entre deux sessions). */
 export function ownerKey(playerId) {
   if (!playerId) return "";

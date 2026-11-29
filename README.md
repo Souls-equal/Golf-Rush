@@ -91,8 +91,9 @@ couleurs du chat, pour ne pas être perdue.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
-peut pas afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
-qu'en partie ; les boutons de construction n'apparaissent qu'au propriétaire.
+peut pas afficher un état périmé. « Leave the round » et « Play again »
+n'apparaissent qu'en partie ; les boutons de construction, eux, sont là pour
+**tout le monde** — chacun construit et publie ses maps.
 
 **Quatre gestes de maintenance ne sont plus des boutons** : ils restent au
 propriétaire, par la console (aucune aide affichée, aucune commande joueur) :
@@ -386,8 +387,9 @@ recouvert : c'est de l'herbe sur de l'herbe).
 Tout est réglable dans `GEN.pads` (rayons, `wobble`, `pathHalfWidth`) et
 `GEN.blocks` (`fairway`, `grass`, `green`, `path`, `tee`, `finish`).
 
-Bouton réservé au propriétaire (il écrit des milliers de blocs), une seule
-génération à la fois. Le plan est calculé par `src/core/gen.js` (pur, testé),
+Bouton ouvert à **tous les joueurs** (il écrit des milliers de blocs), une seule
+génération à la fois : le second joueur est prévenu que la première n'est pas
+finie. Le plan est calculé par `src/core/gen.js` (pur, testé),
 posé par `src/game/generator.js`, et les marques par `src/game/paint.js`.
 
 ---
@@ -441,6 +443,15 @@ nouveau chemin s'en vont, ceux de l'ancien reviennent). Une zone neuve part en
 **Normal Line** ; une map d'une version précédente garde son tracé tiré du seed
 tant qu'aucun mode ne lui est appliqué. Le mode est enregistré avec la map : il
 survit à la sauvegarde, au rechargement et à la reconstruction du terrain.
+
+**Tout le monde construit.** Chaque joueur génère sa zone, la marque, la
+publie : aucun bouton de Create n'est réservé au propriétaire du monde. Les
+listes de ces boutons ne contiennent que **ses** maps, en revanche — publier
+partage le droit de *jouer* une map, pas celui de la modifier : les maps d'un
+autre ne se marquent pas, ne se renomment pas et ne se suppriment pas (`Pick
+one of your maps.`, `That map is not yours.`). Deux joueurs qui génèrent en même
+temps ne tombent jamais sur le même terrain : le bouton **Map seed** propose le
+premier seed libre, recalculé à chaque fois, sauf si le joueur tape le sien.
 
 **Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
 map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**

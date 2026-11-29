@@ -68,7 +68,7 @@ export function isRunning() {
  */
 export function start(playerId, options) {
   if (job) {
-    return { ok: false, reason: "a zone is already being generated (" + job.plan.size + "×" + job.plan.size + ")" };
+    return { ok: false, reason: "Another zone is being built — try again in a moment." };
   }
 
   const size = clamp(Math.round(Number(options && options.size) || GEN.size), GEN.minSize, GEN.maxSize);
