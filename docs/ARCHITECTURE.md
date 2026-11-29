@@ -1,0 +1,493 @@
+# Architecture — Golf Rush
+
+Ce document décrit ce qui existe, pas ce qui est prévu. Toute divergence entre
+ce texte et le code est un défaut du texte.
+
+---
+
+## 1. L'idée en une phrase
+
+Chaque joueur reçoit **un mob physique** comme balle ; le coup est une
+**vitesse** calculée à partir d'un temps de maintien et de la direction de la
+caméra ; le terrain est lu bloc par bloc et corrige la vitesse ; le trou est un
+bloc marqué, détecté par distance et par vitesse.
+
+## 2. Pourquoi un mob
+
+| Objet Bloxd | Roule | Reçoit une impulsion | S'arrête seul | Visible par tous |
+| --- | --- | --- | --- | --- |
+| Mesh entity | non | non | — | oui |
+| Item au sol | non | non | — | oui |
+| **Mob `NPC`** | **oui** | **oui** | **oui** | **oui** |
+
+Un mob a un corps physique : il tombe, roule, rebondit contre les blocs et
+finit par s'arrêter. C'est exactement une balle. Le code lui coupe l'IA
+(`setMobAiState(id, "disabled")`), réduit son échelle (`setLifeformScale`),
+remplace sa tête par un bloc (`updateEntityNodeMeshAttachment` sur `HeadMesh`)
+et le rend traversable par les entités (`physicsOpts.collidesEntities:false`)
+pour que deux balles ne se bloquent jamais.
+
+Le clic ne doit pas la pousser : `setTargetedPlayerSettingForEveryone(ball,
+"canAttack", false)` la retire des cibles d'attaque, et `onPlayerDamagingMob`
+répond `"preventDamage"` en second rideau.
+
+La balle est **toujours** de la laine blanche, et c'est volontaire : un point
+blanc sur du vert se lit à 100 blocs, dix balles colorées se lisent comme des
+confettis. L'identité d'un joueur vit donc ailleurs, dans deux endroits qui
+partagent la même couleur (`src/game/identity.js`) :
+
+- le **nametag** du mob (`nameTagInfo` : `content`, `subtitle`, `border` avec
+  `style:"glow"`, `backgroundColor`) — nom du joueur, `Hole 3/14 · 2 strokes`,
+  bordure à sa couleur, visible de tous ;
+- la **flèche au sol** de son propre écran
+  (`setClientOption(joueur, "groundArrowPath", { colour, target })`, effacée
+  avec `null`) — invisible pour les autres, donc utilisable comme aide
+  personnelle sans polluer leur course.
+
+## 3. Le coup, en trois temps
+
+```
+onPlayerClick ──► initiateMiddleScreenBar(joueur, chargeMs, false)
+                  (barre pleine au bout de chargeMs)
+onPlayerClickUp ─► puissance = minPower + (1-minPower)·(durée/chargeMs)
+                   vitesse   = launchVelocity(dirCaméra, puissance)
+                   setVelocity(balle, vx, vy, vz)
+```
+
+Le **club tenu** entre dans l'équation avant la trajectoire
+(`src/game/clubs.js` + `clubTuning` / `applyScatter` dans `src/core/swing.js`) :
+
+```
+getHeldItem(joueur) → { name } ─► club (Iron Hoe / Iron Hammer / Homing Beacon / Wrench)
+charge.begin       ─► refusé si pas de club, ou si la balle DU JOUEUR est hors
+                      de `hitRange` (message d'aide, 1×/4 s)
+clubTuning         ─► maxSpeed × club.speed, baseLoft + club.loftAdd
+applyScatter       ─► direction tournée d'un angle dans ±club.scatter (0 = putter)
+```
+
+En vol, à chaque tick (`session.tickSession`) :
+
+```
+altitude  = y(balle) − y(dernier repos)          (le sol local)
+driftByWind(vitesse, vent, WIND, altitude, 0.05) ─► vitesse + vent × gain × altitude/fullHeight
+```
+
+Une balle au sol ne dévie donc jamais ; une balle à `fullHeight` prend tout le
+vent, et un arc haut reste plus longtemps en l'air — la sensibilité au vent suit
+la hauteur, exactement comme demandé.
+
+`launchVelocity` (`src/core/swing.js`) sépare les deux choses que le joueur
+contrôle :
+
+- **la puissance** (temps de maintien) donne la **norme** de la vitesse ;
+- **la visée** (caméra) donne la **direction** ; l'inclinaison verticale donne
+  l'angle de l'arc, borné entre ~1° et ~72°, avec un minimum de loft pour qu'une
+  balle ne parte jamais rase-mottes par accident.
+
+Aucune trace de `api` dans `swing.js` : la trajectoire se teste sans monde.
+
+## 4. Le terrain
+
+À chaque tick, pour une balle qui bouge :
+
+1. `groundUnder(pos)` lit **un seul** bloc (`pos.y - 0.4`, le centre de la balle
+   est à ~0.2 au-dessus de la surface) ;
+2. `materialOf(bloc)` trouve l'entrée de `TERRAIN` — un bloc inconnu tombe sur
+   `default` ;
+3. `reactToTerrain` renvoie une vitesse corrigée :
+   - **sable** : `drag` par tick (freinage supplémentaire) ;
+   - **glace** : si le moteur a ralenti la balle, la vitesse de croisière lui est
+     rendue, diminuée de `iceGlide` par tick — la glace compense, elle ne gagne
+     jamais ;
+   - **slime** : impulsion verticale, une seule fois (pas de rebond infini) ;
+   - **eau / lave** : `hazard`, traité comme une pénalité ;
+4. `setVelocity` seulement si la réaction a changé quelque chose.
+
+**Pourquoi corriger la vitesse nous-mêmes** : le moteur applique la même
+friction à tous les blocs. Un bunker et une plaque de glace n'existent donc que
+si le code ajuste la vitesse. Les facteurs sont volontairement doux pour ne
+jamais lutter visiblement contre le moteur.
+
+Coût : un `getBlock` par balle en mouvement et par tick. Une balle arrêtée ne
+coûte rien : le tick sort avant la lecture.
+
+## 5. Les états d'une session
+
+```
+start ─► playing ──(balle dans le trou)──► sinking ──(34 ticks)──► playing (trou suivant)
+              │                                   └────────────────► finished
+              └─(plus de balle / joueur parti)──► stopped
+```
+
+- `playing` : la balle est suivie, les coups comptent.
+- `sinking` : le trou est validé ; la balle est posée au fond pour être vue, le
+  trou suivant n'arrive pas dans le même tick (sinon on ne voit jamais la balle
+  tomber).
+- `finished` : score final, record personnel, classement ; la balle est
+  supprimée, le joueur reste où il est.
+- `stopped` : plus de balle, plus de tick.
+
+Chaque session porte **deux jetons** : `token` (la partie) et `holeToken` (le
+trou). Les rappels différés (`afterTicks`) comparent le bon jeton avant d'agir,
+ce qui évite qu'un trou suivant hérite d'un rappel du précédent. Un test de bout
+en bout couvre précisément ce cas, qui était un bug.
+
+## 6. Score, temps, classement
+
+`src/core/round.js` est un carnet de score pur :
+
+- `strokes` = trous **terminés**, `current` = trou en cours → un trou ne peut
+  pas être compté deux fois (`closed` mémorise le dernier trou clôturé) ;
+- `totals()` rend coups, par, écart au par, temps ;
+- `rank()` trie **au temps d'abord** (c'est une course), aux coups ensuite.
+
+Le chrono part au premier départ (`start`) et s'arrête à la fin du dernier trou.
+Le record personnel est stocké par joueur et par map (`golfrush.pb.v1.<map>`),
+au format `temps|coups|nom`.
+
+## 7. Joueurs entre eux
+
+- Les dégâts entre joueurs sont annulés (`preventDamage`), la mort est empêchée
+  (`preventDeath` + soin remis à 20) : personne ne meurt dans un golf.
+- N'importe quel joueur **en partie** peut frapper la balle d'un autre s'il est
+  à portée : le coup est compté au **propriétaire** de la balle, et les deux
+  joueurs sont prévenus.
+- Un spectateur (sans partie en cours) ne peut pas charger : seul un joueur
+  actif frappe.
+- Les blocs sont protégés (`onPlayerAttemptChangeBlock` → `preventChange`) pour
+  tout le monde **sauf le propriétaire**, qui doit pouvoir construire.
+- Rien dans le jeu n'écrit de bloc : même le mode entraînement (`/gr practice`)
+  se contente du sol existant. Un tutoriel qui pose une plateforme au milieu
+  d'un fairway est un tutoriel qui détruit la map.
+- **Aucun téléport après un coup.** `onRest` ne fait que constater l'arrêt : le
+  joueur rejoint sa balle à pied, c'est une règle du jeu (un coup trop long se
+  paie). Les seuls `setPosition` du joueur sont le départ d'un trou et le
+  sauvetage d'une chute hors du monde.
+- **Fin de parcours** : `setDirectionArrow(joueur, "golfrush.next", tee, nom,
+  true, { color })` pose un chevron HUD (persistant côté client) vers le tee du
+  parcours suivant (`store.nextCourseAfter`, en boucle). Il est effacé par
+  `clearDirectionArrow` au départ du trou suivant et en quittant la partie ;
+  sans cette API, repli sur `groundArrowPath`.
+
+## 8. Mémoire du monde
+
+| Quoi | Où | Clé |
+| --- | --- | --- |
+| Réglages (`/gr set`) | base du lobby | `golfrush.tuning.v1` |
+| Maps (`/gr new`, `/gr add`) | base du lobby | `golfrush.courses.v1` |
+| Records | base du joueur | `golfrush.pb.v1.<map>` |
+| Classement de session | mémoire | — (vidé au redémarrage) |
+
+Une valeur absente ou corrompue ne bloque jamais le démarrage : `store.load()`
+retombe sur `src/config.js`.
+
+## 9. Structure
+
+```
+src/config.js            réglages, matériaux, maps — le seul fichier à éditer
+src/core/swing.js        puissance + trajectoire   (pur)
+src/core/terrain.js      réaction des blocs        (pur)
+src/core/round.js        carnet de score           (pur)
+src/core/wind.js         vent : cap, rafales, poussée (pur)
+src/core/gen.js          plan de zone procédurale, bruit, rectangles (pur)
+src/game/ball.js         spawn, habillage, propriété des mobs
+src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
+src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
+src/game/wind.js         vent du monde : horloge, annonces, particules blanches
+src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
+src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
+src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
+src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
+src/game/shop.js         le Shop : catégories, boutons, clics
+src/game/charge.js       clic maintenu → puissance (garde : club + près de sa balle)
+src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
+src/game/identity.js     une couleur par joueur (nametag + flèche)
+src/game/tutorial.js     mode entraînement, ne construit RIEN
+src/game/hud.js          chat, sons, barre, flèche au sol, carte de score
+src/game/store.js        base du lobby, records, classement
+src/game/commands.js     console du propriétaire (plus aucune commande joueur)
+src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
+src/utils/               scheduler en ticks, maths, texte
+```
+
+## 9 bis. Zones procédurales
+
+```
+seedFromText(texte)             ─► un seed stable (« golf » → toujours le même nombre)
+mixSeeds(a, b, c, d, e)         ─► un seed dérivé (map + positions → peinture)
+spotForSeed(seed)               ─► [x, y, z] de la zone, dans GEN.range
+planForSeed(seed, size)         ─► le plan complet, à partir du seed seul
+createPlan({seed, centre, size}) ─► plan (coordonnées monde, baseY, fréquence)
+reliefAt(plan, x, z)            ─► 0 → GEN.hills.amplitude
+cellAt(plan, x, z)              ─► { kind:"fairway", y, block, vegetation }
+rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
+createStream(plan)              ─► les rectangles, ligne par ligne
+discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
+pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
+```
+
+**Une zone est une fonction pure de son seed.** Une map, c'est un **seed**, une
+**taille**, et les deux positions marquées. Rien n'est tiré au sort :
+
+- `spotForSeed(seed)` place la zone dans `GEN.range` (±100 000 en X/Z, Y entre
+  1 000 et 100 000) : le même seed tombe **toujours** au même endroit, donc sur
+  le même relief. Un autre seed tombe ailleurs ;
+- le bruit est un value noise sur hash entier, deux octaves, fréquence
+  `GEN.hills.waves / size` : la même allure quelle que soit la taille, et
+  **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé) ;
+- `mixSeeds(seed de la map, position)` sème les tabliers, l'anneau et le tracé
+  du chemin : mêmes positions, mêmes blocs ; autre trou, autre tracé.
+
+Le seed s'écrit (`Create → Map seed`, un nombre ou un mot), il est enregistré
+dans la map (`course.seed`, avec `course.size`) et sort avec
+`Export the map table` : `seed + size + holes` suffisent à rejouer la map à
+l'identique. Aucun `Math.random` dans `src/core/gen.js`,
+`src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
+lit les sources et le vérifie. (Le jeu garde son hasard : dispersion de la
+balle au départ, vent, sons. Ce n'est pas de la génération.)
+
+La zone sort de terre **sans trou** : `src/game/generator.js` pose les
+rectangles (900 blocs et 60 appels par tick), enregistre la map (`gen-N`, zéro
+trou), puis téléporte le joueur au milieu — pas avant, il n'y aurait pas de sol.
+
+**Et le sol est vérifié avant l'arrivée.** Une écriture perdue (chunk refusé,
+rectangle avalé par le moteur) laisserait un trou dans la map, et le joueur
+tomberait à travers. La génération relit donc ses colonnes après la pose :
+
+```
+passe 1   une colonne sur quatre (stride 2)   ─► rapide
+          si une colonne est vide : on la repose,
+          et ses huit voisines sont relues dans le MÊME tick
+passe 2   toutes les colonnes (stride 1)      ─► la garantie
+          tout ce qui manque encore est reposé
+fin       seulement là on téléporte
+```
+
+Le contrôle lit `heightAt(plan, x, z)` et attend `GEN.blocks.fairway` ; un chunk
+non chargé est demandé (`loader.ensure`) et la colonne repassera. Le chat
+annonce `ground checked: N columns · nothing missing` (ou `· M blocks
+replaced`), et `GEN.budget.verifyPerTick` (900) règle le nombre de colonnes
+relues par tick.
+
+## 9 bis 2. Les marques du parcours
+
+C'est le joueur qui décide où la map commence et où elle finit, et ces marques
+**ne touchent pas au relief** : on lit le bloc de surface de chaque colonne et
+on l'échange (`src/game/paint.js`).
+
+```
+Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius), semé par
+                  (seed de la map, position) · puis le bloc du dessous → "Block of Gold"
+Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
+                  puis grand disque d'herbe (finishRadius)
+                  puis green d'herbe de jungle (greenRadius)
+                  puis la surface du centre → "Finish Block"
+Add the hole   ─► store.addHole(tee, hole, par) — la map devient jouable
+```
+
+Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
+la bande qui les relie : l'allure sort de `pathStyle(mixSeeds(seed, départ,
+trou))`, parmi trois — `straight`, `curve` (un arc qui bombe d'un côté) et `s`
+(une sinusoïde). Même map + mêmes positions = même tracé, dans un sens comme
+dans l'autre (le seed est toujours calculé (départ, trou) dans cet ordre). La bande fait
+`2 × pathHalfWidth + 1` blocs de large, part du tablier du départ et s'arrête
+`greenRadius + 1` blocs avant le centre du green, pour rejoindre l'anneau
+d'herbe sans recouvrir le green. Le chemin est enqueue **avant** les disques de
+la fin, donc il ne peut pas les recouvrir ; s'il est dessiné au moment du
+départ, il passe avant le bloc d'or.
+
+Les opérations sont jouées dans l'ordre (un tablier d'abord, la marque ensuite,
+sinon elle serait recouverte), 150 colonnes par tick (`GEN.budget.paintPerTick`),
+en sautant la végétation au-dessus de la surface peinte, et uniquement dans des
+chunks chargés. Deux marques qui se suivent sont mises à la queue leu leu : on
+peut marquer le départ puis le trou sans attendre.
+
+Elles s'appliquent à **toutes** les maps marquées en jeu (pas au parcours
+principal, qui vient de `src/config.js` : `editingCourse` ne retombe jamais
+dessus, sinon un `Mark the tee` peindrait un bloc d'or sur un trou construit
+exprès).
+
+### Chunks : demander, attendre, écrire
+
+Bloxd ne garde que les chunks proches d'un joueur, et une zone générée est à
+60 000 blocs de tout le monde. Écrire dans un chunk non chargé **ne fait rien et
+ne lève rien** : la zone arriverait vide, et le joueur tomberait dedans.
+
+```
+api.getBlock(x, y, z)            ─► demande le chunk (n'importe quel bloc du chunk)
+                                     … le chunk est là au tick suivant
+api.isBlockInLoadedChunk(x,y,z)  ─► est-il chargé, maintenant ?
+```
+
+`src/game/chunks.js` emballe les deux : `createLoader().ensure(x, y, z)` demande
+le chunk puis répond `true` quand on peut écrire. La génération s'en sert **deux
+fois** : une phase de chargement au début (les chunks de la zone, huit par tick),
+puis un garde-fou par rectangle (on s'arrête au premier rect dont le chunk n'est
+pas prêt, l'ordre des lignes est conservé). `finish()` attend aussi le chunk du
+départ avant de vérifier le bloc et de téléporter ; `spawnBall` attend le chunk
+du trou avant de chercher de l'air. Sans ça, `getBlock` répond `"Unloaded"`, qui
+n'est pas `"Air"`, et la balle refuserait de naître.
+
+## 9 ter. Le Shop
+
+Aucune commande : le joueur clique des articles de shop. Un article sans `cost`
+est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité).
+
+```
+Play       play.hole.N (un par trou du parcours principal), play.practice,
+           play.map (liste des maps), play.again, play.stop
+Create     create.seed (chiffres seulement) → create.zone (taille)
+           → create.tee, create.hole (liste des maps) → create.add (nombre de
+           coups) · outils : create.select, create.undo, create.remove,
+           create.autopar (liste des maps), create.dump, create.reload
+```
+
+Deux catégories, et pas une de plus : **Play** et **Create** (`You can build
+your own courses here.`). Le **Clubhouse** et le **Tuning** ont été retirés du
+Shop ; leurs gestes restent au propriétaire par la console (`/gr status`,
+`/gr clubs`, `/gr wind`, `/gr set`…).
+
+Create se lit de haut en bas comme une recette : **le seed d'abord** (c'est lui
+qui définit le terrain), puis **Generate a zone** (on choisit la taille, on
+appuie, on est téléporté), puis les deux marques marchées et le nombre de coups.
+Il n'y a **pas de bouton « New map »** — générer une zone crée la map (`gen-N`)
+et l'installe comme map éditée — et plus de bouton d'info « Editing … » : le
+premier bouton est le seed.
+
+**Une saisie par bouton, un bouton pour valider.** Tout article qui a besoin
+d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
+
+- la liste des maps est posée sur **chaque** bouton de Create qui agit sur une
+  map (voir ci-dessus), avec `initialValue` = la map éditée : l'article dit donc
+  toujours sur quelle map il va agir, et un clic suffit (plus besoin de passer
+  par « Edit a map » avant chaque marque) ;
+- `create.seed` est un champ **nombre** (`type: "number"`, chiffres seulement :
+  `actions.setSeed` refuse les lettres), `create.add` aussi (le nombre de coups
+  se tape, borné à 1 → 20), `create.zone` garde sa liste de tailles ;
+- **jamais `autoSubmit`** : dérouler une liste ne doit pas déclencher l'action,
+  sinon on ne peut plus choisir sans agir — et comme `refresh()` réécrit les
+  articles du joueur après chaque clic, un `autoSubmit` pouvait rejouer un clic
+  tout seul. On choisit, **puis** on appuie sur le bouton de l'article ;
+- un article qui ne peut rien faire est `canBuy: false` (aucune map, par pas
+  encore marqué) au lieu d'échouer en silence après le clic.
+
+`shop.targetMap(joueur, saisie)` traduit le libellé de la liste (`id · nom`) en
+map éditée via `actions.focusCourse` (silencieux : le bouton affichait déjà la
+map). Une map disparue entre deux ouvertures du Shop donne un message clair,
+pas une exception.
+
+Deux niveaux : `createShopItem` (global, construit une fois au premier tick) et
+`createShopItemForPlayer` (par joueur). Tout ce qui dépend du joueur — sa
+partie, sa map en cours d'édition, le vent, la valeur d'un réglage — est réécrit
+**pour lui** à l'arrivée et à chaque `onPlayerToggledShopMenu`. Les boutons de
+construction et de réglage sont `hidden` pour les non-propriétaires : le Shop ne
+montre pas ce que le joueur ne peut pas faire.
+
+Les `image` des articles sont des noms de **blocs et d'items** de Bloxd
+(`BLOCK_NAMES.txt`, `ITEM_NAMES.txt`), jamais des icônes : une seule famille
+d'images dans tout le Shop, et `tests/shop.test.js` vérifie que chaque nom
+existe (une faute de frappe donnerait une case vide).
+
+`src/game/actions.js` contient une fonction par geste ; `shop.onBought` traduit
+`(clé d'article, saisie)` en appel. La console `/gr` du propriétaire appelle les
+mêmes fonctions, donc les tests couvrent les deux chemins.
+
+## 10. Tests
+
+- `tests/gen.test.js` (10 cas) : la zone sans monde Bloxd — même seed = mêmes
+  collines, même seed = même endroit (`spotForSeed`), `planForSeed` stable,
+  `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre),
+  `mixSeeds` sensible à chaque argument, et **aucun `Math.random`** dans les
+  quatre fichiers de génération (test sur les sources).
+- `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
+  `scheduler.test.js` : logique pure, sans `api`.
+- `tests/shop.test.js` (15 cas) : charge le bundle, vérifie que le Shop a ses
+  **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
+  en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
+  **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
+  pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans
+  la liste déroulante et se joue, qu'un non-propriétaire ne voit pas les
+  boutons de construction, que les réglages se font par la console (`/gr set`)
+  et plus dans le Shop, et qu'une zone générée n'écrit **que** dans des
+  chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
+  moteur : le test exige zéro écriture perdue), et que chaque `image` du Shop
+  est un vrai nom de bloc ou d'item. Trois cas couvrent les **saisies** : chaque
+  bouton qui agit sur une map porte sa liste avec l'`initialValue` dedans (et
+  aucun article n'a d'`autoSubmit`), deux cas couvrent les **seeds** (le même
+  seed + les mêmes positions donnent exactement les mêmes blocs, alors que
+  `Math.random` change entre les deux mondes ; un autre seed donne un autre
+  terrain ; le bouton *Map seed* n'accepte que des chiffres et refuse le vide ;
+  la table exportée porte `seed` et `size`, et le bouton propose le seed
+  suivant). Un cas vérifie le **contrôle de complétude** : le banc d'essai
+  « perd » les 60 premiers rectangles (`rectsToDrop`), et le test exige qu'il
+  ne reste **aucune** colonne sans sol dans toute la zone. D'autres vérifient
+  le Shop lui-même : deux catégories (plus de Clubhouse ni de Tuning), le seed
+  en premier bouton, plus de bouton d'info ni de « New map », et le nombre de
+  coups tapé au clavier au lieu d'une liste.
+  un clic sur « Mark the tee » marque la map
+  choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
+  message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
+  génère rien et désactive les boutons qui demandent une map.
+- `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
+  `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
+  est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
+  **n'écrit aucun bloc**, joue un trou complet (construction en
+  marchant → départ sur la plaque → charge → coup → trou → fin), une frappe sur
+  la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
+  dans l'air, qu'un coup ne téléporte **jamais** le joueur, que la fin de
+  parcours pose une flèche HUD vers le tee suivant (effacée au départ suivant),
+  qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
+  interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
+  que les clubs sont distribués **renommés** (`customDisplayName`), que le vent
+  ne pousse qu'en l'air et que ses particules sont blanches, qu'une zone
+  procédurale est posée loin (fairway et végétation seulement, sans trou), que
+  `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
+  l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté
+  devient jouable, et qu'aucune erreur interne n'est journalisée. C'est le test qui
+  attrape les erreurs d'API.
+- `tests/gen.test.js` : le plan procédural (même seed → même zone, fairway
+  partout avec sa végétation, relief dans les bornes et sans falaise —
+  ≤ 1 bloc entre deux colonnes voisines —, rectangles qui couvrent chaque ligne
+  avec l'épaisseur, flux complet, disques organiques dans leurs bornes) et le
+  chemin (les trois allures sortent, la droite ne dévie pas, l'arc et le S
+  bombent, la bande s'arrête avant le green, deux marques trop proches = pas de
+  chemin).
+
+Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
+`setVelocity` sur un mob, la friction réelle, la portée réelle du clic, le rendu
+réel du Shop. D'où la console du propriétaire (`/gr set`), décrite dans le
+README.
+
+## 11. Limites connues
+
+- **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
+  spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
+- **Le vent est global et sans relief** : un seul état pour le monde, et la
+  hauteur est mesurée depuis la dernière position de repos de la balle, pas
+  depuis le sol réel sous elle (lire le sol coûterait un `getBlock` de plus par
+  tick et mentirait sur un chunk non chargé).
+- **Les particules sont visibles par tous** (`playParticleEffect` sans
+  `clientPredictedBy`) : autour d'un joueur en course, tout le monde voit le
+  vent qui le traverse, ce qui est le but — c'est un signe commun.
+- **Les clubs sont des items Bloxd** : `getHeldItem` répond `{name, amount}` et
+  le mapping est un simple nom → club. Si un monde retire ces items,
+  `/gr clubs give` les rend (`giveItem`, `findItem`) ; sans `findItem`,
+  l'attribution automatique au join est désactivée pour ne pas dupliquer.
+- **Frapper la balle d'un autre joueur** suppose qu'elle soit la plus proche
+  dans le rayon de frappe : on ne charge que depuis sa propre balle.
+- **Une seule balle possible : blanche.** Tous les joueurs partagent le même
+  mob ; l'identité passe par le nametag (`nameTagInfo`) et la flèche au sol
+  (`groundArrowPath`), tous deux propres à chaque joueur.
+- **`getBlock` sur un chunk non chargé répond `"Unloaded"`** (et non `"Air"`) :
+  tout ce qui lit des blocs doit demander le chunk d'abord. C'est fait pour le
+  spawn de la balle, le téléport de départ et la génération ; le reste lit le
+  terrain autour d'un joueur, donc dans des chunks chargés.
+- **Un chunk demandé peut ne jamais arriver** : la génération compte les ticks
+  sans écrire et abandonne proprement au bout de 400 (message clair, aucun
+  téléport, aucun parcours enregistré).
+- **Pas de sauvegarde de partie en cours** : quitter le lobby abandonne la
+  partie (la balle est supprimée).
+- **`protectBlocks` protège tout le monde sauf le propriétaire** : un
+  constructeur non propriétaire doit passer par
+  `/gr set protectBlocks false`.
+- **512 000 caractères** de World Code : le bundle actuel fait ~109 000.

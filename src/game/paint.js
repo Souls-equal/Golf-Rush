@@ -1,0 +1,277 @@
+/* Peindre la surface : les marques du parcours.
+ *
+ * Un joueur marque son départ et son trou sur une zone déjà construite. Ces
+ * marques ne touchent JAMAIS au relief : on lit le bloc de surface de chaque
+ * colonne et on l'échange. Rien n'est ajouté, rien n'est creusé, rien n'est
+ * rehaussé — c'est la règle, et elle vaut pour toutes les maps.
+ *
+ *   Mark the tee   → un `Block of Gold` sous le joueur, puis un tablier
+ *                    d'herbe normale de forme organique autour ;
+ *   Mark the hole  → un `Finish Block`, un grand tablier d'herbe normale, et
+ *                    dedans un green plus petit en herbe de jungle ;
+ *   les deux      → une bande qui relie le départ au green (droite, courbe ou
+ *                    en S, tirée au sort) : c'est le parcours.
+ *
+ * Comme pour la génération, tout est découpé en paquets : `paintPerTick`
+ * COLONNES par tick (`GEN.budget`), et une colonne n'est peinte que si son
+ * chunk est chargé — sinon l'écriture serait perdue sans erreur.
+ */
+
+import { GEN } from "../config.js";
+import { discCells } from "../core/gen.js";
+import { afterTicks } from "../utils/scheduler.js";
+import { text } from "../utils/text.js";
+import * as chunks from "./chunks.js";
+import * as hud from "./hud.js";
+
+/* La végétation du fairway n'est pas du terrain : elle est retirée au-dessus
+ * d'une marque, sinon le bloc d'or ou le trou serait enterré. */
+const PLANTS = [GEN.blocks.vegetation];
+const UNPAINTABLE = ["Air", "Unloaded", "Water", "Flowing Water", "Lava", "Flowing Lava"];
+const MAX_STALL_TICKS = 300;
+
+let job = null;
+
+function report(error) {
+  try {
+    api.log("[Golf Rush] paint: " + (error && error.message ? error.message : error));
+  } catch (_) {}
+}
+
+export function isRunning() {
+  return !!job;
+}
+
+function blockAt(x, y, z) {
+  try {
+    return api.getBlock(Math.floor(x), Math.floor(y), Math.floor(z));
+  } catch (_) {
+    return null;
+  }
+}
+
+function setBlock(x, y, z, name) {
+  try {
+    api.setBlock(Math.floor(x), Math.floor(y), Math.floor(z), name);
+    return true;
+  } catch (error) {
+    report(error);
+    return false;
+  }
+}
+
+/**
+ * Le bloc de surface d'une colonne : le premier bloc solide sous le ciel,
+ * en ignorant la végétation (elle sera retirée).
+ *
+ * @returns {{ready:boolean, y?:number|null}}
+ */
+function surfaceAt(x, z, centreY) {
+  const top = Math.round(centreY) + Math.max(1, Number(GEN.hills.amplitude) || 1) + 3;
+  const bottom = Math.round(centreY) - 8;
+  for (let y = top; y >= bottom; y--) {
+    const name = blockAt(x, y, z);
+    if (name === "Unloaded" || name === null) return { ready: false };
+    if (name === "Air") continue;
+    if (PLANTS.indexOf(name) >= 0) continue;
+    if (UNPAINTABLE.indexOf(name) >= 0) return { ready: true, y: null };
+    return { ready: true, y };
+  }
+  return { ready: true, y: null };
+}
+
+/** Peint une colonne (surface lue, végétation au-dessus retirée). */
+function paintCell(x, z, centreY, block) {
+  const found = surfaceAt(x, z, centreY);
+  if (!found.ready) return "retry";
+  if (found.y === undefined || found.y === null) return "skip";
+  /* La plante au-dessus de la surface est retirée : le bloc doit se voir. */
+  for (let y = found.y + 1; y <= found.y + 3; y++) {
+    const name = blockAt(x, y, z);
+    if (name === "Unloaded") return "retry";
+    if (PLANTS.indexOf(name) < 0) break;
+    setBlock(x, y, z, "Air");
+  }
+  setBlock(x, found.y, z, block);
+  return "painted";
+}
+
+function normalize(operations) {
+  const list = [];
+  for (let i = 0; i < operations.length; i++) {
+    const op = operations[i];
+    if (op.kind === "disc") {
+      list.push({
+        kind: "disc",
+        cells: discCells(op.x, op.z, op.radius, op.wobble, op.seed),
+        retry: [],
+        index: 0,
+        block: op.block,
+        centreY: op.centreY,
+      });
+    } else if (op.kind === "cells") {
+      /* Une bande déjà calculée (le chemin du départ au green). */
+      list.push({
+        kind: "disc",
+        cells: Array.isArray(op.cells) ? op.cells : [],
+        retry: [],
+        index: 0,
+        block: op.block,
+        centreY: op.centreY,
+      });
+    } else if (op.kind === "marker") {
+      list.push({ kind: "marker", x: Math.floor(op.x), y: Math.floor(op.y), z: Math.floor(op.z), block: op.block });
+    }
+  }
+  return list;
+}
+
+/**
+ * Ajoute une marque à peindre. Les opérations d'une même marque sont jouées
+ * DANS L'ORDRE (un tablier d'abord, la marque ensuite, sinon elle serait
+ * recouverte) et deux marques qui se suivent sont mises à la queue leu leu :
+ * on peut marquer le départ puis le trou sans attendre.
+ *
+ * @param {Array<object>} operations
+ * @param {{playerId?:string, label?:string}} [options]
+ */
+export function enqueue(operations, options) {
+  if (!Array.isArray(operations) || !operations.length) return { ok: false, reason: "nothing to paint" };
+
+  const label = (options && options.label) || "Mark";
+  const playerId = (options && options.playerId) || null;
+  const ops = normalize(operations);
+  for (let i = 0; i < ops.length; i++) {
+    ops[i].label = label;
+    ops[i].playerId = playerId;
+  }
+
+  if (!job) {
+    job = {
+      ops: [],
+      index: 0,
+      loader: chunks.createLoader(),
+      painted: 0,
+      stalls: 0,
+      /* Un compteur par marque : chacun reçoit son message à la fin. */
+      counts: [],
+    };
+  }
+  for (let i = 0; i < ops.length; i++) job.ops.push(ops[i]);
+  schedule();
+  return { ok: true };
+}
+
+function schedule() {
+  afterTicks(step, 1);
+}
+
+function countFor(label, playerId) {
+  for (let i = 0; i < job.counts.length; i++) {
+    const entry = job.counts[i];
+    if (entry.label === label && entry.playerId === playerId) return entry;
+  }
+  const created = { label, playerId, count: 0 };
+  job.counts.push(created);
+  return created;
+}
+
+function finish() {
+  const current = job;
+  job = null;
+  if (!current) return;
+  for (let i = 0; i < current.counts.length; i++) {
+    const entry = current.counts[i];
+    if (!entry.playerId || entry.count <= 0) continue;
+    hud.info(entry.playerId, [
+      text(entry.label + " painted ", hud.COLOURS.info),
+      text(String(entry.count), hud.COLOURS.stroke),
+      text(" surface block(s) — the relief was not touched.", hud.COLOURS.info),
+    ]);
+  }
+}
+
+function step() {
+  if (!job) return;
+  const perTick = Math.max(1, Math.round(Number(GEN.budget && GEN.budget.paintPerTick) || 150));
+  job.loader.beginTick();
+
+  let painted = 0;
+  while (job.index < job.ops.length && painted < perTick) {
+    const op = job.ops[job.index];
+
+    if (op.kind === "marker") {
+      if (!job.loader.ensure(op.x, op.y, op.z)) break;
+      for (let y = op.y + 1; y <= op.y + 3; y++) {
+        const name = blockAt(op.x, y, op.z);
+        if (PLANTS.indexOf(name) < 0) break;
+        setBlock(op.x, y, op.z, "Air");
+      }
+      setBlock(op.x, op.y, op.z, op.block);
+      job.painted++;
+      painted++;
+      countFor(op.label, op.playerId).count++;
+      job.index++;
+      continue;
+    }
+
+    while (op.index < op.cells.length && painted < perTick) {
+      const cell = op.cells[op.index];
+      op.index++;
+      if (!job.loader.ensure(cell[0], op.centreY, cell[1])) {
+        /* Chunk pas encore chargé : la colonne repasse au tour suivant. */
+        op.retry.push(cell);
+        continue;
+      }
+      const result = paintCell(cell[0], cell[1], op.centreY, op.block);
+      if (result === "retry") op.retry.push(cell);
+      else if (result === "painted") {
+        job.painted++;
+        painted++;
+        countFor(op.label, op.playerId).count++;
+      }
+    }
+
+    if (op.index < op.cells.length) break;
+
+    if (op.retry.length) {
+      /* Une deuxième passe, au tick suivant. */
+      op.cells = op.retry;
+      op.retry = [];
+      op.index = 0;
+      break;
+    }
+
+    job.index++;
+  }
+
+  if (painted === 0) {
+    job.stalls++;
+    if (job.stalls > MAX_STALL_TICKS) {
+      const current = job;
+      job = null;
+      if (current.counts.length) {
+        for (let i = 0; i < current.counts.length; i++) {
+          if (!current.counts[i].playerId) continue;
+          hud.plainError(current.counts[i].playerId, [
+            text("The world refused to load the chunks of this mark — nothing was painted.", hud.COLOURS.bad),
+          ]);
+        }
+      }
+      return;
+    }
+  } else {
+    job.stalls = 0;
+  }
+
+  if (job.index >= job.ops.length) {
+    finish();
+    return;
+  }
+  schedule();
+}
+
+/** Remise à zéro (tests). */
+export function reset() {
+  job = null;
+}

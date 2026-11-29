@@ -1,0 +1,54 @@
+name: World Code build and verify
+
+# `world-code/worldCode.js` est généré depuis `src/`.
+#   - pull request : on vérifie qu'il est à jour et que les tests passent ;
+#   - push sur main : on le régénère et on le commite.
+# Ne modifie jamais `world-code/worldCode.js` à la main : il est écrasé.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Regenerate World Code (push on main)
+        if: github.event_name == 'push'
+        run: npm run build
+
+      - name: Commit generated World Code when it changed
+        if: github.event_name == 'push'
+        run: |
+          git add world-code/worldCode.js
+          if git diff --cached --quiet; then
+            echo "world-code/ already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync compact World Code from src"
+          git push
+
+      - name: Verify generated output on pull requests
+        if: github.event_name == 'pull_request'
+        run: npm run check
+
+      - name: Unit and end-to-end tests
+        run: npm test

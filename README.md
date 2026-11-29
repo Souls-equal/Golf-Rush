@@ -1,0 +1,428 @@
+# Golf Rush — un jeu de golf pour Bloxd.io
+
+Course en temps réel : tout le monde part en même temps, chacun a **sa balle**,
+et il faut finir **le plus vite possible avec le moins de coups possible**. On
+peut frapper la balle d'un adversaire. Le terrain compte : le sable freine, la
+glace glisse, le slime renvoie, l'eau coûte un coup.
+
+Une balle est un mob `NPC` sans IA, coiffé d'un bloc de **laine blanche** et
+doté d'un corps physique : c'est la seule chose dans Bloxd qui roule, rebondit
+et s'arrête toute seule. La balle ne change **jamais** de couleur : les joueurs
+se reconnaissent à leur **nametag** (nom, trou, coups, bordure colorée) et à la
+**flèche au sol** qui pointe vers leur balle, dans leur couleur.
+
+Le code **n'écrit aucun bloc**, nulle part : ni pour jouer, ni pour le tutoriel.
+Le parcours est celui que tu construis. Tout le texte vu en jeu est en anglais.
+
+**Le parcours livré fait 14 trous** (par 63), déjà dans `src/config.js` : marche
+sur le bloc de départ du trou 1 et la course commence.
+
+---
+
+## Installer dans Bloxd
+
+1. Ouvre le **World Code** (`F8` par défaut) dans ton monde.
+2. Colle l'intégralité de [`world-code/worldCode.js`](world-code/worldCode.js).
+3. Sauvegarde, entre dans le monde et **ouvre le Shop** : tout se joue là.
+4. Pour tester tout de suite **sans rien construire** : `Play → Practice here`.
+   Une balle apparaît à côté de toi, une flèche la pointe, et rien n'est
+   construit : la pratique utilise le sol que tu as sous les pieds.
+
+> Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
+> à la main : `npm run build` l'écrase.
+
+---
+
+## Le Shop : toute l'interface
+
+Plus une commande à taper. Le Shop du monde tient en **deux catégories**, et
+chaque case est un **bouton** (aucun prix, rien n'est débité) :
+
+| Catégorie | Boutons |
+| --- | --- |
+| **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) · puis les outils : **Edit a map**, **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+
+Les images des articles sont **uniquement des blocs et des items de Bloxd**
+(`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
+jouer, `Compass` pour choisir, `Book` pour lire, `Iron Hoe`/`Iron Hammer` pour
+les clubs, `Wrench` pour retirer, `Bedrock` pour supprimer, `Block of Gold` et
+`Finish Block` pour les marques, `Stick` pour le seed). Une seule famille
+d'images dans tout le Shop — jamais
+d'icône Font Awesome, jamais d'icône d'effet — et un test vérifie que chaque nom
+existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
+
+**Chaque bouton porte sa propre saisie, et se valide avec son propre bouton.**
+La liste des maps est posée sur *tous* les boutons de Create qui agissent sur une
+map (**Edit a map**, **Mark the tee**, **Mark the hole**, **Remove the last
+hole**, **Delete a map**, **Recompute the pars**) : la map affichée est celle que
+le bouton va utiliser (`initialValue`), donc plus de sélection invisible à
+deviner. Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche
+jamais l'action, on choisit **puis** on appuie sur le bouton de l'article
+(`buyButtonText` : *Generate*, *Create*, *Select*, *Mark*, *Add*, *Remove*,
+*Delete*, *Recompute*, *Set*). Un bouton qui ne peut rien faire est désactivé
+(`canBuy: false`) au lieu de laisser tourner en rond.
+
+Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
+vent — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne peut pas
+afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
+qu'en partie ; les boutons de construction n'apparaissent qu'au propriétaire.
+
+> Il reste une **console cachée** pour le propriétaire (réparation en jeu,
+> `/gr reload`, `/gr dump`, `/gr status`). Elle n'affiche aucune aide et ne
+> répond pas aux joueurs : tout le reste est dans le Shop.
+
+---
+
+## Jouer
+
+| Geste | Effet |
+| --- | --- |
+| **Tenir un club** | obligatoire pour armer un coup : sans item de club en main, le clic ne charge rien |
+| **Être près de sa balle** | obligatoire aussi : on ne charge que debout à `hitRange` (5 blocs) de **sa** balle |
+| **Clic gauche maintenu** | charge la puissance (une barre se remplit au milieu de l'écran) |
+| **Relâcher** | frappe la balle la plus proche, dans la direction de la caméra, avec le club tenu |
+| Viser vers le haut / le bas | change la hauteur de l'arc (vers le bas = putt à plat) |
+| Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
+| Finir le parcours | une flèche d'écran pointe vers le tee du parcours suivant |
+
+## Les clubs
+
+Un club est un **item Bloxd tenu en main** : c'est lui qui décide de la
+puissance, de l'arc et de la précision du coup.
+
+| Club | Item à tenir | Comportement |
+| --- | --- | --- |
+| **Putter** | `Iron Hoe` | court, très plat, **aucune dispersion** : la balle roule |
+| **Iron** | `Iron Hammer` | l'équilibre : bonne distance, visée serrée |
+| **Driver** | `Homing Beacon` | 120 % de puissance, arc large, **5° de dispersion** |
+| **Wedge** | `Wrench` | arc très haut, courte distance, retombe vite |
+
+```
+/gr clubs            ← la liste, l'item et ce que fait chaque club
+/gr clubs give       ← reçoit les clubs manquants
+/gr clubs rename     ← remplace les items nus déjà possédés
+```
+
+(Le Clubhouse n'est plus dans le Shop : ces gestes restent au propriétaire, par
+la console.)
+
+Les items distribués sont **renommés** : `giveItem(joueur, item, 1, attributes)`
+avec `attributes = { customDisplayName: "Putter", customDescription: "…" }`.
+Sans ça, l'inventaire affiche « Iron Hoe » et le joueur ne sait pas qu'il tient
+un club. `Rename my clubs` retire l'item nu (`removeItemName`) et redonne la
+version nommée, pour les inventaires remplis avant cette version.
+
+Les quatre clubs sont aussi **donnés automatiquement** à l'arrivée (20 ticks
+après le join) s'ils manquent dans l'inventaire — via `api.findItem`, pour ne
+pas empiler les doublons à chaque reconnexion.
+
+Deux règles, vérifiées côté code :
+
+1. **pas de club en main → pas de charge** (message d'aide, au plus une fois
+   toutes les 4 s pour ne pas noyer le chat) ;
+2. **pas près de sa balle → pas de charge** ; si le joueur s'éloigne pendant la
+   charge, le coup est annulé au relâchement et **aucun coup n'est compté**.
+
+Frapper la balle d'un adversaire reste possible, mais seulement depuis sa
+propre balle : c'est la balle la plus proche dans le rayon de frappe qui prend
+le coup (et le score va à son propriétaire).
+
+## Le vent
+
+Un seul vent pour tout le monde (c'est une course : le même temps pour tous).
+Il tourne toutes les 45 s, s'annonce en clair, et **pousse la balle en l'air** —
+d'autant plus qu'elle est haute : au sol, aucune poussée ; à 16 blocs, la
+poussée maximale. Un wedge (arc très haut) est donc bien plus sensible qu'un
+putter qui roule.
+
+```
+/gr wind              ← direction (boussole), vitesse, état
+/gr wind gust         ← tourne le vent tout de suite
+/gr wind off / on     ← coupe le vent et ses particules, ou les remet
+```
+
+La seule indication **visible** est une volée de **particules blanches** autour
+de chaque joueur en course : elles naissent en amont et traversent l'espace du
+joueur dans le sens du vent (`playParticleEffect`, texture `drift`). Les réglages
+sont dans `WIND` (`src/config.js`) : `minSpeed`/`maxSpeed`, `changeMs`,
+`turnDeg`, `gain` (accélération), `fullHeight` et le bloc `particles`.
+
+**Aucun téléport après un coup** : se déplacer vite jusqu'à sa balle fait
+partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
+braquée sur la balle et `/gr status` donne la distance.
+
+Quand le parcours est fini, une **flèche d'écran** (`setDirectionArrow`, avec le
+nom du parcours suivant et la distance) pointe vers le départ où aller — celui
+du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
+
+---
+
+## Zones procédurales (`Create → Generate a zone`)
+
+Le bouton construit une zone **très loin** des parcours construits à la main,
+pour que deux parcours ne puissent jamais se superposer. La liste déroulante
+choisit la taille (`GEN.size`, 128 par défaut, 48 → 192) ; la zone ne se génère
+qu'en appuyant sur **Generate**.
+
+**Tout vient du seed.** Une map, c'est un **seed**, une **taille**, et les deux
+positions que le joueur marque (départ, trou). Rien n'est tiré au sort :
+
+- `spotForSeed(seed)` place la zone : X et Z dans ±100 000, Y entre 1 000 et
+  100 000 (`GEN.range`). Le même seed tombe **toujours** au même endroit ;
+- le relief est du bruit (`hash2D` + `smoothNoise`) semé par ce seed : mêmes
+  collines, colonne pour colonne ;
+- les tabliers, l'anneau du green et le tracé du chemin sont semés par
+  `mixSeeds(seed de la map, positions marquées)` : les mêmes marques aux mêmes
+  endroits redonnent exactement les mêmes blocs, et un autre trou donne un
+  autre tracé.
+
+Le seed s'écrit avec `Create → Map seed` (un nombre, ou un mot : « golf » donne
+toujours le même nombre) ; il est enregistré dans la map (`course.seed`) et
+sort avec `Export the map table`, donc une zone se rejoue à l'identique à partir
+de `seed + size + holes`. Aucun `Math.random` dans `src/core/gen.js`,
+`src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
+le vérifie (`tests/gen.test.js`).
+
+**Au départ, une zone n'est rien d'autre que des collines de fairway** :
+
+- **Des collines basiques** : `GEN.hills.waves` collines en travers de la zone,
+  0 → `GEN.hills.amplitude` blocs (4). Deux cases voisines ne diffèrent jamais
+  de plus d'un bloc : c'est un terrain qu'on marche, pas une falaise.
+- **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
+  (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
+  ni couloir, ni green : la forme du parcours vient après.
+- **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
+  900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
+- **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
+  génération **relit ses colonnes** — une sur quatre d'abord, puis **toutes** —
+  et repose immédiatement toute colonne vide, avec ses huit voisines. Une zone
+  n'est jamais laissée trouée : le chat annonce `ground checked: N columns ·
+  nothing missing` (ou `· M blocks replaced`). `GEN.budget.verifyPerTick`
+  (900) règle le nombre de colonnes relues par tick.
+- **Le joueur est téléporté au milieu de la zone à la fin**, pas pendant : il
+  n'y a pas de sol avant.
+- **Les chunks sont chargés avant d'être écrits** : une zone à 60 000 blocs du
+  joueur est dans des chunks que le moteur ne garde pas en mémoire. La
+  génération demande donc chaque chunk (`api.getBlock` dans le chunk), attend
+  qu'il soit là (`isBlockInLoadedChunk`), et ne pose un rectangle que dans un
+  chunk chargé — sinon l'écriture serait perdue **sans erreur**. Voir
+  `src/game/chunks.js`.
+
+La zone sort de terre **sans trou** (`gen-1`, `gen-2`, …) : c'est le joueur qui
+décide où elle commence et où elle finit, en marchant.
+
+### Le départ et la fin, marqués en marchant
+
+```
+Create → Mark the tee      ← là où on se tient : un Block of Gold sous les pieds,
+                             et un tablier d'herbe normale de forme organique autour
+Create → Mark the hole     ← là où on se tient : un Finish Block, un grand anneau
+                             d'herbe normale (r13), puis un green d'herbe de jungle (r6)
+Create → Add the hole      ← le trou est gardé, la map devient jouable
+```
+
+**Les deux cercles sont reliés par un chemin tracé à partir du seed** : ligne
+droite, arc qui bombe d'un côté, ou S qui serpente — la forme dépend uniquement
+du seed de la map et des deux positions choisies, donc deux trous ne se
+ressemblent jamais (et le même trou se retrace à l'identique). C'est une
+bande d'herbe normale de `2 × pathHalfWidth + 1` blocs de large (9 par défaut)
+qui part du tablier du départ et s'arrête juste avant le green, pour rejoindre
+l'anneau sans le recouvrir. Le tracé se fait au moment où la deuxième marque
+tombe (départ puis trou, ou trou puis départ — le même résultat dans les deux
+sens) et le style s'annonce en clair : « straight path », « curved path » ou
+« S-shaped path ».
+
+**Le relief ne bouge jamais** : marquer un départ ou un trou lit le bloc de
+surface de chaque colonne et l'**échange** — rien n'est ajouté, rien n'est
+creusé, rien n'est rehaussé (`src/game/paint.js`). Les disques sont organiques
+(rayon modulé par deux cosinus, semé par la position) et se peignent par paquets de 150 colonnes par
+tick (`GEN.budget.paintPerTick`), toujours dans des chunks chargés. Le
+`Block of Gold` et le `Finish Block` sont posés **en dernier**, après les
+tabliers, sinon ils seraient recouverts.
+
+Tout est réglable dans `GEN.pads` (rayons, `wobble`, `pathHalfWidth`) et
+`GEN.blocks` (`fairway`, `grass`, `green`, `path`, `tee`, `finish`).
+
+Bouton réservé au propriétaire (il écrit des milliers de blocs), une seule
+génération à la fois. Le plan est calculé par `src/core/gen.js` (pur, testé),
+posé par `src/game/generator.js`, et les marques par `src/game/paint.js`.
+
+---
+
+## Construire un parcours
+
+Une map est une liste de trous ; un trou est **deux blocs et un par** :
+
+| Champ | Sens |
+| --- | --- |
+| `tee` | le bloc **sur lequel le joueur se tient** au départ (comme les pads Concrete de Dungeon Break) |
+| `hole` | le bloc du trou : la case où la balle doit s'arrêter |
+| `par` | nombre de coups attendu |
+
+### En marchant, avec les boutons de Create (recommandé)
+
+```
+Create → Map seed 42              ← le numéro de la map (chiffres seulement)
+Create → Generate a zone, 48      ← crée la map ET t'y téléporte
+(se placer sur le bloc de départ)
+Create → Mark the tee             ← Block of Gold + tablier d'herbe
+(se placer sur le bloc du trou)
+Create → Mark the hole            ← Finish Block + anneau d'herbe + green
+Create → Add the hole, 3          ← le nombre de coups se tape
+```
+
+Pas de bouton « New map » : générer une zone **crée** la map (`gen-1`,
+`gen-2`, …) et y téléporte le joueur.
+
+Répète pour chaque trou, puis `Create → Export the map table` affiche la table
+prête à coller dans [`src/config.js`](src/config.js). Les maps sont aussi
+sauvegardées dans la base du lobby : elles survivent à un redémarrage même sans
+rebuild. Le bouton **Editing …** affiche en permanence la map choisie et l'état
+du brouillon (`Tee ✓ · Hole — · 3 holes`).
+
+Le **premier trou** d'une map sert de plaque de départ : monter sur son bloc
+lance la partie, sans commande (comme les pads de difficulté de Dungeon Break).
+Le parcours démarre alors tout seul pour le joueur qui passe dessus.
+
+### Où apparaît la balle
+
+Au départ de chaque trou, le joueur est téléporté au-dessus du bloc `tee`, puis
+la balle est posée **au hasard dans un cercle** autour de ce point
+(`ballSpawnRadius`, 3 blocs par défaut). Si la case tirée n'est pas de l'air —
+un mur, une marche, un buisson — le code **monte de 1 en Y** jusqu'à trouver de
+l'air (40 blocs au maximum, puis repli au centre du départ). La flèche au sol
+indique où elle est.
+
+### Recaculer les pars
+
+`Create → Recompute the pars` recalcule chaque par à partir de la distance réelle
+`tee → hole` et de la portée d'un coup plein (`shotEstimate`, 90 blocs) :
+
+```
+par = 2 + ceil(distance / shotEstimate), borné 3 → 7
+```
+
+Les 14 pars livrés viennent de ce calcul (42 blocs → par 3, 400 blocs → par 7).
+Une fois `maxSpeed` calibré en jeu, relance **Recompute the pars** puis **Export
+the map table** si tu veux figer la table dans `src/config.js`.
+
+### À la main
+
+```js
+export const COURSES = [
+  {
+    id: "meadow",
+    name: "Meadow Run",
+    holes: [
+      { tee: [12, 21, 8], hole: [46, 21, 30], par: 3 },
+      { tee: [48, 21, 34], hole: [90, 21, 12], par: 4 },
+    ],
+  },
+];
+```
+
+Le trou est détecté dans un rayon de `captureRadius` (1.8 bloc par défaut)
+autour du **centre** du bloc marqué, et seulement si la balle arrive à moins de
+`captureSpeed` (3.5 blocs/s) : une balle trop rapide passe par-dessus. C'est ce
+qui rend un putt dosé plus fort qu'un putt frappé.
+
+---
+
+## Le terrain
+
+Le bloc sous la balle est lu à chaque tick et change son comportement :
+
+| Bloc | Effet |
+| --- | --- |
+| `Grass`, `Dirt`, `Stone`, `Concrete…` | normal |
+| `Sand`, `Red Sand` | bunker : freinage supplémentaire (`sandDrag`) |
+| `Gravel`, `Snow` | léger freinage |
+| `Ice`, `Packed Ice`, `Blue Ice` | la vitesse se conserve (`iceGlide`) |
+| `Slime Block` | impulsion verticale (`bounceImpulse`) |
+| `Water`, `Lava` | pénalité : +1 coup, balle ramenée au dernier point sûr |
+
+Un bloc inconnu se comporte comme du gazon : une map exotique ne casse jamais.
+La table est dans `TERRAIN` (`src/config.js`).
+
+---
+
+## Régler le jeu sans rebuild
+
+Les constantes physiques sont des **points de départ**, pas des vérités : la
+façon dont un mob réagit à une impulsion dépend du moteur. D'où la boucle de
+réglage en jeu :
+
+```
+Play → Practice here                 ← une balle à côté de toi, rien n'est construit
+/gr set maxSpeed 38                  ← frappe plus fort
+/gr set chargeMs 1000                ← charge plus lente
+/gr set baseLoft 0.35                ← arc plus haut
+/gr settings                         ← « Now … · default … » pour chaque clé
+```
+
+La catégorie **Tuning** n'est plus dans le Shop : les réglages se font par la
+console du propriétaire (`/gr set`, `/gr settings`, `/gr defaults`, `/gr reset`),
+et sont écrits dans la base du lobby à chaque changement.
+
+| Clé | Rôle | Défaut |
+| --- | --- | --- |
+| `chargeMs` | durée de maintien pour 100 % | 850 |
+| `minPower` | puissance d'un clic sec | 0.12 |
+| `maxSpeed` | vitesse (blocs/s) à 100 % | 55 |
+| `baseLoft` | sinus de l'angle à l'horizontale | 0.30 |
+| `aimLoft` | influence de la visée verticale | 0.55 |
+| `hitRange` | portée du coup | 5 |
+| `restSpeed` / `restTicks` | seuil et durée d'arrêt | 0.6 / 8 |
+| `captureRadius` / `captureSpeed` | taille du trou / vitesse d'entrée | 1.8 / 3.5 |
+| `fallDepth` | chute = balle perdue | 25 |
+| `ballSpawnRadius` | rayon du cercle où apparaît la balle | 3 |
+| `shotEstimate` | portée d'un coup plein, pour les pars | 90 |
+| `sandDrag` / `iceGlide` / `bounceImpulse` | matériaux | 0.93 / 0.997 / 7 |
+| `penalty` | coups par pénalité | 1 |
+| `protectBlocks` | protège le parcours des joueurs | true |
+
+Les réglages sont stockés dans la base du lobby (`Create → Reload from the
+database` les relit). Ils reviennent aux valeurs de `src/config.js` par
+`/gr reset` (console du propriétaire).
+
+---
+
+## Développement
+
+```bash
+npm install
+npm run build     # src/ → world-code/worldCode.js
+npm run check     # vérifie que le bundle est à jour et que tout compile
+npm test          # tests unitaires + parties complètes sur le bundle réel
+npm run watch     # reconstruit à chaque sauvegarde
+```
+
+L'architecture et les limites vérifiées de l'API sont dans
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ; les règles de travail dans
+[`AGENT_RULES.md`](AGENT_RULES.md).
+
+---
+
+## Ce qui reste à vérifier en jeu
+
+Le code est testé de bout en bout contre une `api` simulée, mais trois choses
+ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
+
+1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par
+   `Play → Practice here`, puis `Create → Recompute the pars` ;
+2. **la friction du moteur** : si la balle s'arrête trop vite ou trop lentement,
+   ajuste `restSpeed`/`restTicks` puis les matériaux ;
+3. **`setClientOption(playerId, "groundArrowPath", …)`** : flèche au sol côté
+   client (documentée depuis mai 2026). Si ta version l'ignore, la balle reste
+   jouable mais il faut la chercher à la vue — `/gr status` donne sa
+   distance ;
+4. **le nametag riche** (`nameTagInfo` : contenu, sous-titre, bordure) : si un
+   champ est refusé, seule la décoration tombe, le nom reste.
+
+5. **les chunks** : `api.getBlock` déclenche bien le chargement, et le chunk est
+   prêt au tick suivant. Si une zone générée arrive vide, c'est là qu'il faut
+   regarder (`src/game/chunks.js`, réglage `retryTicks`).
+
+Signale ce qui se comporte mal : chaque bouton du Shop fait une chose précise,
+c'est facile à pointer.
