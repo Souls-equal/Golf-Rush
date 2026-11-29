@@ -1,14 +1,15 @@
 /* Le Shop : toute l'interface du joueur.
  *
- * Plus une commande à taper. Quatre catégories, et c'est tout :
+ * Plus une commande à taper. Deux catégories, et c'est tout :
  *
- *   Play       les 14 trous du parcours principal, la pratique sur place et
- *              les maps des joueurs (une liste déroulante) ;
- *   Create     générer une zone, créer une map en marchant (départ / trou /
- *              ajout), supprimer, recalculer les pars, exporter ;
- *   Clubhouse  l'état de sa partie, sa balle, les classements, les clubs, le
- *              vent, les règles ;
- *   Tuning     un bouton par réglage, avec sa valeur actuelle (propriétaire).
+ *   Play     les 14 trous du parcours principal, la pratique sur place et les
+ *            maps des joueurs (une liste déroulante) ;
+ *   Create   le seed, la génération d'une zone, le départ et le trou marqués en
+ *            marchant, puis les outils (supprimer, recalculer, exporter).
+ *
+ * Une map n'a pas de bouton « New map » : générer une zone CRÉE la map, et y
+ * téléporte le joueur. Le seed est le premier bouton de Create parce que c'est
+ * lui qui définit le terrain.
  *
  * Un article de shop est un bouton : `cost` n'est pas renseigné, donc rien
  * n'est débité, et `onPlayerBoughtShopItem` reçoit la clé de l'article. Ses
@@ -24,7 +25,7 @@
  *     Recompute) : plus de sélection invisible à deviner ni d'état caché qui
  *     laisse le joueur bloqué ;
  *   - `initialValue` reflète toujours la valeur courante (map éditée, taille de
- *     zone, par, réglage), donc l'article dit ce qu'il va faire ;
+ *     zone, seed, nombre de coups), donc l'article dit ce qu'il va faire ;
  *   - JAMAIS d'`autoSubmit` : dérouler la liste ne doit pas déclencher
  *     l'action, sinon on ne peut plus choisir sans agir (et le rafraîchissement
  *     de l'article pourrait rejouer un clic). On choisit, puis on appuie sur
@@ -38,7 +39,7 @@
  *
  *   laine blanche = la balle · herbe = terrain · beacon = jouer · boussole =
  *   choisir · livre = lire · hache = club · clé = régler · bedrock = supprimer
- *   · bâton = mesurer · boule de neige = vent.
+ *   · bâton = le seed.
  *
  * `tests/shop.test.js` vérifie que chaque image existe vraiment dans ces listes.
  */
@@ -50,16 +51,14 @@ import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
-import * as wind from "./wind.js";
 
 export const PLAY = "golf.play";
 export const CREATE = "golf.create";
-export const CLUB = "golf.club";
-export const TUNE = "golf.tune";
 
 const MAIN_ID = "main";
 const SIZES = [48, 64, 96, 128, 192];
-const PARS = [1, 2, 3, 4, 5, 6, 7];
+/* Le nombre de coups d'un trou se tape au clavier : on borne quand même. */
+const MAX_SHOTS = 20;
 
 let built = false;
 let holeItems = 0;
@@ -215,15 +214,11 @@ export function boot() {
   if (typeof api.createShopItem !== "function") return;
 
   category(PLAY, "Play", "The 14 holes, practice where you stand, or a player's map.", 400);
-  category(CREATE, "Create", "Generate a zone or build a hole by walking.", 300);
-  category(CLUB, "Clubhouse", "Your round, the leaderboard, your clubs and the wind.", 200);
-  category(TUNE, "Tuning", "One button per setting: the value is shown, tap to change it.", 100);
+  category(CREATE, "Create", "You can build your own courses here.", 300);
 
   buildHoles();
   buildPlay();
   buildCreate();
-  buildClub();
-  buildTuning();
 }
 
 function buildHoles() {
@@ -302,42 +297,31 @@ function buildPlay() {
  * @param {object|null} editing la map éditée (pour rédiger la description)
  * @param {object|null} draft le brouillon du joueur (tee / trou en attente)
  */
-function createItems(list, currentId, editing, draft, seed) {
+function createItems(list, currentId, draft, seed) {
   const maps = mapInput(list, currentId);
   const none = list.length === 0;
   const ready = Boolean(draft && draft.tee && draft.hole);
-  const editingText = editing ? "Now editing " + editing.id + "." : "Choose the map to work on.";
   return {
-    "create.zone": {
-      image: "Overgrown Grass Block",
-      title: "Generate a zone",
-      description:
-        "Seed " + seed + ": basic hills of fairway, always the same ones. Pick a size, then press Generate.",
-      buy: "Generate",
-      priority: 900,
-      userInput: numberInput(SIZES, GEN.size),
-    },
     "create.seed": {
       image: "Stick",
       title: "Map seed",
-      description:
-        "Now " + seed + ". Type a number or a word, then press Set: the same seed always rebuilds the same hills at the same place.",
+      description: "The map number.",
       buy: "Set",
-      priority: 890,
-      userInput: { type: "text", placeholderText: "seed or word", initialValue: String(seed) },
+      priority: 900,
+      userInput: { type: "number", placeholderText: "seed", initialValue: String(seed) },
     },
-    "create.new": {
-      image: "Book",
-      title: "New map",
-      description: "Type a name, then press Create. You mark the tee and the hole by walking.",
-      buy: "Create",
-      priority: 800,
-      userInput: { type: "text", placeholderText: "map name", wordCharsOnly: true },
+    "create.zone": {
+      image: "Overgrown Grass Block",
+      title: "Generate a zone",
+      description: "You are teleported into a zone of the chosen size: build your course there.",
+      buy: "Generate",
+      priority: 890,
+      userInput: numberInput(SIZES, GEN.size),
     },
     "create.select": {
       image: "Compass",
       title: "Edit a map",
-      description: editingText + " Every map you can edit is in the list.",
+      description: "Select the map to edit.",
       buy: "Select",
       priority: 700,
       canBuy: !none,
@@ -346,8 +330,7 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.tee": {
       image: "Block of Gold",
       title: "Mark the tee",
-      description:
-        "Stand where the hole starts, pick the map, then press Mark: Block of Gold under you, a grass apron around. Seed + spot decide the exact shape.",
+      description: "Select the tee spot.",
       buy: "Mark",
       priority: 620,
       canBuy: !none,
@@ -356,8 +339,7 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.hole": {
       image: "Finish Block",
       title: "Mark the hole",
-      description:
-        "Stand where the hole ends, pick the map, then press Mark: Finish Block, a grass ring, a green and the path from the tee. Seed + both spots decide the shape.",
+      description: "Select the hole spot.",
       buy: "Mark",
       priority: 610,
       canBuy: !none,
@@ -366,13 +348,11 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.add": {
       image: "Iron Hammer",
       title: "Add the hole",
-      description: ready
-        ? "The tee and the finish are ready. Pick the par, then press Add."
-        : "Mark the tee and the hole first. Pick the par, then press Add.",
+      description: "How many shots to finish this hole?",
       buy: "Add",
       priority: 600,
       canBuy: ready,
-      userInput: numberInput(PARS, 3),
+      userInput: { type: "number", placeholderText: "shots", initialValue: "3" },
     },
     "create.undo": {
       image: "Wrench",
@@ -428,7 +408,7 @@ function writeCreate(playerId, owner) {
   const editing = draft && draft.courseId ? store.findCourse(draft.courseId) : null;
   const currentId = editing ? editing.id : list.length ? list[0].id : null;
   const seed = playerId ? actions.mapSeed(playerId) : actions.freeSeed();
-  const specs = createItems(list, currentId, editing, draft, seed);
+  const specs = createItems(list, currentId, draft, seed);
   for (const key in specs) {
     const spec = owner ? specs[key] : hiddenCopy();
     if (playerId) putFor(playerId, CREATE, key, spec);
@@ -455,109 +435,6 @@ function playMapSpec(list) {
     canBuy: !empty,
     userInput: mapInput(list, null),
   };
-}
-
-function buildClub() {
-  put(CLUB, "club.howto", {
-    image: "Book",
-    title: "How to play",
-    description: "The three gestures, in the chat.",
-    buy: "Show",
-    priority: 900,
-  });
-  put(CLUB, "club.status", {
-    image: "Compass",
-    title: "My round",
-    description: "Hole, strokes, distance, time.",
-    buy: "Show",
-    priority: 800,
-  });
-  put(CLUB, "club.ball", {
-    image: "White Wool",
-    title: "Bring my ball",
-    description: "Your ball at your feet. Costs one stroke.",
-    buy: "Bring",
-    priority: 700,
-  });
-  put(CLUB, "club.top", {
-    image: "Homing Beacon",
-    title: "Session leaderboard",
-    description: "The best rounds played since the world started.",
-    buy: "Show",
-    priority: 600,
-  });
-  put(CLUB, "club.pb", {
-    image: "Book",
-    title: "My records",
-    description: "Your best time and stroke count, map by map.",
-    buy: "Show",
-    priority: 500,
-  });
-  put(CLUB, "club.maps", {
-    image: "Compass",
-    title: "Map list",
-    description: "Every map in this world, and which one you are editing.",
-    buy: "Show",
-    priority: 450,
-  });
-  put(CLUB, "club.clubs", {
-    image: "Iron Hammer",
-    title: "My clubs",
-    description: "The four clubs and what each one does.",
-    buy: "Show",
-    priority: 400,
-  });
-  put(CLUB, "club.give", {
-    image: "Iron Hoe",
-    title: "Get the missing clubs",
-    description: "Putter, Iron, Driver, Wedge — added to your inventory.",
-    buy: "Get",
-    priority: 300,
-  });
-  put(CLUB, "club.rename", {
-    image: "Wrench",
-    title: "Rename my clubs",
-    description: "Replace plain items with named, described clubs.",
-    buy: "Rename",
-    priority: 200,
-  });
-  put(CLUB, "club.wind", {
-    image: "Snowball",
-    title: "The wind",
-    description: "Direction and speed. High shots drift more.",
-    buy: "Show",
-    priority: 150,
-  });
-  put(CLUB, "club.gust", {
-    image: "Snowball",
-    title: "Force a gust",
-    description: "Turn the wind now instead of waiting.",
-    buy: "Gust",
-    priority: 100,
-  });
-  put(CLUB, "club.wind.toggle", {
-    image: "Wrench",
-    title: "Wind: on",
-    description: "Turn the wind off or on for everyone.",
-    buy: "Toggle",
-    priority: 90,
-  });
-}
-
-function buildTuning() {
-  const keys = store.settingKeys();
-  const values = store.settings();
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    put(TUNE, "tune." + key, {
-      image: "Wrench",
-      title: key,
-      description: "Now " + values[key] + " · default " + store.defaultSettings()[key],
-      buy: "Set",
-      priority: 1000 - i,
-      userInput: { type: "text", initialValue: String(values[key]) },
-    });
-  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -615,77 +492,11 @@ export function refresh(playerId) {
   });
 
   /* --- Create --- */
-  const editing = draft.courseId ? store.findCourse(draft.courseId) : null;
-  putFor(playerId, CREATE, "create.draft", {
-    image: "Overgrown Pine Grass Block",
-    title: editing ? "Editing " + editing.id : "No map selected",
-    description: draftSummary(editing, draft),
-    buy: "—",
-    priority: 950,
-    canBuy: false,
-  });
   writeCreate(playerId, owner);
-
-  /* --- Clubhouse --- */
-  putFor(playerId, CLUB, "club.gust", owner ? gustCopy() : hiddenCopy());
-  putFor(playerId, CLUB, "club.wind.toggle", owner ? windToggleCopy() : hiddenCopy());
-
-  /* --- Tuning --- */
-  const keys = store.settingKeys();
-  const values = store.settings();
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    putFor(
-      playerId,
-      TUNE,
-      "tune." + key,
-      owner
-        ? {
-            image: "Wrench",
-            title: key,
-            description: "Now " + values[key] + " · default " + store.defaultSettings()[key],
-            buy: "Set",
-            priority: 1000 - i,
-            userInput: { type: "text", initialValue: String(values[key]) },
-          }
-        : hiddenCopy(),
-    );
-  }
-}
-
-/** Le résumé du brouillon : « Tee ✓ · Hole — · 3 holes ». */
-function draftSummary(editing, draft) {
-  if (!editing) return "Generate a zone or create a map, then mark the tee and the finish.";
-  return (
-    (draft.tee ? "Tee ✓" : "Tee —") +
-    " · " +
-    (draft.hole ? "Finish ✓" : "Finish —") +
-    " · " +
-    editing.holes.length +
-    " hole(s)" +
-    (Number(editing.seed) >= 1 ? " · seed " + editing.seed : "")
-  );
 }
 
 function hiddenCopy() {
   return { image: "Bedrock", title: "—", description: "", buy: "—", hidden: true, canBuy: false };
-}
-
-function gustCopy() {
-  return { image: "Snowball", title: "Force a gust", description: "Turn the wind now instead of waiting.", buy: "Gust", priority: 100 };
-}
-
-function windToggleCopy() {
-  const info = wind.state();
-  return {
-    image: "Wrench",
-    title: info.enabled ? "Wind: on" : "Wind: off",
-    description: info.enabled
-      ? "Now " + Math.round(info.speed * 10) / 10 + " b/s toward the " + info.direction + ". Tap to turn it off."
-      : "Shots fly straight. Tap to turn the wind back on.",
-    buy: "Toggle",
-    priority: 90,
-  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -756,14 +567,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       actions.setSeed(playerId, input);
       break;
-    case "create.new":
-      if (!ownerOnly(playerId)) break;
-      if (!String(input).trim()) {
-        hud.info(playerId, [text("Type a map name, then press Create.", hud.COLOURS.info)]);
-        break;
-      }
-      actions.createCourse(playerId, input, input);
-      break;
     case "create.select": {
       if (!ownerOnly(playerId)) break;
       const chosen = courseIdFromOption(input);
@@ -782,10 +585,16 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       if (targetMap(playerId, input)) actions.markHole(playerId);
       break;
-    case "create.add":
+    case "create.add": {
       if (!ownerOnly(playerId)) break;
-      actions.addHole(playerId, Math.round(Number(input) || 3));
+      const shots = Math.round(Number(input) || 0);
+      if (!shots) {
+        hud.info(playerId, [text("Type how many shots, then press Add.", hud.COLOURS.info)]);
+        break;
+      }
+      actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
       break;
+    }
     case "create.undo":
       if (!ownerOnly(playerId)) break;
       if (targetMap(playerId, input)) actions.removeLastHole(playerId);
@@ -814,51 +623,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       rebuild();
       break;
 
-    case "club.howto":
-      actions.howToPlay(playerId);
-      break;
-    case "club.status":
-      actions.status(playerId);
-      break;
-    case "club.ball":
-      actions.bringBall(playerId);
-      break;
-    case "club.top":
-      actions.ranking(playerId);
-      break;
-    case "club.pb":
-      actions.records(playerId);
-      break;
-    case "club.maps":
-      actions.listCourses(playerId);
-      break;
-    case "club.clubs":
-      actions.clubsInfo(playerId);
-      break;
-    case "club.give":
-      actions.giveClubs(playerId);
-      break;
-    case "club.rename":
-      actions.renameClubs(playerId);
-      break;
-    case "club.wind":
-      actions.windInfo(playerId);
-      break;
-    case "club.gust":
-      if (!ownerOnly(playerId)) break;
-      actions.windGust(playerId);
-      break;
-    case "club.wind.toggle":
-      if (!ownerOnly(playerId)) break;
-      actions.windToggle(playerId);
-      break;
-
     default:
-      if (key.indexOf("tune.") === 0) {
-        if (!ownerOnly(playerId)) break;
-        actions.setSetting(playerId, key.slice("tune.".length), input);
-        break;
-      }
       return false;
   }
 

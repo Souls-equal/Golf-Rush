@@ -84,21 +84,20 @@ export function mapSeed(playerId) {
 }
 
 /**
- * Change le seed de la prochaine zone : un nombre, ou un mot (« golf » donne
- * toujours le même nombre). Rien n'est tiré au hasard.
+ * Change le seed de la prochaine zone. **Des chiffres, rien d'autre** : c'est
+ * un numéro de map. Rien n'est tiré au hasard.
  */
 export function setSeed(playerId, token) {
   const raw = String(token === undefined || token === null ? "" : token).trim();
-  if (!raw) {
-    hud.plainError(playerId, [text("Type a seed: a number, or a word.", hud.COLOURS.bad)]);
+  if (!/^\d+$/.test(raw)) {
+    hud.plainError(playerId, [text("Type a whole number for the seed (digits only).", hud.COLOURS.bad)]);
     return false;
   }
-  const seed = seedFromText(raw);
+  const seed = normalizeSeed(raw);
   draftOf(playerId).seed = seed;
   hud.info(playerId, [
     text("Seed ", hud.COLOURS.good),
     bold(String(seed), hud.COLOURS.stroke),
-    text(raw === String(seed) ? "" : " (from \"" + raw + "\")", hud.COLOURS.info),
     text(" · Generate a zone will build this terrain, always the same one.", hud.COLOURS.info),
   ]);
   return true;

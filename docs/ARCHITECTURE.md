@@ -250,6 +250,25 @@ La zone sort de terre **sans trou** : `src/game/generator.js` pose les
 rectangles (900 blocs et 60 appels par tick), enregistre la map (`gen-N`, zéro
 trou), puis téléporte le joueur au milieu — pas avant, il n'y aurait pas de sol.
 
+**Et le sol est vérifié avant l'arrivée.** Une écriture perdue (chunk refusé,
+rectangle avalé par le moteur) laisserait un trou dans la map, et le joueur
+tomberait à travers. La génération relit donc ses colonnes après la pose :
+
+```
+passe 1   une colonne sur quatre (stride 2)   ─► rapide
+          si une colonne est vide : on la repose,
+          et ses huit voisines sont relues dans le MÊME tick
+passe 2   toutes les colonnes (stride 1)      ─► la garantie
+          tout ce qui manque encore est reposé
+fin       seulement là on téléporte
+```
+
+Le contrôle lit `heightAt(plan, x, z)` et attend `GEN.blocks.fairway` ; un chunk
+non chargé est demandé (`loader.ensure`) et la colonne repassera. Le chat
+annonce `ground checked: N columns · nothing missing` (ou `· M blocks
+replaced`), et `GEN.budget.verifyPerTick` (900) règle le nombre de colonnes
+relues par tick.
+
 ## 9 bis 2. Les marques du parcours
 
 C'est le joueur qui décide où la map commence et où elle finit, et ces marques
@@ -317,14 +336,23 @@ est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité)
 ```
 Play       play.hole.N (un par trou du parcours principal), play.practice,
            play.map (liste des maps), play.again, play.stop
-Create     create.draft (état, non cliquable), create.zone (taille),
-           create.seed (seed de la prochaine zone), create.new (nom),
-           create.select, create.tee, create.hole (liste des maps),
-           create.add (par), create.undo, create.remove, create.autopar
-           (liste des maps), create.dump, create.reload
-Clubhouse  status, ball, top, pb, maps, clubs, give, rename, wind, gust, toggle
-Tuning     tune.<clé> (texte), un article par réglage
+Create     create.seed (chiffres seulement) → create.zone (taille)
+           → create.tee, create.hole (liste des maps) → create.add (nombre de
+           coups) · outils : create.select, create.undo, create.remove,
+           create.autopar (liste des maps), create.dump, create.reload
 ```
+
+Deux catégories, et pas une de plus : **Play** et **Create** (`You can build
+your own courses here.`). Le **Clubhouse** et le **Tuning** ont été retirés du
+Shop ; leurs gestes restent au propriétaire par la console (`/gr status`,
+`/gr clubs`, `/gr wind`, `/gr set`…).
+
+Create se lit de haut en bas comme une recette : **le seed d'abord** (c'est lui
+qui définit le terrain), puis **Generate a zone** (on choisit la taille, on
+appuie, on est téléporté), puis les deux marques marchées et le nombre de coups.
+Il n'y a **pas de bouton « New map »** — générer une zone crée la map (`gen-N`)
+et l'installe comme map éditée — et plus de bouton d'info « Editing … » : le
+premier bouton est le seed.
 
 **Une saisie par bouton, un bouton pour valider.** Tout article qui a besoin
 d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
@@ -333,8 +361,9 @@ d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
   map (voir ci-dessus), avec `initialValue` = la map éditée : l'article dit donc
   toujours sur quelle map il va agir, et un clic suffit (plus besoin de passer
   par « Edit a map » avant chaque marque) ;
-- `create.zone` (taille), `create.add` (par), `tune.<clé>` (valeur) portent la
-  valeur courante en `initialValue` ;
+- `create.seed` est un champ **nombre** (`type: "number"`, chiffres seulement :
+  `actions.setSeed` refuse les lettres), `create.add` aussi (le nombre de coups
+  se tape, borné à 1 → 20), `create.zone` garde sa liste de tailles ;
 - **jamais `autoSubmit`** : dérouler une liste ne doit pas déclencher l'action,
   sinon on ne peut plus choisir sans agir — et comme `refresh()` réécrit les
   articles du joueur après chaque clic, un `autoSubmit` pouvait rejouer un clic
@@ -372,12 +401,14 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   quatre fichiers de génération (test sur les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/shop.test.js` (14 cas) : charge le bundle, vérifie que le Shop a ses
-  quatre catégories, un bouton par trou et **aucun prix**, qu'un clic sur
-  `play.hole.3` démarre le trou 3, que la pratique n'écrit aucun bloc, qu'une
-  map construite en marchant apparaît dans la liste déroulante et se joue, qu'un
-  non-propriétaire ne voit pas les boutons de construction, qu'un bouton de
-  réglage écrit la valeur, et qu'une zone générée n'écrit **que** dans des
+- `tests/shop.test.js` (15 cas) : charge le bundle, vérifie que le Shop a ses
+  **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
+  en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
+  **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
+  pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans
+  la liste déroulante et se joue, qu'un non-propriétaire ne voit pas les
+  boutons de construction, que les réglages se font par la console (`/gr set`)
+  et plus dans le Shop, et qu'une zone générée n'écrit **que** dans des
   chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
   moteur : le test exige zéro écriture perdue), et que chaque `image` du Shop
   est un vrai nom de bloc ou d'item. Trois cas couvrent les **saisies** : chaque
@@ -385,9 +416,14 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   aucun article n'a d'`autoSubmit`), deux cas couvrent les **seeds** (le même
   seed + les mêmes positions donnent exactement les mêmes blocs, alors que
   `Math.random` change entre les deux mondes ; un autre seed donne un autre
-  terrain ; le bouton *Map seed* prend un nombre ou un mot et refuse le vide ;
+  terrain ; le bouton *Map seed* n'accepte que des chiffres et refuse le vide ;
   la table exportée porte `seed` et `size`, et le bouton propose le seed
-  suivant),
+  suivant). Un cas vérifie le **contrôle de complétude** : le banc d'essai
+  « perd » les 60 premiers rectangles (`rectsToDrop`), et le test exige qu'il
+  ne reste **aucune** colonne sans sol dans toute la zone. D'autres vérifient
+  le Shop lui-même : deux catégories (plus de Clubhouse ni de Tuning), le seed
+  en premier bouton, plus de bouton d'info ni de « New map », et le nombre de
+  coups tapé au clavier au lieu d'une liste.
   un clic sur « Mark the tee » marque la map
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
@@ -419,7 +455,8 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic, le rendu
-réel du Shop. D'où la catégorie Tuning décrite dans le README.
+réel du Shop. D'où la console du propriétaire (`/gr set`), décrite dans le
+README.
 
 ## 11. Limites connues
 
@@ -452,5 +489,5 @@ réel du Shop. D'où la catégorie Tuning décrite dans le README.
   partie (la balle est supprimée).
 - **`protectBlocks` protège tout le monde sauf le propriétaire** : un
   constructeur non propriétaire doit passer par
-  `Tuning → protectBlocks → false`.
-- **512 000 caractères** de World Code : le bundle actuel fait ~98 000.
+  `/gr set protectBlocks false`.
+- **512 000 caractères** de World Code : le bundle actuel fait ~109 000.

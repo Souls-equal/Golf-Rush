@@ -14,7 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN } from "../src/config.js";
-import { spotForSeed } from "../src/core/gen.js";
+import { heightAt, planForSeed, spotForSeed } from "../src/core/gen.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
  * recopiés de `Bloxdy/code-api/BLOCK_NAMES.txt` et `ITEM_NAMES.txt`. Une seule
@@ -73,12 +73,14 @@ function join(world, id, pos) {
   world.tick(2);
 }
 
-test("the shop has four categories, fourteen holes and free buttons", () => {
+test("the shop has two categories, fourteen holes and free buttons", () => {
   const world = createWorld();
   world.tick(1);
 
+  /* Play + Create, et rien d'autre : le Clubhouse et le Tuning sont partis. */
   const categories = Array.from(world.state.categories.keys()).sort();
-  assert.equal(categories.join(","), "golf.club,golf.create,golf.play,golf.tune");
+  assert.equal(categories.join(","), "golf.create,golf.play");
+  assert.equal(world.state.categories.get("golf.create").description, "You can build your own courses here.");
   for (const key of categories) assert.ok(world.state.categories.get(key).customTitle, "no title for " + key);
 
   const holes = Array.from(world.state.shop.values()).filter((entry) => entry.key.indexOf("play.hole.") === 0);
@@ -97,8 +99,23 @@ test("the shop has four categories, fourteen holes and free buttons", () => {
 
   assert.ok(world.state.shop.get("golf.play/play.main"), "no full-course button");
   assert.ok(world.state.shop.get("golf.play/play.practice"));
-  assert.ok(world.state.shop.get("golf.club/club.status"));
-  assert.ok(world.state.shop.get("golf.tune/tune.chargeMs"));
+
+  /* Le seed est le PREMIER bouton de Create, puis Generate ; plus de bouton
+   * d'info (« Editing … ») ni de « New map ». */
+  const create = Array.from(world.state.shop.values())
+    .filter((entry) => entry.categoryKey === "golf.create" && !entry.hidden)
+    .sort((a, b) => b.sortPriority - a.sortPriority);
+  assert.equal(create[0].key, "create.seed");
+  assert.equal(create[1].key, "create.zone");
+  assert.equal(world.state.shop.get("golf.create/create.draft"), undefined);
+  assert.equal(world.state.shop.get("golf.create/create.new"), undefined);
+  assert.equal(world.state.shop.get("golf.create/create.seed").description, "The map number.");
+  assert.equal(world.state.shop.get("golf.create/create.seed").userInput.type, "number");
+  assert.match(world.state.shop.get("golf.create/create.zone").description, /teleported into a zone of the chosen size/);
+  assert.equal(world.state.shop.get("golf.create/create.tee").description, "Select the tee spot.");
+  assert.equal(world.state.shop.get("golf.create/create.hole").description, "Select the hole spot.");
+  /* Le nombre de coups se tape : un champ nombre, pas une liste. */
+  assert.equal(world.state.shop.get("golf.create/create.add").userInput.type, "number");
 
   /* Les catégories sont décrites, pas vides. */
   for (const key of categories) assert.ok(world.state.categories.get(key).description, "no description for " + key);
@@ -110,11 +127,10 @@ test("every shop image is a real block or item name", () => {
   join(world);
   /* Un article par joueur existe aussi : les deux familles sont vérifiées. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "create.new", "links");
 
   const items = Array.from(world.state.shop.values());
   for (const own of world.state.playerShop.values()) items.push(...Array.from(own.values()));
-  assert.ok(items.length > 40, "not enough items to check");
+  assert.ok(items.length > 20, "not enough items to check");
 
   const seen = new Set();
   for (const entry of items) {
@@ -171,7 +187,9 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   world.addFloor(0, 20, 0, 30, 20, "Grass");
   join(world, "p1", [2.5, 21, 2.5]);
 
-  world.buy("p1", "create.new", "links");
+  /* Plus de bouton « New map » : une map se crée en générant sa zone. Ici on
+   * la crée par la console du propriétaire, ce qui teste la même fonction. */
+  world.callbacks.playerCommand("p1", "/gr new links");
   assert.match(world.text(), /Map links created/);
 
   world.buy("p1", "create.tee");
@@ -200,25 +218,25 @@ test("a player who is not the owner sees no build button", () => {
   join(world);
 
   assert.equal(world.shopItem("p1", "create.zone").hidden, true);
-  assert.equal(world.shopItem("p1", "tune.chargeMs").hidden, true);
+  assert.equal(world.shopItem("p1", "create.seed").hidden, true);
   world.buy("p1", "create.zone", "48");
   assert.match(world.text(), /Only the world owner/);
   assert.equal(world.state.rectCalls, 0, "a non-owner must not write blocks");
 });
 
-test("a tuning button writes the value and updates its own label", () => {
+test("settings left the shop: the console still sets them", () => {
   const world = createWorld();
   join(world);
 
-  world.buy("p1", "tune.chargeMs", "1200");
+  /* Aucun article de réglage dans le Shop, ni catégorie Tuning. */
+  const tuning = Array.from(world.state.shop.values()).filter((entry) => entry.key.indexOf("tune.") === 0);
+  assert.equal(tuning.length, 0, "the tuning buttons are still in the shop");
+  assert.equal(world.state.categories.get("golf.tune"), undefined);
+
+  /* Le propriétaire garde la console. */
+  world.callbacks.playerCommand("p1", "/gr set chargeMs 1200");
   assert.match(world.text(), /chargeMs = 1200 \(saved\)/);
-
-  world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.match(world.shopItem("p1", "tune.chargeMs").description, /^Now 1200 /);
-  assert.equal(world.shopItem("p1", "tune.chargeMs").userInput.initialValue, "1200");
-
-  /* Une valeur absurde est refusée, sans casser le Shop. */
-  world.buy("p1", "tune.chargeMs", "nope");
+  world.callbacks.playerCommand("p1", "/gr set chargeMs nope");
   assert.match(world.text(), /Bad value: chargeMs = nope/);
 });
 
@@ -309,8 +327,8 @@ test("every selection button carries its own list and its own buy button", () =>
   const world = createWorld();
   world.addFloor(0, 20, 0, 30, 20, "Grass");
   join(world);
-  world.buy("p1", "create.new", "alpha");
-  world.buy("p1", "create.new", "beta");
+  world.callbacks.playerCommand("p1", "/gr new alpha");
+  world.callbacks.playerCommand("p1", "/gr new beta");
 
   /* Le bouton affiche la map qu'il va utiliser : la map éditée. Plus de
    * sélection invisible à confirmer avant de pouvoir agir. */
@@ -351,8 +369,8 @@ test("a building button acts on the map named in its own list", () => {
   world.addFloor(0, 20, 0, 30, 20, "Grass");
   join(world, "p1", [2.5, 21, 2.5]);
 
-  world.buy("p1", "create.new", "alpha");
-  world.buy("p1", "create.new", "beta");
+  world.callbacks.playerCommand("p1", "/gr new alpha");
+  world.callbacks.playerCommand("p1", "/gr new beta");
   assert.match(world.text(), /Map beta created/);
 
   /* Le brouillon est sur beta, mais on choisit alpha dans la liste du bouton :
@@ -377,13 +395,20 @@ test("a button values nothing without its input", () => {
   assert.match(world.text(), /Pick a size in the list, then press Generate/);
   assert.equal(world.state.rectCalls, 0, "a zone was generated without a size");
 
-  /* Un nom vide ne crée rien : aucune map, donc les boutons qui en demandent
-   * une sont désactivés au lieu de laisser le joueur tourner en rond. */
-  world.buy("p1", "create.new", "   ");
-  assert.match(world.text(), /Type a map name, then press Create/);
+  /* Sans map, les boutons qui en demandent une sont désactivés au lieu de
+   * laisser le joueur tourner en rond. */
   assert.equal(world.shopItem("p1", "create.select").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").canBuy, false);
   assert.equal(world.shopItem("p1", "create.tee").userInput, undefined);
+
+  /* Un nombre de coups vide ne crée rien non plus. */
+  world.callbacks.playerCommand("p1", "/gr new links");
+  world.api.setPosition("p1", 1.5, 21, 1.5);
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 5.5, 21, 5.5);
+  world.buy("p1", "create.hole");
+  world.buy("p1", "create.add", "");
+  assert.match(world.text(), /Type how many shots, then press Add/);
 });
 
 test("a zone and its marks are a pure function of the seed and the two spots", () => {
@@ -441,7 +466,7 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
   assert.equal(first.seed, "8");
 });
 
-test("the seed button takes a number or a word, never a draw", () => {
+test("the seed button takes digits only, never a draw", () => {
   const world = createWorld();
   world.addFloor(0, 20, 0, 30, 20, "Grass");
   join(world);
@@ -449,29 +474,22 @@ test("the seed button takes a number or a word, never a draw", () => {
   const button = world.shopItem("p1", "create.seed");
   assert.ok(button, "no seed button");
   assert.equal(button.buyButtonText, "Set");
-  assert.equal(button.userInput.type, "text");
+  assert.equal(button.userInput.type, "number");
+  assert.equal(button.description, "The map number.");
   /* Le premier seed libre : 1, aucune map n'existe encore. */
   assert.equal(button.userInput.initialValue, "1");
 
-  world.buy("p1", "create.seed", "golf");
-  assert.match(world.text(), /Seed \d+ \(from "golf"\)/);
-  const seed = world.shopItem("p1", "create.seed").userInput.initialValue;
-  assert.equal(seed, String(world.shopItem("p1", "create.seed").userInput.initialValue));
-  assert.notEqual(seed, "1");
-
-  /* Le même mot redonne le même seed, toujours. */
-  const twice = world.shopItem("p1", "create.seed").userInput.initialValue;
   world.buy("p1", "create.seed", "42");
-  assert.match(world.text(), /Seed 42 /);
+  assert.match(world.text(), /Seed 42/);
+  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "42");
+
+  /* Des lettres ne passent pas : c'est un numéro, pas un mot. */
   world.buy("p1", "create.seed", "golf");
-  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, twice);
-
-  /* Un seed vide est refusé, sans casser le Shop. */
-  world.buy("p1", "create.seed", "   ");
-  assert.match(world.text(), /Type a seed/);
-  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, twice);
+  assert.match(world.text(), /Type a whole number for the seed/);
+  world.buy("p1", "create.seed", "");
+  assert.match(world.text(), /Type a whole number for the seed/);
+  assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "42");
 });
-
 test("the exported map table carries the seed, so a zone can be replayed", () => {
   const world = createWorld();
   join(world);
@@ -490,4 +508,33 @@ test("the exported map table carries the seed, so a zone can be replayed", () =>
 
   /* La map garde son seed ; le bouton propose le suivant (aucun tirage). */
   assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "43");
+});
+
+test("the ground of a generated zone is complete: missing columns are rebuilt", () => {
+  const world = createWorld();
+  join(world);
+  world.simulateChunks();
+
+  /* Le moteur « perd » les 60 premiers rectangles : la zone sort de terre
+   * trouée. La génération doit relire ses colonnes et tout reposer avant de
+   * téléporter qui que ce soit. */
+  world.state.rectsToDrop = 60;
+  world.buy("p1", "create.zone", "48");
+  world.tick(900);
+
+  assert.match(world.text(), /Zone ready/);
+  assert.ok(world.state.droppedWrites >= 60, "the test did not lose any rect: " + world.state.droppedWrites);
+  assert.match(world.text(), /ground checked: \d+ columns/);
+  assert.match(world.text(), /blocks replaced/);
+
+  /* Chaque colonne de la zone a du sol : pas un trou, pas une case d'air. */
+  const plan = planForSeed(1, 48);
+  let missing = 0;
+  for (let x = plan.minX; x <= plan.maxX; x++) {
+    for (let z = plan.minZ; z <= plan.maxZ; z++) {
+      const y = heightAt(plan, x, z);
+      if (world.api.getBlock(x, y, z) !== GEN.blocks.fairway) missing++;
+    }
+  }
+  assert.equal(missing, 0, missing + " columns of the zone have no ground");
 });

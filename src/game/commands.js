@@ -124,12 +124,14 @@ export function handle(playerId, raw) {
 
     case "new":
       actions.createCourse(playerId, argument, parts.slice(1).join(" ") || argument);
+      shop.refresh(playerId);
       return true;
 
     case "use":
     case "edit":
       if (argument) actions.selectCourse(playerId, argument);
       else notOwner(playerId);
+      shop.refresh(playerId);
       return true;
 
     case "pos":

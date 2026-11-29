@@ -59,6 +59,9 @@ export function createWorld() {
      * Bloxd, et celui que la génération doit respecter. */
     chunkSim: false,
     lostWrites: 0,
+    /* Écritures perdues « exprès » par le moteur (voir setBlockRect). */
+    rectsToDrop: 0,
+    droppedWrites: 0,
     loadedChunks: new Set(),
     pendingChunks: new Set(),
     spawnedWith: [],
@@ -152,6 +155,14 @@ export function createWorld() {
     },
     setBlockRect(p1, p2, blockName) {
       state.rectCalls++;
+      /* Perte simulée : les `rectsToDrop` premiers rectangles n'arrivent
+       * jamais. Sert à vérifier que la génération relit ses colonnes et
+       * repose le sol manquant. */
+      if (state.rectsToDrop > 0) {
+        state.rectsToDrop--;
+        state.droppedWrites++;
+        return;
+      }
       if (state.chunkSim && !state.loadedChunks.has(chunkKey(p1[0], p1[1], p1[2]))) {
         state.lostWrites++;
         return;

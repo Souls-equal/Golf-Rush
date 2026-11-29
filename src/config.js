@@ -276,13 +276,17 @@ export const GEN = {
   thick: 2,
 
   /* Building budget. Raise `blocksPerTick` to build faster, lower it if the
-   * server stutters. `paintPerTick` counts COLUMNS of an apron. */
+   * server stutters. `paintPerTick` counts COLUMNS of an apron.
+   *
+   * `verifyPerTick` = nombre de colonnes relues après la construction pour
+   * vérifier que le sol est complet (une lecture de bloc par colonne). */
   budget: {
     rectsPerTick: 60,
     blocksPerTick: 900,
     buffer: 256,
     maxRectBlocks: 360,
     paintPerTick: 150,
+    verifyPerTick: 900,
   },
 };
 

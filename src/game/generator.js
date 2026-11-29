@@ -10,7 +10,10 @@
  *   2. poser les blocs par paquets (`setBlockRect`), quelques centaines par
  *      tick : une zone de 128 × 128 ne doit pas figer le serveur une seconde,
  *      et seulement dans des chunks CHARGÉS (sinon l'écriture est perdue) ;
- *   3. enregistrer la zone comme map et y téléporter le joueur, qui marque
+ *   3. **relire chaque colonne de la zone** pour être sûr que le sol est
+ *      complet : une colonne vide est reposée, avec ses huit voisines. Rien ne
+ *      doit manquer, sinon le joueur tombe à travers sa map ;
+ *   4. enregistrer la zone comme map et y téléporter le joueur, qui marque
  *      ensuite son départ et son trou (voir `src/game/paint.js`).
  *
  * Une zone n'a NI départ NI trou au moment où elle sort de terre : c'est une
@@ -96,6 +99,13 @@ export function start(playerId, options) {
     warm: warmPoints(plan),
     stalls: 0,
     finishWaits: 0,
+    /* Contrôle de complétude : une passe sur une colonne sur quatre, puis une
+     * passe sur TOUTES les colonnes. */
+    verify: { x: plan.minX, z: plan.minZ, stride: 2 },
+    verifyDone: false,
+    verifyReads: 0,
+    verifyRepaired: 0,
+    verifyWaits: 0,
   };
   zoneCounter++;
 
@@ -122,6 +132,143 @@ export function start(playerId, options) {
 
 function schedule() {
   afterTicks(step, 1);
+}
+
+/* ------------------------------------------------------------------ *
+ * Le sol est-il complet ?
+ * ------------------------------------------------------------------ */
+
+/* Les huit voisines d'une colonne : dès qu'un trou est trouvé, on vérifie
+ * aussi son entourage dans le même tick. */
+const NEIGHBOURS = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [-1, 0],
+  [1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+];
+
+/* Trop de ticks passés à attendre des chunks qui ne viennent pas : on arrête
+ * plutôt que de tourner en rond. */
+const MAX_VERIFY_WAITS = 4000;
+
+/**
+ * Repose une colonne si elle est vide : le sol (`thick` couches de fairway)
+ * et sa végétation. Renvoie le nombre de blocs écrits (0 si la colonne était
+ * déjà bonne, ou si son chunk n'est pas encore chargé).
+ */
+function repairColumn(current, x, z) {
+  const plan = current.plan;
+  const y = heightAt(plan, x, z);
+  if (!current.loader.ensure(x, y, z)) return 0;
+  let block = null;
+  try {
+    block = api.getBlock(x, y, z);
+  } catch (error) {
+    report(error);
+    return 0;
+  }
+  if (block === GEN.blocks.fairway) return 0;
+  if (block === "Unloaded") return 0;
+  const thick = Math.max(1, Math.round(Number(GEN.thick) || 1));
+  let placed = 0;
+  try {
+    if (typeof api.setBlockRect === "function") {
+      api.setBlockRect([x, y - thick + 1, z], [x, y, z], GEN.blocks.fairway);
+      placed += thick;
+    } else {
+      for (let level = y - thick + 1; level <= y; level++) {
+        api.setBlock(x, level, z, GEN.blocks.fairway);
+        placed++;
+      }
+    }
+    api.setBlock(x, y + 1, z, GEN.blocks.vegetation);
+    placed++;
+  } catch (error) {
+    report(error);
+  }
+  return placed;
+}
+
+/**
+ * Une passe de contrôle : on relit la colonne de `heightAt` et, si elle est
+ * vide, on la repose avec ses huit voisines **tout de suite**.
+ *
+ * `stride` 2 = une colonne sur quatre (le premier passage, rapide) ; `stride`
+ * 1 = **toutes** les colonnes (le passage qui garantit la complétude).
+ */
+function verifyStep() {
+  const current = job;
+  if (!current) return;
+  const plan = current.plan;
+  const cursor = current.verify;
+  const budget = Math.max(1, Number(GEN.budget && GEN.budget.verifyPerTick) || 900);
+  let reads = 0;
+  let repaired = 0;
+
+  while (reads < budget) {
+    if (cursor.z > plan.maxZ) {
+      if (cursor.stride > 1) {
+        /* Le premier passage n'a rien vu de mieux à faire que de tout relire :
+         * on recommence colonne par colonne, c'est la garantie. */
+        cursor.x = plan.minX;
+        cursor.z = plan.minZ;
+        cursor.stride = 1;
+        continue;
+      }
+      current.verifyDone = true;
+      break;
+    }
+
+    const x = cursor.x;
+    const z = cursor.z;
+    cursor.x += cursor.stride;
+    if (cursor.x > plan.maxX) {
+      cursor.x = plan.minX;
+      cursor.z += cursor.stride;
+    }
+
+    const y = heightAt(plan, x, z);
+    /* Le chunk n'est pas là : on le demande et on continue, la passe suivante
+     * (ou la passe complète) repassera sur cette colonne. */
+    if (!current.loader.ensure(x, y, z)) {
+      current.verifyWaits++;
+      continue;
+    }
+    reads++;
+    let block = null;
+    try {
+      block = api.getBlock(x, y, z);
+    } catch (error) {
+      report(error);
+      continue;
+    }
+    if (block === GEN.blocks.fairway) continue;
+    if (block === "Unloaded") {
+      current.verifyWaits++;
+      continue;
+    }
+
+    /* Un trou : on le bouche, et on regarde ses voisines dans la foulée. */
+    repaired += repairColumn(current, x, z);
+    for (let i = 0; i < NEIGHBOURS.length; i++) {
+      const nx = x + NEIGHBOURS[i][0];
+      const nz = z + NEIGHBOURS[i][1];
+      if (nx < plan.minX || nx > plan.maxX || nz < plan.minZ || nz > plan.maxZ) continue;
+      repaired += repairColumn(current, nx, nz);
+      reads++;
+    }
+  }
+
+  current.verifyReads += reads;
+  current.verifyRepaired += repaired;
+
+  if (current.verifyWaits > MAX_VERIFY_WAITS) {
+    abort("The world refused to load the chunks of this zone — the ground could not be checked, nobody was moved.");
+  }
 }
 
 /**
@@ -233,7 +380,16 @@ function step() {
     job.stalls = 0;
   }
 
+  /* 4. Le sol est-il complet ? On relit les colonnes de la zone et on repose
+   *    ce qui manque avant de téléporter qui que ce soit. */
   if (job.stream.done && job.queue.length === 0) {
+    if (!job.verifyDone) {
+      verifyStep();
+      if (!job.verifyDone) {
+        schedule();
+        return;
+      }
+    }
     finish();
     return;
   }
@@ -290,6 +446,13 @@ function finish() {
     text("Zone ready in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
     text(" · seed " + current.seed, hud.COLOURS.good),
     text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
+    text(
+      " · ground checked: " +
+        current.verifyReads +
+        " columns" +
+        (current.verifyRepaired ? " · " + current.verifyRepaired + " blocks replaced" : " · nothing missing"),
+      hud.COLOURS.info,
+    ),
     text(" · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]", hud.COLOURS.stroke),
   ]);
   if (courseRef) {

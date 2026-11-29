@@ -35,21 +35,20 @@ sur le bloc de départ du trou 1 et la course commence.
 
 ## Le Shop : toute l'interface
 
-Plus une commande à taper. Le Shop du monde est découpé en quatre catégories,
-et chaque case est un **bouton** (aucun prix, rien n'est débité) :
+Plus une commande à taper. Le Shop du monde tient en **deux catégories**, et
+chaque case est un **bouton** (aucun prix, rien n'est débité) :
 
 | Catégorie | Boutons |
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
-| **Create** | **Generate a zone** (taille au choix, puis `Generate` : des collines de fairway), **Map seed** (un nombre ou un mot, puis `Set` : le même seed refait le même terrain), **New map** (nom à taper, puis `Create`), **Edit a map** (liste des maps, puis `Select`), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green + chemin aléatoire entre les deux), **Add the hole** (par au choix, puis `Add`), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
-| **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
-| **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) · puis les outils : **Edit a map**, **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
 jouer, `Compass` pour choisir, `Book` pour lire, `Iron Hoe`/`Iron Hammer` pour
-les clubs, `Wrench` pour régler, `Bedrock` pour supprimer, `Stick` pour mesurer,
-`Snowball` pour le vent). Une seule famille d'images dans tout le Shop — jamais
+les clubs, `Wrench` pour retirer, `Bedrock` pour supprimer, `Block of Gold` et
+`Finish Block` pour les marques, `Stick` pour le seed). Une seule famille
+d'images dans tout le Shop — jamais
 d'icône Font Awesome, jamais d'icône d'effet — et un test vérifie que chaque nom
 existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
 
@@ -100,10 +99,13 @@ puissance, de l'arc et de la précision du coup.
 | **Wedge** | `Wrench` | arc très haut, courte distance, retombe vite |
 
 ```
-Clubhouse → My clubs              ← la liste, l'item et ce que fait chaque club
-Clubhouse → Get the missing clubs ← reçoit les clubs manquants
-Clubhouse → Rename my clubs       ← remplace les items nus déjà possédés
+/gr clubs            ← la liste, l'item et ce que fait chaque club
+/gr clubs give       ← reçoit les clubs manquants
+/gr clubs rename     ← remplace les items nus déjà possédés
 ```
+
+(Le Clubhouse n'est plus dans le Shop : ces gestes restent au propriétaire, par
+la console.)
 
 Les items distribués sont **renommés** : `giveItem(joueur, item, 1, attributes)`
 avec `attributes = { customDisplayName: "Putter", customDescription: "…" }`.
@@ -135,9 +137,9 @@ poussée maximale. Un wedge (arc très haut) est donc bien plus sensible qu'un
 putter qui roule.
 
 ```
-Clubhouse → The wind          ← direction (boussole), vitesse, état
-Clubhouse → Force a gust      ← tourne le vent tout de suite (propriétaire)
-Clubhouse → Wind on/off       ← coupe le vent et les particules, ou les remet
+/gr wind              ← direction (boussole), vitesse, état
+/gr wind gust         ← tourne le vent tout de suite
+/gr wind off / on     ← coupe le vent et ses particules, ou les remet
 ```
 
 La seule indication **visible** est une volée de **particules blanches** autour
@@ -148,7 +150,7 @@ sont dans `WIND` (`src/config.js`) : `minSpeed`/`maxSpeed`, `changeMs`,
 
 **Aucun téléport après un coup** : se déplacer vite jusqu'à sa balle fait
 partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
-braquée sur la balle et `Clubhouse → My round` donne la distance.
+braquée sur la balle et `/gr status` donne la distance.
 
 Quand le parcours est fini, une **flèche d'écran** (`setDirectionArrow`, avec le
 nom du parcours suivant et la distance) pointe vers le départ où aller — celui
@@ -192,6 +194,12 @@ le vérifie (`tests/gen.test.js`).
   ni couloir, ni green : la forme du parcours vient après.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
   900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
+- **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
+  génération **relit ses colonnes** — une sur quatre d'abord, puis **toutes** —
+  et repose immédiatement toute colonne vide, avec ses huit voisines. Une zone
+  n'est jamais laissée trouée : le chat annonce `ground checked: N columns ·
+  nothing missing` (ou `· M blocks replaced`). `GEN.budget.verifyPerTick`
+  (900) règle le nombre de colonnes relues par tick.
 - **Le joueur est téléporté au milieu de la zone à la fin**, pas pendant : il
   n'y a pas de sol avant.
 - **Les chunks sont chargés avant d'être écrits** : une zone à 60 000 blocs du
@@ -255,13 +263,17 @@ Une map est une liste de trous ; un trou est **deux blocs et un par** :
 ### En marchant, avec les boutons de Create (recommandé)
 
 ```
-Create → New map « links »            ← crée la map (elle devient celle qu'on édite)
+Create → Map seed 42              ← le numéro de la map (chiffres seulement)
+Create → Generate a zone, 48      ← crée la map ET t'y téléporte
 (se placer sur le bloc de départ)
-Create → Mark the tee                 ← Block of Gold + tablier d'herbe
+Create → Mark the tee             ← Block of Gold + tablier d'herbe
 (se placer sur le bloc du trou)
-Create → Mark the hole                ← Finish Block + anneau d'herbe + green
-Create → Add the hole, par 3
+Create → Mark the hole            ← Finish Block + anneau d'herbe + green
+Create → Add the hole, 3          ← le nombre de coups se tape
 ```
+
+Pas de bouton « New map » : générer une zone **crée** la map (`gen-1`,
+`gen-2`, …) et y téléporte le joueur.
 
 Répète pour chaque trou, puis `Create → Export the map table` affiche la table
 prête à coller dans [`src/config.js`](src/config.js). Les maps sont aussi
@@ -343,14 +355,15 @@ réglage en jeu :
 
 ```
 Play → Practice here                 ← une balle à côté de toi, rien n'est construit
-Tuning → maxSpeed   → 38             ← frappe plus fort
-Tuning → chargeMs   → 1000           ← charge plus lente
-Tuning → baseLoft   → 0.35           ← arc plus haut
-Tuning → …                           ← chaque bouton affiche « Now … · default … »
+/gr set maxSpeed 38                  ← frappe plus fort
+/gr set chargeMs 1000                ← charge plus lente
+/gr set baseLoft 0.35                ← arc plus haut
+/gr settings                         ← « Now … · default … » pour chaque clé
 ```
 
-Chaque bouton de Tuning porte sa valeur actuelle et sa valeur par défaut dans sa
-description, et se réécrit à l'ouverture du Shop après un changement.
+La catégorie **Tuning** n'est plus dans le Shop : les réglages se font par la
+console du propriétaire (`/gr set`, `/gr settings`, `/gr defaults`, `/gr reset`),
+et sont écrits dans la base du lobby à chaque changement.
 
 | Clé | Rôle | Défaut |
 | --- | --- | --- |
@@ -402,7 +415,7 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
    ajuste `restSpeed`/`restTicks` puis les matériaux ;
 3. **`setClientOption(playerId, "groundArrowPath", …)`** : flèche au sol côté
    client (documentée depuis mai 2026). Si ta version l'ignore, la balle reste
-   jouable mais il faut la chercher à la vue — `Clubhouse → My round` donne sa
+   jouable mais il faut la chercher à la vue — `/gr status` donne sa
    distance ;
 4. **le nametag riche** (`nameTagInfo` : contenu, sous-titre, bordure) : si un
    champ est refusé, seule la décoration tombe, le nom reste.
