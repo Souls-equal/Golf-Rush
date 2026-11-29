@@ -53,6 +53,8 @@ export function createWorld() {
     /* Le Shop a sa propre ligne de message (`api.sendOverShopInfo`) : le
      * retour d'un bouton n'a rien à faire dans le chat. */
     shopInfo: [],
+    /* La ligne brute envoyée au Shop, styles compris. */
+    shopRaw: [],
     /* Shop : articles globaux, articles par joueur, catégories. */
     shop: new Map(),
     playerShop: new Map(),
@@ -304,6 +306,8 @@ export function createWorld() {
     },
     sendOverShopInfo(playerId, info) {
       state.shopInfo.push([playerId, flatten(info)]);
+      /* Les morceaux bruts : un test peut vérifier la couleur de la ligne. */
+      state.shopRaw.push([playerId, info]);
     },
     playSound(playerId, name) {
       state.sounds.push(name);

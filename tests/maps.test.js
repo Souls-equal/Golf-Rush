@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { GEN } from "../src/config.js";
+import { spotForSeed } from "../src/core/gen.js";
 import { createWorld } from "./support/harness.js";
 
 const MAPS_KEY = "golfrush.maps.v1";
@@ -99,8 +100,9 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
     ticks++;
   }
   assert.match(first.text(), /Zone ready/);
-  const spawn = JSON.parse("[" + first.text().match(/you are at \[([^\]]+)\]/)[1] + "]");
-  const [cx, , cz] = spawn.map(Number);
+  /* Le seed 1 dit où est la zone : le message ne donne plus la position. */
+  const spawn = spotForSeed(1);
+  const [cx, , cz] = spawn;
 
   /* Départ et trou dans la zone, puis publication. */
   function surface(x, z) {
@@ -143,7 +145,7 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
     ticks++;
   }
   assert.match(world.text(), /Hole 1\/1 · par/, "the round never started on the rebuilt map");
-  assert.match(world.text(), /Rebuilding Sunset Links ready in/, "the ground was not rebuilt");
+  assert.match(world.text(), /Zone ready · Sunset Links/, "the ground was not rebuilt");
 
   /* Le terrain est là, et le départ aussi : le bloc d'or sous le joueur. */
   const tee = saved.holes[0].tee;
@@ -153,7 +155,7 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
 
   /* Et une deuxième partie ne reconstruit pas : tout est déjà là. On laisse
    * d'abord la forêt finir de pousser, sinon ses blocs compteraient. */
-  for (let i = 0; i < 800 && !/Forest planted/.test(world.text()); i++) world.tick(1);
+  for (let i = 0; i < 800 && !/forest: \d+ planted/.test(world.text()); i++) world.tick(1);
   world.callbacks.playerCommand("p1", "/gr stop");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   const before = world.state.rectCalls;

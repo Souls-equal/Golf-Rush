@@ -448,20 +448,6 @@ export function saveCourses() {
 }
 
 /**
- * La map à jouer après celle-ci : la suivante dans la liste, en boucle.
- * Renvoie la même map s'il n'y en a qu'une (on rejoue), null s'il n'y a
- * aucune map jouable. Sert à la flèche de fin de parcours.
- */
-export function nextCourseAfter(courseId, playerId) {
-  const playable = playableCourses(playerId);
-  if (!playable.length) return null;
-  for (let i = 0; i < playable.length; i++) {
-    if (playable[i].id === courseId) return playable[(i + 1) % playable.length];
-  }
-  return playable[0];
-}
-
-/**
  * La map dont le premier départ est ce bloc, ou null.
  * C'est ce qui permet de lancer une partie en montant sur la plaque de départ,
  * sans commande.

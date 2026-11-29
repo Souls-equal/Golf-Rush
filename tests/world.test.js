@@ -99,7 +99,7 @@ test("a built hole: tee, charge, shot, hole, end of course", () => {
   world.callbacks.playerCommand("p1", "/gr holepos"); /* [10,20,10] */
   world.callbacks.playerCommand("p1", "/gr add 3");
   /* Le nom de la map, jamais son identifiant : `links` est interne. */
-  assert.match(world.text(), /Hole 1 added to My course/);
+  assert.match(world.text(), /Hole 1 added · par 3 · My course/);
 
   world.callbacks.playerCommand("p1", "/gr dump");
   assert.match(world.text(), /tee: \[0, 20, 0\]/);
@@ -452,7 +452,7 @@ test("the player is never teleported to the ball after a shot", () => {
   assert.deepEqual(player, [0.5, 21, 0.5], "the player must walk, not be teleported");
 });
 
-test("finishing points a HUD arrow at the next tee, cleared on the next round", () => {
+test("la flèche du HUD montre la fin du parcours en cours, et rien d'autre", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
@@ -466,35 +466,33 @@ test("finishing points a HUD arrow at the next tee, cleared on the next round", 
   world.callbacks.playerCommand("p1", "/gr start links");
   world.tick(5);
 
+  /* Pendant le trou, la flèche pointe le trou qu'on joue — la fin de CE
+   * parcours — sans distance ni nom de map. */
+  const arrow = world.state.directionArrows.pop();
+  assert.ok(arrow, "no HUD arrow during the hole");
+  assert.equal(arrow.id, "golfrush.hole");
+  assert.equal(arrow.text, "Hole");
+  assert.equal(arrow.showDistance, false);
+  assert.equal(Array.from(arrow.position).join(","), "10.5,20.5,10.5");
+
+  /* Trou joué : la partie se termine, la flèche s'en va, et personne ne dit
+   * au joueur d'aller au parcours suivant. */
   const ball = world.ballOf("p1");
   world.api.setVelocity(ball.id, 0, 0, 0);
   world.api.setPosition(ball.id, 10.5, 20.5, 10.5);
   world.tick(2);
   world.tick(40);
   assert.match(world.text(), /Course complete/);
-
-  /* The next course in the list is `main`: the arrow must point at its first
-   * tee, with the course name as label and the distance shown. */
-  const arrow = world.state.directionArrows.pop();
-  assert.ok(arrow, "no HUD arrow after the course");
-  assert.equal(arrow.id, "golfrush.next");
-  assert.equal(arrow.text, "Main Course");
-  assert.equal(arrow.showDistance, true);
-  /* `vm` arrays have another prototype: compare the values. */
-  assert.equal(Array.from(arrow.position).join(","), "1040.5,70.05,1710.5");
-  assert.match(world.text(), /Next: Main Course/);
-
-  /* Starting again clears the persistent arrow. */
-  world.callbacks.playerCommand("p1", "/gr start links");
+  assert.doesNotMatch(world.text(), /Next:/);
   assert.ok(
-    world.state.directionCleared.some((entry) => entry[0] === "p1" && entry[1] === "golfrush.next"),
-    "the end-of-course arrow was not cleared on the next round",
+    world.state.directionCleared.some((entry) => entry[0] === "p1" && entry[1] === "golfrush.hole"),
+    "the hole arrow was not cleared at the end of the course",
   );
-
-  /* Leaving clears it too. */
-  const cleared = world.state.directionCleared.length;
-  world.callbacks.playerCommand("p1", "/gr leave");
-  assert.ok(world.state.directionCleared.length > cleared);
+  assert.equal(
+    world.state.directionArrows.filter((entry) => entry.playerId === "p1" && entry.id === "golfrush.hole" && entry.text !== "Hole").length,
+    0,
+    "the arrow pointed at something else than the hole",
+  );
 });
 
 test("a zone is plain hills of fairway, and the player places the tee and the hole", () => {
@@ -503,7 +501,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   world.callbacks.onPlayerJoin("p1");
 
   world.callbacks.playerCommand("p1", "/gr random 48");
-  assert.match(world.text(), /Generating a 48×48 zone · seed 1 at/);
+  assert.match(world.text(), /Generating a 48×48 zone · seed 1/);
   world.tick(200);
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.rectCalls > 0, "no rect was placed");
@@ -530,7 +528,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.ok(pos[1] > centre[1] && pos[1] <= centre[1] + 5.5, "spawn Y out of the hills: " + pos[1]);
 
   /* The map exists, with NO hole: the player decides where it starts and ends. */
-  assert.match(world.text(), /created with no hole yet/);
+  assert.match(world.text(), /mark the tee, then the hole/);
   world.callbacks.playerCommand("p1", "/gr maps");
   /* The map list shows the name, never the internal id. */
   assert.match(world.text(), /Procedural Zone 1/);
@@ -539,7 +537,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   /* Mark the tee where the player landed: Block of Gold + grass apron. */
   world.callbacks.playerCommand("p1", "/gr tee");
   world.tick(30);
-  assert.match(world.text(), /Tee painted/);
+  assert.match(world.text(), /Tee marked\./);
   const tee = [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
   assert.equal(world.api.getBlock(tee[0], tee[1], tee[2]), GEN.blocks.tee, "no Block of Gold under the tee");
   assert.ok(
@@ -563,7 +561,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
 
   world.callbacks.playerCommand("p1", "/gr holepos");
   world.tick(60);
-  assert.match(world.text(), /Finish painted/);
+  assert.match(world.text(), /Finish marked\./);
   assert.equal(world.api.getBlock(holeX, surface, holeZ), GEN.blocks.finish, "no Finish Block");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0, "no grass ring");
@@ -578,7 +576,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
 
   /* Add the hole: the map becomes playable. */
   world.callbacks.playerCommand("p1", "/gr add 3");
-  assert.match(world.text(), /Hole 1 added to Procedural Zone 1/);
+  assert.match(world.text(), /Hole 1 added · par \d · Procedural Zone 1/);
 
   world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 3, centre[2] + 0.5);
   world.callbacks.onBlockStandStart("p1", tee[0], tee[1], tee[2], GEN.blocks.tee);

@@ -232,14 +232,14 @@ function start(request) {
 }
 
 function finish() {
+  /* Les arbres sont du décor : on ne dit pas au joueur combien ont poussé. Un
+   * log (jamais affiché) marque la fin du travail, pour les tests. */
   const current = job;
   job = null;
-  if (current && current.playerId && (current.cleared || current.added)) {
-    const parts = [text(current.cleared ? "Forest refreshed" : "Forest planted", hud.COLOURS.good)];
-    if (current.added) parts.push(text(" · " + current.added + " trees", hud.COLOURS.info));
-    if (current.cleared) parts.push(text(" · " + current.cleared + " cleared from your grass", hud.COLOURS.info));
-    if (current.plant) parts.push(text(" · " + current.keptClear + " spots kept clear", hud.COLOURS.info));
-    hud.overShop(current.playerId, parts);
+  if (current && (current.added || current.cleared)) {
+    try {
+      api.log("[Golf Rush] forest: " + (current.added || 0) + " planted, " + (current.cleared || 0) + " cleared");
+    } catch (_) {}
   }
   if (pending) {
     const next = pending;
@@ -253,7 +253,7 @@ function giveUp() {
   job = null;
   if (current && current.playerId) {
     hud.shopError(current.playerId, [
-      text("The world refused to load the chunks of this zone — the forest was left as it is.", hud.COLOURS.bad),
+      text("Could not load the chunks here — no trees were planted.", hud.COLOURS.bad),
     ]);
   }
   if (pending) {

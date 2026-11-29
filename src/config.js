@@ -408,4 +408,11 @@ export const MESSAGES = {
     stroke: "#88ddff",
     record: "#ff66cc",
   },
+  /* Le Shop de Bloxd a un fond vert lime : les teintes claires du chat s'y
+   * perdent. Un retour de bouton passe donc par sa propre palette, sombre, et
+   * une seule teinte par ligne. */
+  shop: {
+    ok: "#14532d",
+    bad: "#7f1d1d",
+  },
 };

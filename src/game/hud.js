@@ -9,7 +9,7 @@
  */
 
 import { MESSAGES } from "../config.js";
-import { COLOURS, bold, error as textError, info as textInfo, line, say, sayAll, text, warn as textWarn } from "../utils/text.js";
+import { COLOURS, bold, error as textError, info as textInfo, line, plain, say, sayAll, text, warn as textWarn } from "../utils/text.js";
 import { formatDuration, formatToPar, round as roundNumber } from "../utils/math.js";
 
 /** Play a sound for a player. Names come from Bloxd's sound list. */
@@ -167,7 +167,7 @@ export function clearGroundArrow(playerId) {
 
 /* One id per purpose: the engine updates an arrow in place when the same id is
  * reused, so this constant is what keeps the arrow from stacking up. */
-export const NEXT_ARROW_ID = "golfrush.next";
+export const HOLE_ARROW_ID = "golfrush.hole";
 
 /**
  * A chevron at the edge of the screen pointing at a world position, with an
@@ -236,11 +236,7 @@ export function holeStart(playerId, hole, index, count, courseName, distance) {
 export function tutorialStart(playerId) {
   info(playerId, [
     text("Practice mode ", COLOURS.title),
-    text("· nothing is built, nothing is scored. Your ball is nearby: ", COLOURS.info),
-    text("follow the arrow", COLOURS.good),
-    text(". Hold left click, release to shoot. ", COLOURS.info),
-    text("Leave the round", COLOURS.stroke),
-    text(" in the Shop → Clubhouse when you are done.", COLOURS.info),
+    text("· follow the arrow to your ball, hold left click, release to shoot.", COLOURS.info),
   ]);
 }
 
@@ -283,7 +279,6 @@ export function published(name, holes, author, colour) {
     text("New course: ", COLOURS.info),
     bold(name, colour || COLOURS.stroke),
     text(" · " + holes + " hole" + (holes === 1 ? "" : "s") + " by " + author, COLOURS.info),
-    text(" · Play → A player's map", COLOURS.good),
   ]);
 }
 
@@ -352,20 +347,6 @@ export function finished(playerId, round, course, totals, personalBest) {
   sound(playerId, "trumpetFlare", 1, 1);
 }
 
-/**
- * End of the course: tell the player where to go next, and point a HUD arrow
- * at it. The arrow persists (the engine keeps it until cleared), which is
- * exactly what we want — a finished player must not have to guess where the
- * next tee is. It is cleared when the next round starts or when they leave.
- */
-export function nextDestination(playerId, target, tee, distance, colour) {
-  say(playerId, [
-    bold("Next: " + target.name + " ", COLOURS.title),
-    text("· " + Math.round(distance) + " blocks away · follow the arrow", COLOURS.info),
-  ]);
-  directionArrow(playerId, NEXT_ARROW_ID, tee, target.name, colour, true);
-}
-
 export function finishAnnounce(name, courseName, totals, personalBest, colour) {
   sayAll([
     bold("[Golf Rush] ", COLOURS.title),
@@ -423,10 +404,13 @@ export function shopOpen(playerId) {
   return !!shopsOpen[playerId];
 }
 
-function partsOf(parts, colour) {
-  if (Array.isArray(parts)) return parts;
-  if (parts && typeof parts === "object" && typeof parts.str === "string") return [parts];
-  return [text(parts, colour)];
+/* La ligne du Shop : le texte du message, aplati, dans UNE teinte sombre.
+ * Le fond du Shop est vert lime, les couleurs du chat y sont illisibles — et
+ * trois teintes dans une phrase de deux mots, c'est du bruit. */
+const SHOP = MESSAGES.shop;
+
+function shopLine(body, colour) {
+  return [{ str: "[" + MESSAGES.prefix + "] " + body, style: { color: colour } }];
 }
 
 /**
@@ -434,14 +418,13 @@ function partsOf(parts, colour) {
  * beaucoup plus lisible qu'une ligne de chat, et il ne noie rien.
  *
  * Shop fermé — une génération qui se termine après la fermeture, une commande
- * de console — le message repart dans le chat : un message que personne ne
- * peut lire est un message perdu.
+ * de console — le message repart dans le chat, avec les couleurs du chat.
  */
 export function overShop(playerId, parts) {
   if (playerId && shopsOpen[playerId]) {
     try {
       if (typeof api.sendOverShopInfo === "function") {
-        api.sendOverShopInfo(playerId, line(parts));
+        api.sendOverShopInfo(playerId, shopLine(plain(parts), SHOP.ok));
         return true;
       }
     } catch (_) {}
@@ -449,13 +432,12 @@ export function overShop(playerId, parts) {
   return info(playerId, parts);
 }
 
-/** La même chose, en rouge : un clic qui n'a pas pu aboutir. */
+/** La même chose, en rouge sombre : un clic qui n'a pas pu aboutir. */
 export function shopError(playerId, parts) {
-  const styled = [text("✖ ", COLOURS.bad)].concat(partsOf(parts, COLOURS.bad));
   if (playerId && shopsOpen[playerId]) {
     try {
       if (typeof api.sendOverShopInfo === "function") {
-        api.sendOverShopInfo(playerId, line(styled));
+        api.sendOverShopInfo(playerId, shopLine("✖ " + plain(parts), SHOP.bad));
         return true;
       }
     } catch (_) {}

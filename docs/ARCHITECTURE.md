@@ -163,11 +163,13 @@ au format `temps|coups|nom`.
   joueur rejoint sa balle à pied, c'est une règle du jeu (un coup trop long se
   paie). Les seuls `setPosition` du joueur sont le départ d'un trou et le
   sauvetage d'une chute hors du monde.
-- **Fin de parcours** : `setDirectionArrow(joueur, "golfrush.next", tee, nom,
-  true, { color })` pose un chevron HUD (persistant côté client) vers le tee du
-  parcours suivant (`store.nextCourseAfter`, en boucle). Il est effacé par
-  `clearDirectionArrow` au départ du trou suivant et en quittant la partie ;
-  sans cette API, repli sur `groundArrowPath`.
+- **La flèche du HUD montre le trou qu'on joue** :
+  `setDirectionArrow(joueur, "golfrush.hole", holeCentre, "Hole", false, { color })`
+  à chaque `placeOnHole` — le chevron pointe la fin du parcours en cours, sans
+  distance ni nom de map. Il est effacé (`clearDirectionArrow`) quand la partie
+  se termine, quand on la quitte, et avant d'être reposé au trou suivant. Rien
+  ne pousse le joueur vers un autre parcours : finir un parcours, c'est finir.
+  Sans cette API, repli sur `groundArrowPath`.
 
 ## 8. Mémoire du monde
 
@@ -272,10 +274,9 @@ fin       seulement là on téléporte
 ```
 
 Le contrôle lit `heightAt(plan, x, z)` et attend `GEN.blocks.fairway` ; un chunk
-non chargé est demandé (`loader.ensure`) et la colonne repassera. Le chat
-annonce `ground checked: N columns · nothing missing` (ou `· M blocks
-replaced`), et `GEN.budget.verifyPerTick` (900) règle le nombre de colonnes
-relues par tick.
+non chargé est demandé (`loader.ensure`) et la colonne repassera. Le joueur ne
+reçoit qu'une ligne, `Zone ready · <nom> · mark the tee, then the hole.`, et
+`GEN.budget.verifyPerTick` (900) règle le nombre de colonnes relues par tick.
 
 ### Les arbres
 
@@ -332,8 +333,9 @@ chunks en X comme en Z, et une écriture dans un chunk non chargé serait perdue
 sans erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128
 en compte ~590, dont ~30 s'écartent devant le parcours, pour ~3 s de pose.
 
-Même seed, même forêt ; le chat annonce `Forest planted · N trees · M spots kept
-clear`, et `Forest refreshed · K cleared from your grass` quand une marque bouge.
+Même seed, même forêt. Rien n'est annoncé au joueur — les arbres sont du décor
+et la ligne du Shop est courte ; `api.log` garde la trace de chaque passe
+(`forest: N planted, M cleared`) pour le diagnostic et les tests.
 
 ## 9 bis 2. Une map voyage : sauvegarde, retour, reconstruction
 
@@ -388,9 +390,10 @@ déjà dans CE monde — les seeds dont le sol est posé, les maps dont les tabl
 le sont — donc une map ne se reconstruit qu'une fois : la deuxième partie est
 immédiate.
 
-Une reconstruction se lance aussi **à la fin d'une manche**, pour la map
-suivante : la flèche du HUD pointe sur son premier départ, et il doit exister
-quand le joueur y arrive (`session.finish` → `rebuild.ensure`).
+Une reconstruction se lance quand on **joue une map absente du monde**
+(`actions.playMap` → `rebuild.ensure`) : la partie démarre quand son sol est là.
+Finir un parcours, lui, ne lance rien : on ne pousse personne vers une autre
+map.
 
 ## 9 bis 3. Les marques du parcours
 
@@ -555,8 +558,7 @@ auteur (`store.ownerKey`). Conséquences, toutes dans `store.js` :
 - `store.playableCourses(joueur)` = les maps publiées **plus** les brouillons de
   ce joueur — il peut donc essayer son parcours avant de le montrer ;
 - `store.canPlay(map, joueur)` garde les autres dehors, y compris par
-  `courseStartingAt` (marcher sur le départ d'un brouillon ne lance rien) et par
-  `nextCourseAfter` (la flèche de fin ne propose que du jouable) ;
+  `courseStartingAt` (marcher sur le départ d'un brouillon ne lance rien) ;
 - `store.publishCourse(map, nom)` écrit le nom et `published: true`, puis
   sauvegarde : la map entre dans Play pour tout le monde, et `shop.rebuild()`
   réécrit la liste publique immédiatement.
@@ -634,9 +636,16 @@ Trois surfaces, et chacune a son rôle :
 passe par `api.sendOverShopInfo` : la ligne s'affiche **dans le Shop**, au même
 endroit que l'`onBoughtMessage` d'un article, deux secondes puis elle disparaît
 — au lieu de rester dans le chat et d'y noyer les coups des autres joueurs.
-`hud.shopError` fait la même chose en rouge (`✖`) pour un clic refusé. Chaque
-message garde son information la plus utile **en tête** (« Zone ready in … »,
-« Tee painted … »), parce que la ligne du Shop est courte.
+`hud.shopError` fait la même chose en rouge (`✖`) pour un clic refusé.
+
+La ligne est **aplatie en une seule teinte sombre** (`utils/text.plain`, puis
+`MESSAGES.shop` : vert foncé pour un retour, rouge foncé pour un refus) : le
+fond du Shop est vert lime, les couleurs du chat (jaune `title`, bleu `stroke`,
+vert fluo `good`) s'y perdent. Et le texte est réduit au strict nécessaire —
+`Tee marked.`, `Finish marked.`, `Hole 2 added · par 3 · My course`,
+`Path redrawn · Large Whirl`, `Zone ready · Sunset Links`, `Rebuilding
+Sunset Links…` : pas de coordonnées, pas de décompte de blocs, pas de mode
+d'emploi.
 
 Qui est concerné : `setSeed`, `generateZone`, `markTee`, `markHole`, `addHole`,
 `publishCourse`, `deleteCourse`, `stopRound`, `bringBall`, leurs erreurs, et les
@@ -675,7 +684,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   monde, ses maps reviennent et sont jouables par les autres ; jouer une map que
   le monde ne contient pas déclenche la reconstruction (le bloc d'or est là, la
   manche démarre), et la deuxième partie ne reconstruit rien.
-- `tests/shop.test.js` (18 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (20 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
   **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
@@ -716,6 +725,12 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
   génère rien et désactive les boutons qui demandent une map.
+- `tests/pathmode.test.js` (4 cas) : les six modes du parcours — la forme et la
+  largeur de `pathCells` (une ligne reste dans sa largeur, le slalom et le
+  tourbillon en sortent, « large » est bien plus large), l'application d'un mode
+  qui **efface** l'ancien chemin (ses colonnes redeviennent du fairway avec
+  l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
+  retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
 - `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
@@ -723,7 +738,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   marchant → départ sur la plaque → charge → coup → trou → fin), une frappe sur
   la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
   dans l'air, qu'un coup ne téléporte **jamais** le joueur, que la fin de
-  parcours pose une flèche HUD vers le tee suivant (effacée au départ suivant),
+  parcours pose une flèche HUD vers le trou joué, effacée à la fin et jamais
+  tournée vers un autre parcours,
   qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
   interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
   que les clubs sont distribués **renommés** (`customDisplayName`) et seulement

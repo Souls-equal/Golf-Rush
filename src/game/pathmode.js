@@ -24,7 +24,7 @@
 
 import { GEN } from "../config.js";
 import { planForSeed } from "../core/gen.js";
-import { bold, text } from "../utils/text.js";
+import { text } from "../utils/text.js";
 import * as forest from "./forest.js";
 import * as hud from "./hud.js";
 import * as marks from "./marks.js";
@@ -74,12 +74,12 @@ export function apply(course, options) {
 
   if (!holes.length) {
     hud.shopError(playerId, [
-      text("Mark a tee and a hole first: a path needs two ends.", hud.COLOURS.bad),
+      text("Add a hole first.", hud.COLOURS.bad),
     ]);
     return { ok: false, reason: "no hole" };
   }
   if (paint.isRunning()) {
-    hud.shopError(playerId, [text("A mark is still being painted — try again in a moment.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Painting — try again in a moment.", hud.COLOURS.bad)]);
     return { ok: false, reason: "painting" };
   }
 
@@ -101,20 +101,12 @@ export function apply(course, options) {
 
   paint.enqueue(operations, {
     playerId: playerId,
-    label: "Path",
-    /* Le décompte de blocs ne dit rien ici : on annonce le mode, pas un total. */
-    quiet: true,
     then: function () {
       /* 4. Les arbres suivent : ceux du nouveau chemin s'en vont, ceux de
        * l'ancien reviennent. */
       const plan = planForSeed(seed, Number(course.size) || 128);
       forest.refresh(plan, { playerId: playerId, plant: true });
-      hud.overShop(playerId, [
-        text("Path redrawn", hud.COLOURS.good),
-        text(" · ", hud.COLOURS.info),
-        bold(marks.styleName(course.mode), hud.COLOURS.title),
-        text(" · " + holes.length + " hole" + (holes.length === 1 ? "" : "s") + " traced again", hud.COLOURS.info),
-      ]);
+      hud.overShop(playerId, text("Path redrawn · " + marks.styleName(course.mode), hud.COLOURS.info));
       done();
     },
   });

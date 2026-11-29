@@ -95,16 +95,12 @@ export function mapSeed(playerId) {
 export function setSeed(playerId, token) {
   const raw = String(token === undefined || token === null ? "" : token).trim();
   if (!/^\d+$/.test(raw)) {
-    hud.shopError(playerId, [text("Type a whole number for the seed (digits only).", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Digits only.", hud.COLOURS.bad)]);
     return false;
   }
   const seed = normalizeSeed(raw);
   draftOf(playerId).seed = seed;
-  hud.overShop(playerId, [
-    text("Seed ", hud.COLOURS.good),
-    bold(String(seed), hud.COLOURS.stroke),
-    text(" · Generate a zone will build this terrain, always the same one.", hud.COLOURS.info),
-  ]);
+  hud.overShop(playerId, text("Seed " + seed, hud.COLOURS.info));
   return true;
 }
 
@@ -178,7 +174,7 @@ export function focusCourse(playerId, courseId) {
 export function startCourse(playerId, courseId, options) {
   let target = courseId ? store.findCourse(courseId) : null;
   if (courseId && !target) {
-    hud.shopError(playerId, [text("That map is gone: " + courseId + ".", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("That map is gone.", hud.COLOURS.bad)]);
     return { ok: false };
   }
   if (!target) {
@@ -186,7 +182,7 @@ export function startCourse(playerId, courseId, options) {
     target = (state.courseId && store.findCourse(state.courseId)) || store.firstCourse();
   }
   if (!target) {
-    hud.shopError(playerId, [text("No map yet — build one in Create.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("No map yet.", hud.COLOURS.bad)]);
     return { ok: false };
   }
   /* La map vient peut-être d'un autre monde — un serveur où ses blocs
@@ -196,7 +192,7 @@ export function startCourse(playerId, courseId, options) {
   const holeIndex = options && options.holeIndex;
   if (!Array.isArray(target.holes) || !target.holes.length) {
     hud.shopError(playerId, [
-      text("\"" + target.name + "\" has no hole yet — mark the tee and the hole, then Add the hole.", hud.COLOURS.bad),
+      text(target.name + " has no hole yet.", hud.COLOURS.bad),
     ]);
     return { ok: false };
   }
@@ -244,7 +240,7 @@ export function restoreMaps(playerId) {
 export function practice(playerId) {
   const result = tutorial.start(playerId, Date.now());
   if (!result.ok) {
-    hud.shopError(playerId, [text("Practice unavailable: " + result.reason + ".", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Practice unavailable.", hud.COLOURS.bad)]);
     return result;
   }
   return result;
@@ -412,12 +408,12 @@ function planOf(target) {
 export function markTee(playerId) {
   const standing = course.standingSurface(playerId);
   if (!standing) {
-    hud.shopError(playerId, [text("Stand on solid ground, in a loaded chunk, then mark.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Stand on the ground first.", hud.COLOURS.bad)]);
     return false;
   }
   const target = editingCourse(playerId);
   if (!target) {
-    hud.shopError(playerId, [text("No map yet: Create → New map first.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("No map yet.", hud.COLOURS.bad)]);
     return false;
   }
   const state = draftOf(playerId);
@@ -450,25 +446,19 @@ export function markTee(playerId) {
     },
   );
 
-  hud.overShop(playerId, [
-    text("Tee marked ", hud.COLOURS.good),
-    bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
-    text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
-    text(link.length ? " · " + marks.styleName(link[0].style) + " " + marks.styleKind(link[0].style) + " to the finish" : "", hud.COLOURS.good),
-    text(" · " + target.name + " · seed " + seed + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
-  ]);
+  hud.overShop(playerId, text("Tee marked.", hud.COLOURS.info));
   return true;
 }
 
 export function markHole(playerId) {
   const standing = course.standingSurface(playerId);
   if (!standing) {
-    hud.shopError(playerId, [text("Stand on solid ground, in a loaded chunk, then mark.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Stand on the ground first.", hud.COLOURS.bad)]);
     return false;
   }
   const target = editingCourse(playerId);
   if (!target) {
-    hud.shopError(playerId, [text("No map yet: Create → New map first.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("No map yet.", hud.COLOURS.bad)]);
     return false;
   }
   const state = draftOf(playerId);
@@ -497,13 +487,7 @@ export function markHole(playerId) {
     },
   );
 
-  hud.overShop(playerId, [
-    text("Finish marked ", hud.COLOURS.good),
-    bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
-    text(" · " + GEN.blocks.finish + " · grass ring r" + GEN.pads.finishRadius + " · green r" + GEN.pads.greenRadius, hud.COLOURS.info),
-    text(link.length ? " · " + marks.styleName(link[0].style) + " " + marks.styleKind(link[0].style) + " from the tee" : "", hud.COLOURS.good),
-    text(" · seed " + seed + " · buy Add the hole to keep it.", hud.COLOURS.info),
-  ]);
+  hud.overShop(playerId, text("Finish marked.", hud.COLOURS.info));
   return true;
 }
 
@@ -536,20 +520,20 @@ function modeFrom(token) {
 export function applyPathMode(playerId, token) {
   const target = editingCourse(playerId);
   if (!target) {
-    hud.shopError(playerId, [text("No map yet: Create → Generate a zone first.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("No map yet.", hud.COLOURS.bad)]);
     return false;
   }
   const mode = modeFrom(token);
   if (!mode) {
-    hud.shopError(playerId, [text("Pick a path mode in the list, then press Apply.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Pick a mode.", hud.COLOURS.bad)]);
     return false;
   }
   if (!target.holes || !target.holes.length) {
-    hud.shopError(playerId, [text("Mark a tee and a hole, then Add the hole: a path needs two ends.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Add a hole first.", hud.COLOURS.bad)]);
     return false;
   }
   if (paint.isRunning()) {
-    hud.shopError(playerId, [text("A mark is still being painted — press Apply again in a moment.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Painting — try again in a moment.", hud.COLOURS.bad)]);
     return false;
   }
 
@@ -572,19 +556,20 @@ export function applyPathMode(playerId, token) {
   return true;
 }
 
+
 export function addHole(playerId, parToken) {
   const target = editingCourse(playerId);
   if (!target) {
-    hud.shopError(playerId, [text("No map yet: create one in Create.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("No map yet.", hud.COLOURS.bad)]);
     return false;
   }
   const state = draftOf(playerId);
   if (!state.tee) {
-    hud.shopError(playerId, [text("Stand on the tee and buy Mark the tee first.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Mark the tee first.", hud.COLOURS.bad)]);
     return false;
   }
   if (!state.hole) {
-    hud.shopError(playerId, [text("Stand on the hole and buy Mark the hole first.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Mark the hole first.", hud.COLOURS.bad)]);
     return false;
   }
   const par = Math.max(1, Math.round(Number(parToken) || 3));
@@ -593,12 +578,10 @@ export function addHole(playerId, parToken) {
    * pour ce monde-ci (voir `rebuild.js`). */
   zones.markDressed(target.id);
   store.saveOwnMaps(playerId);
-  hud.overShop(playerId, [
-    text("Hole " + target.holes.length + " added to ", hud.COLOURS.good),
-    bold(target.name, hud.COLOURS.stroke),
-    text(" · " + target.holes.length + " hole(s) total · " + Math.round(course.holeDistance(hole)) + " blocks", hud.COLOURS.info),
-  ]);
-  say(playerId, [text("  " + course.pasteHole(hole.tee, hole.hole, hole.par), hud.COLOURS.stroke)]);
+  hud.overShop(
+    playerId,
+    text("Hole " + target.holes.length + " added · par " + hole.par + " · " + target.name, hud.COLOURS.info),
+  );
   state.tee = null;
   state.hole = null;
   return true;
@@ -629,18 +612,18 @@ function cleanName(token) {
 export function publishCourse(playerId, nameToken) {
   const target = editingCourse(playerId);
   if (!target) {
-    hud.shopError(playerId, [text("No map yet: Create → Generate a zone first.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("No map yet.", hud.COLOURS.bad)]);
     return false;
   }
   if (!target.holes.length) {
     hud.shopError(playerId, [
-      text("A course needs a hole: mark the tee, mark the hole, add the hole, then publish. ", hud.COLOURS.bad),
+      text("Add a hole first. ", hud.COLOURS.bad),
     ]);
     return false;
   }
   const name = cleanName(nameToken);
   if (!name) {
-    hud.shopError(playerId, [text("Type the name of the course, then press Publish.", hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Type a name first.", hud.COLOURS.bad)]);
     return false;
   }
   const first = !store.isPublished(target);
@@ -652,11 +635,7 @@ export function publishCourse(playerId, nameToken) {
    * autre serveur (voir `store.saveOwnMaps`). */
   store.saveOwnMaps(playerId);
   const holes = target.holes.length;
-  hud.overShop(playerId, [
-    text(first ? "Published " : "Renamed to ", hud.COLOURS.good),
-    bold(name, hud.COLOURS.title),
-    text(" · " + holes + " hole(s) · it is in Play → A player's map.", hud.COLOURS.info),
-  ]);
+  hud.overShop(playerId, text((first ? "Published " : "Renamed to ") + name, hud.COLOURS.info));
   /* Tout le monde l'apprend : c'est le moment où la map devient publique. */
   hud.published(name, holes, session.playerName(playerId));
   return true;
@@ -678,12 +657,12 @@ export function deleteCourse(playerId, courseId) {
   const doomed = courseId ? store.findCourse(courseId) : null;
   const name = doomed ? doomed.name : courseId;
   if (!courseId || !store.removeCourse(courseId)) {
-    hud.shopError(playerId, [text("Unknown map: " + (courseId || "?"), hud.COLOURS.bad)]);
+    hud.shopError(playerId, [text("Unknown map.", hud.COLOURS.bad)]);
     return false;
   }
   if (draftOf(playerId).courseId === courseId) draftOf(playerId).courseId = null;
   store.saveOwnMaps(playerId);
-  hud.overShop(playerId, text((name ? "\"" + name + "\"" : "Map") + " removed.", hud.COLOURS.info));
+  hud.overShop(playerId, text((name || "Map") + " deleted.", hud.COLOURS.info));
   return true;
 }
 

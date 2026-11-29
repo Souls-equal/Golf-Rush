@@ -162,7 +162,7 @@ test("le mode s'applique à tous les trous, et ne part pas d'une map vide", () =
   world.tick(5);
 
   applyMode(world, "Large Slalom");
-  assert.match(world.shopText(), /Path redrawn · Large Slalom · 2 holes traced again/);
+  assert.match(world.shopText(), /Path redrawn · Large Slalom/);
   const wide = pathCellsIn(world);
   assert.ok(wide.size > 400, "two large paths should cover a lot: " + wide.size);
 
