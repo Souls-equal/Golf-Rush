@@ -340,8 +340,8 @@ Play       play.hole.N (un par trou du parcours principal), play.practice,
            play.again, play.stop
 Create     create.seed (chiffres seulement) → create.zone (taille)
            → create.tee, create.hole (liste des maps) → create.add (nombre de
-           coups) → create.publish (nom au clavier) · outils : create.select,
-           create.remove (liste des maps)
+           coups) → create.publish (nom au clavier) · outils : create.remove
+           (liste des maps)
 utilitaires util.ball (« Bring my ball ») dans la catégorie PAR DÉFAUT de Bloxd
            `classicGame:utilities`, qu'on ne configure pas : elle garde son
            titre et son icône. L'article est `hidden` tant que le joueur n'a
@@ -358,8 +358,9 @@ Create se lit de haut en bas comme une recette : **le seed d'abord** (c'est lui
 qui définit le terrain), puis **Generate a zone** (on choisit la taille, on
 appuie, on est téléporté), puis les deux marques marchées, le nombre de coups, et
 enfin **Publish the map**. Il n'y a **pas de bouton « New map »** — générer une
-zone crée la map (`gen-N`) et l'installe comme map éditée — et plus de bouton
-d'info « Editing … » : le premier bouton est le seed.
+zone crée la map (`gen-N`) et l'installe comme map éditée —, plus de bouton
+d'info « Editing … », et plus de bouton « Edit a map » (agir sur une map suffit à
+la sélectionner) : le premier bouton est le seed.
 
 ### Brouillon → publiée
 
@@ -391,9 +392,11 @@ console du propriétaire : `/gr dump`, `/gr reload`, `/gr autopar`, `/gr undo`
 d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
 
 - la liste des maps est posée sur **chaque** bouton de Create qui agit sur une
-  map (voir ci-dessus), avec `initialValue` = la map éditée : l'article dit donc
-  toujours sur quelle map il va agir, et un clic suffit (plus besoin de passer
-  par « Edit a map » avant chaque marque) ;
+  map (`create.tee`, `create.hole`, `create.remove`), avec `initialValue` = la
+  map éditée : l'article dit donc toujours sur quelle map il va agir, et un clic
+  suffit. Il n'y a **pas de bouton « Edit a map »** : agir sur une map la rend
+  éditée (`shop.targetMap` → `actions.focusCourse`), et une map dont on ne veut
+  plus se supprime pour être refaite ;
 - `create.seed` est un champ **nombre** (`type: "number"`, chiffres seulement :
   `actions.setSeed` refuse les lettres), `create.add` aussi (le nombre de coups
   se tape, borné à 1 → 20), `create.publish` est un champ **texte** (le nom de

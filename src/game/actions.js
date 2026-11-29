@@ -333,7 +333,7 @@ export function createCourse(playerId, id, name) {
     published: false,
   });
   if (!created) {
-    hud.plainError(playerId, [text("A map named \"" + clean + "\" already exists — pick it in Edit a map.", hud.COLOURS.bad)]);
+    hud.plainError(playerId, [text("A map named \"" + clean + "\" already exists — delete it first, or pick another name.", hud.COLOURS.bad)]);
     return null;
   }
   draftOf(playerId).courseId = created.id;
