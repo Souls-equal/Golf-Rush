@@ -739,7 +739,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   qui **efface** l'ancien chemin (ses colonnes redeviennent du fairway avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (20 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
   **n'écrit aucun bloc**, joue un trou complet (construction en
@@ -757,7 +757,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   procédurale est posée loin (fairway et végétation seulement, sans trou), que
   `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
   l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté
-  devient jouable, et qu'aucune erreur interne n'est journalisée. C'est le test qui
+  devient jouable, que rien ne pousse tout seul (tous les mobs sont refusés sauf
+  la balle, un `NPC`), et qu'aucune erreur interne n'est journalisée. C'est le test qui
   attrape les erreurs d'API.
 - `tests/gen.test.js` : le plan procédural (même seed → même zone, fairway
   partout avec sa végétation, relief dans les bornes et sans falaise —
@@ -813,6 +814,11 @@ README.
   téléport, aucun parcours enregistré).
 - **Pas de sauvegarde de partie en cours** : quitter le lobby abandonne la
   partie (la balle est supprimée).
+- **Rien ne pousse tout seul** : `onWorldAttemptSpawnMob` refuse (`preventSpawn`)
+  tout type de mob qui n'est pas `BALL.mobType` (`NPC`). Un monde de golf ne
+  contient ni animaux ni monstres, et une seule sorte d'entité est admise : la
+  balle. Le test de bout en bout vérifie les deux côtés — les intrus sont
+  refusés, `/gr practice` arrive quand même à spawner la balle.
 - **`protectBlocks` protège tout le monde sauf le propriétaire** : la main d'un
   joueur ne casse ni ne pose de bloc, et il ne peut rien jeter par terre. Ce
   réglage ne concerne **pas** la construction : les boutons de Create écrivent
