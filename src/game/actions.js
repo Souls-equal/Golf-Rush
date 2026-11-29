@@ -88,6 +88,21 @@ export function selectCourse(playerId, courseId) {
   return true;
 }
 
+/**
+ * Choisit la map éditée en silence, pour un bouton du Shop qui porte lui-même
+ * sa liste (« Mark the tee », « Delete a map »…). Pas de message : le bouton
+ * affichait déjà la map, il n'y a rien à confirmer.
+ *
+ * @returns {object|null} la map, ou null si elle n'est pas éditable (le
+ *   parcours principal ne se marque jamais en jeu)
+ */
+export function focusCourse(playerId, courseId) {
+  const target = courseId ? store.findCourse(courseId) : null;
+  if (!target || target.id === "main") return null;
+  draftOf(playerId).courseId = target.id;
+  return target;
+}
+
 /* ------------------------------------------------------------------ *
  * Jouer
  * ------------------------------------------------------------------ */

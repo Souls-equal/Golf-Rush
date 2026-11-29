@@ -297,13 +297,35 @@ est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité)
 
 ```
 Play       play.hole.N (un par trou du parcours principal), play.practice,
-           play.map (liste déroulante), play.again, play.stop
-Create     create.zone (liste de tailles), create.new (texte), create.select,
-           create.tee, create.hole, create.add (par), create.undo,
-           create.remove, create.autopar, create.dump, create.reload
+           play.map (liste des maps), play.again, play.stop
+Create     create.draft (état, non cliquable), create.zone (taille),
+           create.new (nom), create.select, create.tee, create.hole (liste des
+           maps), create.add (par), create.undo, create.remove, create.autopar
+           (liste des maps), create.dump, create.reload
 Clubhouse  status, ball, top, pb, maps, clubs, give, rename, wind, gust, toggle
 Tuning     tune.<clé> (texte), un article par réglage
 ```
+
+**Une saisie par bouton, un bouton pour valider.** Tout article qui a besoin
+d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
+
+- la liste des maps est posée sur **chaque** bouton de Create qui agit sur une
+  map (voir ci-dessus), avec `initialValue` = la map éditée : l'article dit donc
+  toujours sur quelle map il va agir, et un clic suffit (plus besoin de passer
+  par « Edit a map » avant chaque marque) ;
+- `create.zone` (taille), `create.add` (par), `tune.<clé>` (valeur) portent la
+  valeur courante en `initialValue` ;
+- **jamais `autoSubmit`** : dérouler une liste ne doit pas déclencher l'action,
+  sinon on ne peut plus choisir sans agir — et comme `refresh()` réécrit les
+  articles du joueur après chaque clic, un `autoSubmit` pouvait rejouer un clic
+  tout seul. On choisit, **puis** on appuie sur le bouton de l'article ;
+- un article qui ne peut rien faire est `canBuy: false` (aucune map, par pas
+  encore marqué) au lieu d'échouer en silence après le clic.
+
+`shop.targetMap(joueur, saisie)` traduit le libellé de la liste (`id · nom`) en
+map éditée via `actions.focusCourse` (silencieux : le bouton affichait déjà la
+map). Une map disparue entre deux ouvertures du Shop donne un message clair,
+pas une exception.
 
 Deux niveaux : `createShopItem` (global, construit une fois au premier tick) et
 `createShopItemForPlayer` (par joueur). Tout ce qui dépend du joueur — sa
@@ -325,7 +347,7 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/shop.test.js` (8 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (11 cas) : charge le bundle, vérifie que le Shop a ses
   quatre catégories, un bouton par trou et **aucun prix**, qu'un clic sur
   `play.hole.3` démarre le trou 3, que la pratique n'écrit aucun bloc, qu'une
   map construite en marchant apparaît dans la liste déroulante et se joue, qu'un
@@ -333,7 +355,12 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   réglage écrit la valeur, et qu'une zone générée n'écrit **que** dans des
   chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
   moteur : le test exige zéro écriture perdue), et que chaque `image` du Shop
-  est un vrai nom de bloc ou d'item.
+  est un vrai nom de bloc ou d'item. Trois cas couvrent les **saisies** : chaque
+  bouton qui agit sur une map porte sa liste avec l'`initialValue` dedans (et
+  aucun article n'a d'`autoSubmit`), un clic sur « Mark the tee » marque la map
+  choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
+  message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
+  génère rien et désactive les boutons qui demandent une map.
 - `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
