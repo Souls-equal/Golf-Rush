@@ -169,9 +169,15 @@ export function handle(playerId, raw) {
       actions.deleteCourse(playerId, argument);
       return true;
 
+    case "seed":
+      actions.setSeed(playerId, argument);
+      return true;
+
     case "random":
     case "gen":
     case "generate":
+      /* `/gr gen 48 [seed]` : le seed est ce qui définit le terrain. */
+      if (parts.length > 1) actions.setSeed(playerId, parts[1]);
       actions.generateZone(playerId, argument);
       return true;
 

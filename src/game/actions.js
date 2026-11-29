@@ -15,7 +15,7 @@
  */
 
 import { GEN } from "../config.js";
-import { pathCells, pathStyle } from "../core/gen.js";
+import { mixSeeds, normalizeSeed, pathCells, pathStyle, seedFromText } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
@@ -36,7 +36,7 @@ const drafts = new Map();
 export function draftOf(playerId) {
   let state = drafts.get(playerId);
   if (!state) {
-    state = { courseId: null, tee: null, hole: null };
+    state = { courseId: null, tee: null, hole: null, seed: null };
     drafts.set(playerId, state);
   }
   return state;
@@ -44,6 +44,64 @@ export function draftOf(playerId) {
 
 export function forgetPlayer(playerId) {
   drafts.delete(playerId);
+}
+
+/* ------------------------------------------------------------------ *
+ * Seeds : le terrain et les marques ne tirent plus rien au sort
+ * ------------------------------------------------------------------ */
+
+/**
+ * Le seed d'une map : celui enregistré à la génération, sinon un nombre dérivé
+ * de son nom (les maps écrites à la main dans `config.js` en ont donc un
+ * aussi). Sert de base à TOUTE la peinture : mêmes blocs aux mêmes endroits.
+ */
+export function seedOf(target) {
+  if (!target) return 1;
+  const stored = Number(target.seed);
+  if (Number.isFinite(stored) && stored >= 1) return normalizeSeed(stored);
+  return seedFromText(target.id);
+}
+
+/** Le premier seed libre : 1, 2, 3… Aucun tirage, juste un compte. */
+export function freeSeed() {
+  const taken = new Set();
+  const list = store.allCourses();
+  for (let i = 0; i < list.length; i++) {
+    if (Number.isFinite(Number(list[i].seed)) && Number(list[i].seed) >= 1) taken.add(Number(list[i].seed));
+  }
+  let seed = 1;
+  while (taken.has(seed)) seed++;
+  return seed;
+}
+
+/** Le seed que la prochaine zone utilisera : celui du brouillon, sinon le
+ * premier libre. Il est mémorisé dans le brouillon pour rester stable tant que
+ * le joueur ne le change pas. */
+export function mapSeed(playerId) {
+  const state = draftOf(playerId);
+  if (state.seed === null || state.seed === undefined) state.seed = freeSeed();
+  return normalizeSeed(state.seed);
+}
+
+/**
+ * Change le seed de la prochaine zone : un nombre, ou un mot (« golf » donne
+ * toujours le même nombre). Rien n'est tiré au hasard.
+ */
+export function setSeed(playerId, token) {
+  const raw = String(token === undefined || token === null ? "" : token).trim();
+  if (!raw) {
+    hud.plainError(playerId, [text("Type a seed: a number, or a word.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const seed = seedFromText(raw);
+  draftOf(playerId).seed = seed;
+  hud.info(playerId, [
+    text("Seed ", hud.COLOURS.good),
+    bold(String(seed), hud.COLOURS.stroke),
+    text(raw === String(seed) ? "" : " (from \"" + raw + "\")", hud.COLOURS.info),
+    text(" · Generate a zone will build this terrain, always the same one.", hud.COLOURS.info),
+  ]);
+  return true;
 }
 
 /* ------------------------------------------------------------------ *
@@ -288,16 +346,23 @@ export function createCourse(playerId, id, name) {
 }
 
 /**
- * La bande qui relie le départ au green. Tirée au sort à chaque trou : ligne
- * droite, arc ou S (`GEN.blocks.path`, `GEN.pads.pathHalfWidth`). Elle s'arrête
- * avant le green pour ne pas le recouvrir.
+ * La bande qui relie le départ au green. L'allure (droite, arc ou S) vient du
+ * seed de la map MÉLANGÉ aux deux positions (`GEN.blocks.path`,
+ * `GEN.pads.pathHalfWidth`) : le même trou donne toujours le même tracé, un
+ * autre trou un autre tracé. Elle s'arrête avant le green pour ne pas le
+ * recouvrir.
  *
+ * @param {number[]} from le départ `[x, y, z]`
+ * @param {number[]} to le trou `[x, y, z]`
+ * @param {number} courseSeed le seed de la map
  * @returns {Array<object>} une opération de peinture, ou rien si les deux
  *   marques sont trop proches
  */
-function linkOperations(from, to) {
+function linkOperations(from, to, courseSeed) {
   if (!from || !to) return [];
-  const seed = Math.floor(Math.random() * 99999) + 1;
+  /* Toujours (départ, trou) dans cet ordre : marquer le trou en premier puis
+   * le départ donne exactement le même chemin. */
+  const seed = mixSeeds(courseSeed, from[0], from[2], to[0], to[2], 23);
   const trimEnd = Math.max(1, Math.round(Number(GEN.pads.greenRadius) || 6) + 1);
   const cells = pathCells([from[0], from[2]], [to[0], to[2]], {
     seed,
@@ -335,11 +400,13 @@ export function markTee(playerId) {
   }
   const state = draftOf(playerId);
   state.tee = standing;
+  const seed = seedOf(target);
 
   /* Le chemin d'abord (s'il y a déjà une fin), puis le tablier, puis le bloc
    * d'or : dans l'autre ordre, l'herbe recouvrirait la marque. Rien ne bouge en
-   * Y : on échange des surfaces. */
-  const link = linkOperations(standing, state.hole);
+   * Y : on échange des surfaces. Tous les rayons organiques viennent du seed de
+   * la map et de la position : rien n'est tiré au sort. */
+  const link = linkOperations(standing, state.hole, seed);
   paint.enqueue(
     link.concat([
       {
@@ -348,7 +415,7 @@ export function markTee(playerId) {
         z: standing[2],
         radius: GEN.pads.teeRadius,
         wobble: GEN.pads.teeWobble,
-        seed: Math.floor(Math.random() * 99999) + 1,
+        seed: mixSeeds(seed, standing[0], standing[2], GEN.pads.teeRadius, 11),
         block: GEN.blocks.grass,
         centreY: standing[1],
       },
@@ -362,7 +429,7 @@ export function markTee(playerId) {
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
     text(link.length ? " · " + styleName(link[0].style) + " path to the finish" : "", hud.COLOURS.good),
-    text(" · map " + target.id + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
+    text(" · map " + target.id + " · seed " + seed + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
   ]);
   return true;
 }
@@ -380,10 +447,12 @@ export function markHole(playerId) {
   }
   const state = draftOf(playerId);
   state.hole = standing;
+  const seed = seedOf(target);
 
   /* Le chemin, puis le grand tablier d'herbe, puis le green plus petit, puis
-   * la marque : chaque étape recouvre la précédente, la marque recouvre tout. */
-  const link = linkOperations(state.tee, standing);
+   * la marque : chaque étape recouvre la précédente, la marque recouvre tout.
+   * Même seed + mêmes positions = mêmes blocs, au bloc près. */
+  const link = linkOperations(state.tee, standing, seed);
   paint.enqueue(
     link.concat([
       {
@@ -392,7 +461,7 @@ export function markHole(playerId) {
         z: standing[2],
         radius: GEN.pads.finishRadius,
         wobble: GEN.pads.finishWobble,
-        seed: Math.floor(Math.random() * 99999) + 1,
+        seed: mixSeeds(seed, standing[0], standing[2], GEN.pads.finishRadius, 31),
         block: GEN.blocks.grass,
         centreY: standing[1],
       },
@@ -402,7 +471,7 @@ export function markHole(playerId) {
         z: standing[2],
         radius: GEN.pads.greenRadius,
         wobble: GEN.pads.greenWobble,
-        seed: Math.floor(Math.random() * 99999) + 1,
+        seed: mixSeeds(seed, standing[0], standing[2], GEN.pads.greenRadius, 37),
         block: GEN.blocks.green,
         centreY: standing[1],
       },
@@ -416,7 +485,7 @@ export function markHole(playerId) {
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.finish + " · grass ring r" + GEN.pads.finishRadius + " · green r" + GEN.pads.greenRadius, hud.COLOURS.info),
     text(link.length ? " · " + styleName(link[0].style) + " path from the tee" : "", hud.COLOURS.good),
-    text(" · buy Add the hole to keep it.", hud.COLOURS.info),
+    text(" · seed " + seed + " · buy Add the hole to keep it.", hud.COLOURS.info),
   ]);
   return true;
 }
@@ -472,12 +541,18 @@ export function deleteCourse(playerId, courseId) {
 }
 
 export function generateZone(playerId, size) {
+  const state = draftOf(playerId);
+  const seed = mapSeed(playerId);
   const result = generator.start(playerId, {
+    seed,
     size: Number(size) || undefined,
     /* La zone devient la map éditée : Mark the tee / Mark the hole tombent
-     * directement dessus. */
+     * directement dessus. Le seed du brouillon avance d'un cran : le prochain
+     * Generate fera un autre terrain sans rien retaper, et le seed utilisé
+     * reste lisible dans la map (`course.seed`). */
     onCourse(courseRef) {
-      draftOf(playerId).courseId = courseRef.id;
+      state.courseId = courseRef.id;
+      if (Number(courseRef.seed) === seed) state.seed = seed + 1;
     },
   });
   if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
