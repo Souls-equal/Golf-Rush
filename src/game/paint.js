@@ -27,6 +27,15 @@ import * as hud from "./hud.js";
 /* La végétation du fairway n'est pas du terrain : elle est retirée au-dessus
  * d'une marque, sinon le bloc d'or ou le trou serait enterré. */
 const PLANTS = [GEN.blocks.vegetation];
+
+/* Tout ce qui pousse au-dessus du sol — végétation, troncs, feuilles — est
+ * ignoré quand on cherche la surface : une colonne se peint sur la TERRE,
+ * jamais sur le haut d'un arbre (la forêt du fairway arrive après les marques,
+ * mais on peut re-marquer un trou une fois qu'elle a poussé). */
+const GROWTH = PLANTS.slice();
+for (let i = 0; i < GEN.trees.species.length; i++) {
+  GROWTH.push(GEN.trees.species[i].log, GEN.trees.species[i].leaves);
+}
 const UNPAINTABLE = ["Air", "Unloaded", "Water", "Flowing Water", "Lava", "Flowing Lava"];
 const MAX_STALL_TICKS = 300;
 
@@ -73,7 +82,7 @@ function surfaceAt(x, z, centreY) {
     const name = blockAt(x, y, z);
     if (name === "Unloaded" || name === null) return { ready: false };
     if (name === "Air") continue;
-    if (PLANTS.indexOf(name) >= 0) continue;
+    if (GROWTH.indexOf(name) >= 0) continue;
     if (UNPAINTABLE.indexOf(name) >= 0) return { ready: true, y: null };
     return { ready: true, y };
   }
@@ -132,8 +141,12 @@ function normalize(operations) {
  * recouverte) et deux marques qui se suivent sont mises à la queue leu leu :
  * on peut marquer le départ puis le trou sans attendre.
  *
+ * `options.then` est appelé **une fois, quand le dernier bloc de cette marque
+ * est posé** : c'est ainsi que la forêt sait que l'herbe du parcours est
+ * terminée (`src/game/forest.js`).
+ *
  * @param {Array<object>} operations
- * @param {{playerId?:string, label?:string}} [options]
+ * @param {{playerId?:string, label?:string, then?:Function}} [options]
  */
 export function enqueue(operations, options) {
   if (!Array.isArray(operations) || !operations.length) return { ok: false, reason: "nothing to paint" };
@@ -145,6 +158,8 @@ export function enqueue(operations, options) {
     ops[i].label = label;
     ops[i].playerId = playerId;
   }
+  const then = options && typeof options.then === "function" ? options.then : null;
+  if (then) ops[ops.length - 1].then = then;
 
   if (!job) {
     job = {
@@ -191,6 +206,18 @@ function finish() {
   }
 }
 
+/* Le dernier bloc d'une marque est posé : la marque existe. */
+function done(op) {
+  if (!op || typeof op.then !== "function") return;
+  const then = op.then;
+  op.then = null;
+  try {
+    then();
+  } catch (error) {
+    report(error);
+  }
+}
+
 function step() {
   if (!job) return;
   const perTick = Math.max(1, Math.round(Number(GEN.budget && GEN.budget.paintPerTick) || 150));
@@ -212,6 +239,7 @@ function step() {
       painted++;
       countFor(op.label, op.playerId).count++;
       job.index++;
+      done(op);
       continue;
     }
 
@@ -243,6 +271,7 @@ function step() {
     }
 
     job.index++;
+    done(op);
   }
 
   if (painted === 0) {

@@ -13,21 +13,20 @@
  *   3. **relire chaque colonne de la zone** pour être sûr que le sol est
  *      complet : une colonne vide est reposée, avec ses huit voisines. Rien ne
  *      doit manquer, sinon le joueur tombe à travers sa map ;
- *   4. planter les arbres du fairway : toutes les feuilles d'abord, tous les
- *      troncs ensuite (une forêt serrée, voir `GEN.trees`) ;
- *   5. enregistrer la zone comme map et y téléporter le joueur, qui marque
+ *   4. enregistrer la zone comme map et y téléporter le joueur, qui marque
  *      ensuite son départ et son trou (voir `src/game/paint.js`).
  *
- * Une zone n'a NI départ NI trou au moment où elle sort de terre : c'est une
- * map vide de collines, et c'est le joueur qui décide où elle commence et où
- * elle finit.
+ * Une zone n'a NI départ NI trou NI arbre au moment où elle sort de terre :
+ * c'est une map nue de collines, et c'est le joueur qui décide où elle commence
+ * et où elle finit. La forêt du fairway se plante après, quand son herbe est
+ * posée (`src/game/forest.js`).
  *
  * Une seule génération à la fois : deux `setBlockRect` concurrents sur la même
  * zone, et c'est le sol qui part en morceaux.
  */
 
 import { GEN } from "../config.js";
-import { createStream, heightAt, normalizeSeed, planForSeed, treeRects, treeTop, treesInPlan } from "../core/gen.js";
+import { createStream, heightAt, normalizeSeed, planForSeed } from "../core/gen.js";
 import { clamp } from "../utils/math.js";
 import { afterTicks } from "../utils/scheduler.js";
 import { text } from "../utils/text.js";
@@ -94,13 +93,6 @@ export function start(playerId, options) {
     queue: [],
     rects: 0,
     blocks: 0,
-    /* Les arbres : la liste est calculée avec le plan (même seed, même
-     * forêt), les feuilles se plantent avant les troncs. */
-    trees: treesInPlan(plan),
-    treeIndex: 0,
-    treeTrunks: false,
-    treesPlaced: 0,
-    treeStalls: 0,
     startedMs: Date.now(),
     /* Un chunk n'est chargé qu'autour d'un joueur : sans ces appels, les
      * `setBlockRect` d'une zone à 60 000 blocs ne feraient RIEN, sans erreur. */
@@ -334,82 +326,6 @@ function placeRect(rect) {
   return placed;
 }
 
-/* ------------------------------------------------------------------ *
- * Les arbres
- * ------------------------------------------------------------------ */
-
-/**
- * Les quatre coins du houppier sont-ils dans des chunks chargés ? Un arbre fait
- * 5 blocs de large : il peut chevaucher deux chunks en X comme en Z, donc on
- * demande les quatre coins (aux deux hauteurs utiles) avant d'écrire.
- */
-function treeLoaded(loader, tree) {
-  const low = tree.y + 1;
-  const high = treeTop(tree);
-  const corners = [
-    [-2, -2],
-    [2, -2],
-    [-2, 2],
-    [2, 2],
-  ];
-  let ready = true;
-  for (let i = 0; i < corners.length; i++) {
-    if (!loader.ensure(tree.x + corners[i][0], low, tree.z + corners[i][1])) ready = false;
-    if (!loader.ensure(tree.x + corners[i][0], high, tree.z + corners[i][1])) ready = false;
-  }
-  return ready;
-}
-
-/**
- * Plante `treesPerTick` arbres. Toutes les feuilles d'abord, tous les troncs
- * ensuite : dans une forêt serrée les houppiers se recouvrent, et un tronc
- * planté en même temps que sa propre couronne finirait sous celle du voisin.
- *
- * @returns {boolean} true quand tout est planté (ou quand la génération a été
- *   abandonnée : `job` vaut alors null et l'appelant ne fait rien de plus)
- */
-function plantTrees() {
-  const current = job;
-  if (!current) return true;
-  if (!current.trees.length) return true;
-  const budget = Math.max(1, Math.round(Number((GEN.budget || {}).treesPerTick) || 8));
-  current.loader.beginTick();
-
-  let planted = 0;
-  while (planted < budget && current.treeIndex < current.trees.length) {
-    const tree = current.trees[current.treeIndex];
-    if (!treeLoaded(current.loader, tree)) break;
-    const rects = treeRects(tree, { only: current.treeTrunks ? "trunk" : "leaves" });
-    for (let i = 0; i < rects.length; i++) {
-      const cost = placeRect(rects[i]);
-      current.blocks += cost;
-      current.rects++;
-    }
-    current.treeIndex++;
-    if (!current.treeTrunks) current.treesPlaced++;
-    planted++;
-  }
-
-  if (current.treeIndex >= current.trees.length) {
-    if (current.treeTrunks) return true;
-    /* Toutes les feuilles sont posées : on repasse pour les troncs. */
-    current.treeTrunks = true;
-    current.treeIndex = 0;
-    return false;
-  }
-
-  if (planted === 0) {
-    current.treeStalls++;
-    if (current.treeStalls > MAX_STALL_TICKS) {
-      abort("The world refused to load the chunks of this zone — the trees were skipped, the ground is complete.");
-      return true;
-    }
-  } else {
-    current.treeStalls = 0;
-  }
-  return false;
-}
-
 const CHUNKS_PER_TICK = 8;
 const MAX_STALL_TICKS = 400;
 
@@ -475,12 +391,6 @@ function step() {
         return;
       }
     }
-    /* Le sol est complet : les arbres. */
-    if (!plantTrees()) {
-      if (job) schedule();
-      return;
-    }
-    if (!job) return;
     finish();
     return;
   }
@@ -545,10 +455,6 @@ function finish() {
     text("Zone ready in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
     text(" · seed " + current.seed, hud.COLOURS.good),
     text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
-    text(
-      current.treesPlaced ? " · " + current.treesPlaced + " trees (maple, pine, cedar)" : " · no trees",
-      hud.COLOURS.info,
-    ),
     text(
       " · ground checked: " +
         current.verifyReads +

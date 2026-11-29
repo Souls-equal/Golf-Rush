@@ -223,8 +223,7 @@ sort avec `/gr dump`, donc une zone se rejoue à l'identique à partir de
 `src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
 le vérifie (`tests/gen.test.js`).
 
-**Au départ, une zone n'est rien d'autre que des collines de fairway sous une
-forêt dense** :
+**Au départ, une zone n'est rien d'autre que des collines de fairway** :
 
 - **Des collines basiques** : `GEN.hills.waves` collines en travers de la zone,
   0 → `GEN.hills.amplitude` blocs (4). Deux cases voisines ne diffèrent jamais
@@ -232,16 +231,16 @@ forêt dense** :
 - **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
   (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
   ni couloir, ni green : la forme du parcours vient après.
-- **Des arbres partout** : voir juste en dessous.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
-  900 blocs par tick au maximum (`GEN.budget`), et 20 arbres par tick
-  (`treesPerTick`) — le serveur ne fige pas.
+  900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
 - **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
   génération **relit ses colonnes** — une sur quatre d'abord, puis **toutes** —
   et repose immédiatement toute colonne vide, avec ses huit voisines. Une zone
   n'est jamais laissée trouée : le chat annonce `ground checked: N columns ·
   nothing missing` (ou `· M blocks replaced`). `GEN.budget.verifyPerTick`
   (900) règle le nombre de colonnes relues par tick.
+- **Pas un arbre à ce moment-là** : la forêt se plante après, quand ton herbe
+  est posée (voir plus bas).
 - **Le joueur est téléporté au milieu de la zone à la fin**, pas pendant : il
   n'y a pas de sol avant.
 - **Les chunks sont chargés avant d'être écrits** : une zone à 60 000 blocs du
@@ -256,12 +255,17 @@ décide où elle commence et où elle finit, en marchant.
 
 ### Les arbres
 
-La zone n'est pas une plaine : c'est une **forêt serrée**. Un arbre par case
-d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans sa case** par le
-seed (sinon on verrait un damier), avec 90 % de chance de pousser
-(`GEN.trees.chance`) — c'est ce décalage qui fait que les houppiers se touchent
-et se recouvrent. `GEN.trees.clearing` (4) garde un rond vide au centre, là où
-tu arrives.
+La zone sort nue ; la forêt pousse **à la toute fin**, quand tu as posé ton
+herbe. `Mark the hole` peint le dernier tablier, le chemin et le green, et son
+dernier bloc déclenche la plantation (`src/game/forest.js`) : à ce
+moment-là, une colonne peinte n'est plus du fairway, donc **l'arbre qui tomberait
+dessus passe son tour**. La forêt contourne le parcours au lieu de le recouvrir —
+sans jamais avoir à arracher un arbre.
+
+Un arbre par case d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans
+sa case** par le seed (sinon on verrait un damier), avec 90 % de chance de
+pousser (`GEN.trees.chance`) : c'est ce décalage qui fait que les houppiers se
+touchent et se recouvrent.
 
 ```
 tronc        1 → 3 blocs au-dessus du sol          Maple Log / Pine Log / Cedar Log
@@ -274,7 +278,8 @@ sommet       la croix   010
 
 Trois essences, tirées par le seed ; une hauteur de tronc et une essence par
 arbre. Comme tout le reste, c'est **déterministe** : le même seed replante
-exactement la même forêt.
+exactement la même forêt. `GEN.trees.clearing` (4) garde un rond vide au milieu
+de la zone, là où tu arrives.
 
 Deux détails qui comptent :
 
@@ -285,10 +290,9 @@ Deux détails qui comptent :
   blocs de large, ça chevauche deux chunks en X comme en Z, et une écriture dans
   un chunk non chargé serait perdue sans erreur.
 
-Le chat confirme : `590 trees (maple, pine, cedar)`. Les marques du joueur
-(`Mark the tee`, `Mark the hole`) peignent la **surface** et ne touchent pas aux
-arbres : un tronc peut donc se dresser juste à côté de ton bloc d'or — à toi de
-choisir un coin dégagé.
+Le chat confirme : `Forest planted · 559 trees · 31 skipped where you painted`.
+Une zone de 128 en compte ~590 pour ~30 colonnes prises par le parcours, et se
+plante en ~3 s.
 
 ### Le départ et la fin, marqués en marchant
 
