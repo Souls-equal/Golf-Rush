@@ -163,7 +163,7 @@ export function handle(playerId, raw) {
         hud.plainError(playerId, [text("Invalid hole number (1 → " + target.holes.length + ").", hud.COLOURS.bad)]);
         return true;
       }
-      hud.info(playerId, text("Hole " + index + " removed from " + target.id + ".", hud.COLOURS.info));
+      hud.info(playerId, text("Hole " + index + " removed from " + target.name + ".", hud.COLOURS.info));
       return true;
     }
 

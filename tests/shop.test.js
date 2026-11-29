@@ -213,7 +213,7 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   assert.ok(mapButton.userInput, "no map dropdown");
   assert.ok(Array.from(mapButton.userInput.dropdownOptions).join(",").indexOf("links") >= 0);
 
-  world.buy("p1", "play.map", "links · links");
+  world.buy("p1", "play.map", "links");
   world.tick(5);
   assert.match(world.text(), /Hole 1\/1/);
   assert.ok(world.ballOf("p1"));
@@ -365,9 +365,9 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
 
   /* Enfin le trou : la map devient jouable. */
   world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added to gen-1/);
+  assert.match(world.text(), /Hole 1 added to Procedural Zone 1/);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "play.map", "gen-1 · Procedural Zone 1");
+  world.buy("p1", "play.map", "Procedural Zone 1");
   world.tick(10);
   assert.match(world.text(), /Hole 1\/1/);
   assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
@@ -440,15 +440,15 @@ test("every selection button carries its own list and its own buy button", () =>
   const tee = world.shopItem("p1", "create.tee");
   assert.equal(tee.buyButtonText, "Mark", "the tee button must ask to be pressed");
   assert.equal(tee.userInput.type, "dropdown");
-  assert.equal(tee.userInput.initialValue, "beta · beta");
+  assert.equal(tee.userInput.initialValue, "beta");
 
   /* Plus de bouton « Edit a map » : la map sur laquelle on agit EST la map
    * éditée (`shop.targetMap` → `actions.focusCourse`). Supprimer et refaire
    * suffit à choisir. */
   assert.equal(world.shopItem("p1", "create.select"), null, "Edit a map is still in the shop");
-  world.buy("p1", "create.hole", "alpha · alpha");
+  world.buy("p1", "create.hole", "alpha");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha · alpha");
+  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha");
 
   /* Chaque bouton qui agit sur une map porte la liste, et la liste contient
    * bien les deux maps : on choisit, puis on appuie sur son bouton. */
@@ -487,10 +487,10 @@ test("a building button acts on the map named in its own list", () => {
 
   /* Le brouillon est sur beta, mais on choisit alpha dans la liste du bouton :
    * c'est alpha qui est marquée, et le bouton suit. */
-  world.buy("p1", "create.tee", "alpha · alpha");
+  world.buy("p1", "create.tee", "alpha");
   world.tick(30);
-  assert.match(world.text(), /Tee marked .*map alpha/);
-  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha · alpha");
+  assert.match(world.text(), /Tee marked .*· alpha · seed/);
+  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha");
   assert.equal(world.api.getBlock(2, 20, 2), GEN.blocks.tee, "no Block of Gold on alpha");
 
   /* Une map disparue ne fait pas planter le Shop : le clic est refusé. */
@@ -675,7 +675,7 @@ test("Bring my ball sits in Bloxd's utilities category, only with a ball", () =>
   world.buy("p1", "create.hole");
   world.buy("p1", "create.add", "3");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "play.map", "links · links");
+  world.buy("p1", "play.map", "links");
   world.tick(10);
   const ball = world.ballOf("p1");
   assert.ok(ball, "no ball on the hole");
@@ -788,7 +788,7 @@ test("a course is published under its own name, and only then is it everyone's",
   /* Elle entre dans la liste de tout le monde, tout de suite. */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
   const shared = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join(",");
-  assert.equal(shared, "links · Sunset Links");
+  assert.equal(shared, "Sunset Links");
   world.callbacks.onBlockStandStart("p2", 2, 20, 2);
   world.tick(3);
   assert.ok(world.ballOf("p2"), "a published course must start when somebody walks on its tee");
@@ -801,4 +801,52 @@ test("a course is published under its own name, and only then is it everyone's",
   world.buy("p1", "create.publish", "Sunset Links II");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   assert.equal(world.shopItem("p1", "create.publish").userInput.initialValue, "Sunset Links II");
+});
+
+test("une map s'appelle par le nom que le joueur a choisi, jamais par son identifiant", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+
+  /* `links` est l'identifiant interne ; le nom, c'est « My course ». */
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+  assert.match(world.text(), /Map My course created/);
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.buy("p1", "create.hole");
+  world.buy("p1", "create.add", "3");
+  world.tick(30);
+
+  /* La liste ne montre que le nom. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const options = Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join("|");
+  assert.equal(options, "My course");
+  assert.equal(world.shopItem("p1", "play.map").userInput.initialValue, "My course");
+
+  /* Et le nom suffit à lancer la map. */
+  world.buy("p1", "play.map", "My course");
+  world.tick(10);
+  assert.match(world.text(), /Hole 1\/1/);
+  world.callbacks.playerCommand("p1", "/gr stop");
+
+  /* Publier sous un nom choisi : nulle part l'identifiant n'apparaît. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.publish", "Sunset Links");
+  assert.match(world.text(), /Published Sunset Links/);
+  assert.equal(world.text().indexOf("links"), -1, "the internal id leaked into the chat");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const publish = world.shopItem("p1", "create.publish");
+  assert.ok(publish.description.indexOf("links") < 0, "the id leaked into the shop: " + publish.description);
+  assert.ok(publish.description.indexOf("Sunset Links") >= 0, "the shop does not name the map: " + publish.description);
+  assert.equal(publish.userInput.initialValue, "Sunset Links");
+
+  /* Deux maps du même nom restent distinctes : la seconde est numérotée. */
+  world.callbacks.playerCommand("p1", "/gr new alt Sunset Links");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const both = Array.from(world.shopItem("p1", "create.tee").userInput.dropdownOptions).join("|");
+  assert.ok(both.indexOf("Sunset Links (2)") >= 0, "duplicate names are not told apart: " + both);
+  world.api.setPosition("p1", 5.5, 21, 5.5);
+  world.buy("p1", "create.tee", "Sunset Links (2)");
+  world.tick(30);
+  assert.equal(world.api.getBlock(5, 20, 5), GEN.blocks.tee, "the numbered label did not reach its own map");
 });

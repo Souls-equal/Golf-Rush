@@ -489,10 +489,14 @@ d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
 - un article qui ne peut rien faire est `canBuy: false` (aucune map, par pas
   encore marqué) au lieu d'échouer en silence après le clic.
 
-`shop.targetMap(joueur, saisie)` traduit le libellé de la liste (`id · nom`) en
-map éditée via `actions.focusCourse` (silencieux : le bouton affichait déjà la
-map). Une map disparue entre deux ouvertures du Shop donne un message clair,
-pas une exception.
+`shop.optionsFor(liste)` écrit les libellés des listes : **le nom de la map, et
+rien d'autre**. Les identifiants (`gen-1`, `links`) restent internes ; deux maps
+du même nom sont numérotées (`Sunset Links (2)`) et `optionIds` garde la
+correspondance libellé → identifiant, donc un clic retrouve exactement sa map.
+`shop.targetMap(joueur, saisie)` s'en sert pour choisir la map éditée via
+`actions.focusCourse` (silencieux : le bouton affichait déjà la map). Une map
+disparue entre deux ouvertures du Shop donne un message clair, pas une
+exception.
 
 Deux niveaux : `createShopItem` (global, construit une fois au premier tick) et
 `createShopItemForPlayer` (par joueur). Tout ce qui dépend du joueur — sa

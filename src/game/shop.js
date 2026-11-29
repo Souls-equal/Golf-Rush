@@ -181,21 +181,50 @@ export function playerCourses(playerId) {
   });
 }
 
-/** Le libellé d'une option de liste : `id · nom`. `courseIdFromOption` ne lit
- * que ce qui précède le premier « · », donc un nom qui en contient un ne casse
- * rien. */
-function optionLabel(entry) {
-  return entry.id + " · " + entry.name;
-}
-
-function courseIdFromOption(option) {
-  const raw = String(option || "");
-  const cut = raw.indexOf(" · ");
-  return (cut >= 0 ? raw.slice(0, cut) : raw).trim();
-}
+/**
+ * Le libellé d'une option de liste : **le nom de la map, et rien d'autre**.
+ * `gen-1` est un identifiant, pas un nom — il reste interne. Deux maps qui
+ * portent le même nom sont numérotées dans la liste, sinon choisir l'une
+ * reviendrait à choisir l'autre.
+ *
+ * `optionIds` retient la correspondance libellé → identifiant de la dernière
+ * liste écrite : un clic sur la liste retrouve donc exactement la map visée,
+ * même quand le libellé est joli.
+ */
+let optionIds = new Map();
 
 function optionsFor(list) {
-  return list.map(optionLabel);
+  const labels = [];
+  const ids = new Map();
+  const seen = new Map();
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    const name = String(entry.name || entry.id);
+    const count = (seen.get(name) || 0) + 1;
+    seen.set(name, count);
+    const label = count === 1 ? name : name + " (" + count + ")";
+    labels.push(label);
+    ids.set(label, entry.id);
+  }
+  optionIds = ids;
+  return labels;
+}
+
+/** L'identifiant derrière un libellé. Les anciens libellés `id · nom` et les
+ * identifiants nus passent encore : une liste périmée ne casse rien. */
+function courseIdFromOption(option) {
+  const raw = String(option || "").trim();
+  if (!raw) return null;
+  if (optionIds.has(raw)) return optionIds.get(raw);
+  const cut = raw.indexOf(" · ");
+  const head = (cut >= 0 ? raw.slice(0, cut) : raw).trim();
+  const all = store.allCourses();
+  for (let i = 0; i < all.length; i++) {
+    if (all[i].id === head || all[i].name === raw) return all[i].id;
+  }
+  /* Un ancien libellé `id · nom` : on rend l'identifiant tel quel, et c'est
+   * l'appelant qui dira qu'il ne connaît pas cette map. */
+  return cut >= 0 && head ? head : null;
 }
 
 /**
@@ -414,8 +443,8 @@ function createItems(list, currentId, editing, draft, seed) {
       image: "Book",
       title: live ? "Rename the map" : "Publish the map",
       description: live
-        ? "Renames " + editing.id + " in Play."
-        : "Publishes " + (editing ? editing.id : "the map") + " · the map you last worked on.",
+        ? "Renames " + editing.name + " in Play."
+        : "Publishes " + (editing ? editing.name : "the map") + " · the map you last worked on.",
       buy: live ? "Rename" : "Publish",
       priority: 580,
       canBuy: built,

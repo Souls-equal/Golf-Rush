@@ -98,7 +98,8 @@ test("a built hole: tee, charge, shot, hole, end of course", () => {
   world.api.setPosition("p1", 10.5, 21, 10.5);
   world.callbacks.playerCommand("p1", "/gr holepos"); /* [10,20,10] */
   world.callbacks.playerCommand("p1", "/gr add 3");
-  assert.match(world.text(), /Hole 1 added to links/);
+  /* Le nom de la map, jamais son identifiant : `links` est interne. */
+  assert.match(world.text(), /Hole 1 added to My course/);
 
   world.callbacks.playerCommand("p1", "/gr dump");
   assert.match(world.text(), /tee: \[0, 20, 0\]/);
@@ -531,7 +532,9 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   /* The map exists, with NO hole: the player decides where it starts and ends. */
   assert.match(world.text(), /created with no hole yet/);
   world.callbacks.playerCommand("p1", "/gr maps");
-  assert.match(world.text(), /gen-1/);
+  /* The map list shows the name, never the internal id. */
+  assert.match(world.text(), /Procedural Zone 1/);
+  assert.equal(/gen-\d/.test(world.text()), false, "the internal id leaked into the chat");
 
   /* Mark the tee where the player landed: Block of Gold + grass apron. */
   world.callbacks.playerCommand("p1", "/gr tee");
@@ -575,7 +578,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
 
   /* Add the hole: the map becomes playable. */
   world.callbacks.playerCommand("p1", "/gr add 3");
-  assert.match(world.text(), /Hole 1 added to gen-1/);
+  assert.match(world.text(), /Hole 1 added to Procedural Zone 1/);
 
   world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 3, centre[2] + 0.5);
   world.callbacks.onBlockStandStart("p1", tee[0], tee[1], tee[2], GEN.blocks.tee);
