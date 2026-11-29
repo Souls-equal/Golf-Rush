@@ -14,7 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN } from "../src/config.js";
-import { heightAt, planForSeed, spotForSeed } from "../src/core/gen.js";
+import { heightAt, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
  * recopiés de `Bloxdy/code-api/BLOCK_NAMES.txt` et `ITEM_NAMES.txt`. Une seule
@@ -258,12 +258,29 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.equal(world.state.lostWrites, 0, "blocks were written into unloaded chunks");
   assert.ok(world.state.rectCalls > 0, "nothing was built");
 
-  /* Une zone, c'est du fairway partout, et rien d'autre. */
+  /* Une zone, c'est du fairway partout, sa végétation, et les arbres : rien
+   * d'autre. */
   const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
+  for (const kind of GEN.trees.species) {
+    palette.add(kind.log);
+    palette.add(kind.leaves);
+  }
   const placed = Array.from(world.state.blocks.values());
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block: " + Array.from(new Set(placed)).join(","));
   assert.ok(placed.indexOf(GEN.blocks.fairway) >= 0);
   assert.ok(placed.indexOf(GEN.blocks.vegetation) >= 0);
+
+  /* La forêt : les trois essences, et un tronc qui monte du sol. */
+  for (const kind of GEN.trees.species) {
+    assert.ok(placed.indexOf(kind.log) >= 0, "no " + kind.log + " in the zone");
+    assert.ok(placed.indexOf(kind.leaves) >= 0, "no " + kind.leaves + " in the zone");
+  }
+  assert.match(world.text(), /trees \(maple, pine, cedar\)/);
+  const trees = treesInPlan(planForSeed(1, 48));
+  assert.ok(trees.length > 50, "not dense enough: " + trees.length);
+  const tree = trees[0];
+  assert.equal(world.api.getBlock(tree.x, tree.y + 1, tree.z), tree.log, "no trunk above the ground");
+  assert.equal(world.api.getBlock(tree.x, tree.y + tree.height + 1, tree.z), tree.leaves, "no canopy above the trunk");
 
   /* Pas de trou : c'est au joueur de décider où la map commence et finit. */
   assert.match(world.text(), /created with no hole yet/);

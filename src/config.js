@@ -272,6 +272,27 @@ export const GEN = {
     pathHalfWidth: 4,
   },
 
+  /* Les arbres du fairway. Une grille de `spacing` blocs, un candidat par
+   * case, décalé au hasard dans la case : c'est ce qui donne une forêt serrée
+   * sans damier visible. `chance` laisse des trouées ; `clearing` garde un
+   * rond vide au centre, là où le joueur arrive.
+   *
+   * La forme est fixe (voir `core/gen.js`) : un tronc de `minTrunk` à
+   * `maxTrunk` blocs, deux couches de feuilles de 5×5, une de 3×3, puis une
+   * croix de 5 blocs au sommet. Trois essences, tirées par le seed. */
+  trees: {
+    spacing: 5,
+    chance: 0.9,
+    minTrunk: 1,
+    maxTrunk: 3,
+    clearing: 4,
+    species: [
+      { log: "Maple Log", leaves: "Maple Leaves" },
+      { log: "Pine Log", leaves: "Pine Leaves" },
+      { log: "Cedar Log", leaves: "Cedar Leaves" },
+    ],
+  },
+
   /* Ground layers under the surface (the zone floats, so 2 is enough). */
   thick: 2,
 
@@ -287,6 +308,9 @@ export const GEN = {
     maxRectBlocks: 360,
     paintPerTick: 150,
     verifyPerTick: 900,
+    /* Arbres plantés par tick, une fois le sol vérifié (chaque arbre est une
+     * poignée de rectangles : tronc, feuilles, croix). */
+    treesPerTick: 20,
   },
 };
 

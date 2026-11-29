@@ -26,6 +26,8 @@ import {
   rowRects,
   seedFromText,
   spotForSeed,
+  treeRects,
+  treesInPlan,
 } from "../src/core/gen.js";
 
 const PLAN = createPlan({ seed: 12345, centre: [1000, 4000, -2000], size: 48 });
@@ -290,4 +292,88 @@ test("la génération ne tire rien au sort : pas un seul Math.random", () => {
       .join("\n");
     assert.equal(code.indexOf("Math.random"), -1, "Math.random dans " + name);
   }
+});
+
+test("les arbres : une grille décalée, trois essences, même seed = même forêt", () => {
+  const plan = createPlan({ seed: 9, centre: [1000, 60, -500], size: 96 });
+  const forest = treesInPlan(plan);
+  const again = treesInPlan(plan);
+
+  /* « Très dense » : une case de 5 blocs sur dix porte un arbre. Une zone de
+   * 96 × 96 en compte donc quelques centaines. */
+  assert.ok(forest.length > 250, "not dense enough: " + forest.length);
+  assert.deepEqual(
+    forest.map((tree) => [tree.x, tree.z, tree.y, tree.height, tree.log, tree.leaves].join(",")),
+    again.map((tree) => [tree.x, tree.z, tree.y, tree.height, tree.log, tree.leaves].join(",")),
+    "the same seed must plant the same forest",
+  );
+
+  /* Trois essences, et rien d'autre : les six blocs de `GEN.trees.species`. */
+  const kinds = new Set(forest.map((tree) => tree.log + "/" + tree.leaves));
+  assert.deepEqual(Array.from(kinds).sort(), [
+    "Cedar Log/Cedar Leaves",
+    "Maple Log/Maple Leaves",
+    "Pine Log/Pine Leaves",
+  ]);
+
+  /* Un tronc de 1 à 3 blocs, posé sur la surface du plan. */
+  for (const tree of forest) {
+    assert.ok(tree.height >= 1 && tree.height <= 3, "trunk height out of range: " + tree.height);
+    assert.equal(tree.y, heightAt(plan, tree.x, tree.z), "the tree does not stand on the ground");
+    /* Le rond d'arrivée du joueur reste dégagé. */
+    assert.ok(Math.max(Math.abs(tree.x - 1000), Math.abs(tree.z + 500)) > GEN.trees.clearing, "a tree in the clearing");
+  }
+
+  /* Un autre seed, une autre forêt. */
+  const other = treesInPlan(createPlan({ seed: 10, centre: [1000, 60, -500], size: 96 }));
+  assert.notDeepEqual(
+    forest.map((tree) => tree.x + "," + tree.z),
+    other.map((tree) => tree.x + "," + tree.z),
+  );
+});
+
+test("la forme d'un arbre : tronc, 5×2×5, 3×1×3, puis la croix", () => {
+  const tree = { x: 10, z: 20, y: 50, height: 2, log: "Maple Log", leaves: "Maple Leaves" };
+  const rects = treeRects(tree);
+
+  /* Le tronc : `height` blocs au-dessus du sol. */
+  assert.deepEqual(rects[0].p1, [10, 51, 20]);
+  assert.deepEqual(rects[0].p2, [10, 52, 20]);
+  assert.equal(rects[0].block, "Maple Log");
+
+  /* Deux couches de 5 × 5, centrées sur le tronc. */
+  for (let layer = 0; layer < 2; layer++) {
+    assert.deepEqual(rects[1 + layer].p1, [8, 53 + layer, 18]);
+    assert.deepEqual(rects[1 + layer].p2, [12, 53 + layer, 22]);
+    assert.equal(rects[1 + layer].block, "Maple Leaves");
+    assert.equal(rects[1 + layer].cost, 25);
+  }
+
+  /* Une couche de 3 × 3. */
+  assert.deepEqual(rects[3].p1, [9, 55, 19]);
+  assert.deepEqual(rects[3].p2, [11, 55, 21]);
+  assert.equal(rects[3].cost, 9);
+
+  /* La croix `010 / 111 / 010`, au sommet. */
+  const cells = [];
+  for (const rect of rects.slice(4)) {
+    assert.equal(rect.block, "Maple Leaves");
+    for (let x = rect.p1[0]; x <= rect.p2[0]; x++) {
+      for (let z = rect.p1[2]; z <= rect.p2[2]; z++) cells.push(x + "," + rect.p1[1] + "," + z);
+    }
+  }
+  assert.deepEqual(cells.sort(), ["9,56,20", "10,56,20", "11,56,20", "10,56,19", "10,56,21"].sort());
+
+  /* Les deux passes du générateur : les feuilles seules, puis le tronc seul. */
+  const leaves = treeRects(tree, { only: "leaves" });
+  assert.equal(leaves.length, 6);
+  assert.ok(leaves.every((rect) => rect.block === "Maple Leaves"), "a log in the leaves pass");
+  const trunk = treeRects(tree, { only: "trunk" });
+  assert.equal(trunk.length, 1);
+  assert.equal(trunk[0].block, "Maple Log");
+
+  /* Une hauteur de 1 comme de 3 monte le houppier avec le tronc. */
+  const tall = treeRects({ x: 0, z: 0, y: 10, height: 3, log: "Pine Log", leaves: "Pine Leaves" });
+  assert.deepEqual(tall[0].p2, [0, 13, 0]);
+  assert.deepEqual(tall[1].p1, [0 - 2, 14, 0 - 2]);
 });

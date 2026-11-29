@@ -218,12 +218,13 @@ positions que le joueur marque (départ, trou). Rien n'est tiré au sort :
 
 Le seed s'écrit avec `Create → Map seed` (un nombre, ou un mot : « golf » donne
 toujours le même nombre) ; il est enregistré dans la map (`course.seed`) et
-sort avec `Export the map table`, donc une zone se rejoue à l'identique à partir
-de `seed + size + holes`. Aucun `Math.random` dans `src/core/gen.js`,
+sort avec `/gr dump`, donc une zone se rejoue à l'identique à partir de
+`seed + size + holes`. Aucun `Math.random` dans `src/core/gen.js`,
 `src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
 le vérifie (`tests/gen.test.js`).
 
-**Au départ, une zone n'est rien d'autre que des collines de fairway** :
+**Au départ, une zone n'est rien d'autre que des collines de fairway sous une
+forêt dense** :
 
 - **Des collines basiques** : `GEN.hills.waves` collines en travers de la zone,
   0 → `GEN.hills.amplitude` blocs (4). Deux cases voisines ne diffèrent jamais
@@ -231,8 +232,10 @@ le vérifie (`tests/gen.test.js`).
 - **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
   (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
   ni couloir, ni green : la forme du parcours vient après.
+- **Des arbres partout** : voir juste en dessous.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
-  900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
+  900 blocs par tick au maximum (`GEN.budget`), et 20 arbres par tick
+  (`treesPerTick`) — le serveur ne fige pas.
 - **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
   génération **relit ses colonnes** — une sur quatre d'abord, puis **toutes** —
   et repose immédiatement toute colonne vide, avec ses huit voisines. Une zone
@@ -250,6 +253,42 @@ le vérifie (`tests/gen.test.js`).
 
 La zone sort de terre **sans trou** (`gen-1`, `gen-2`, …) : c'est le joueur qui
 décide où elle commence et où elle finit, en marchant.
+
+### Les arbres
+
+La zone n'est pas une plaine : c'est une **forêt serrée**. Un arbre par case
+d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans sa case** par le
+seed (sinon on verrait un damier), avec 90 % de chance de pousser
+(`GEN.trees.chance`) — c'est ce décalage qui fait que les houppiers se touchent
+et se recouvrent. `GEN.trees.clearing` (4) garde un rond vide au centre, là où
+tu arrives.
+
+```
+tronc        1 → 3 blocs au-dessus du sol          Maple Log / Pine Log / Cedar Log
+houppier     5 × 5 sur DEUX couches, centré         Maple Leaves / Pine Leaves /
+             3 × 3 sur une couche                    Cedar Leaves
+sommet       la croix   010
+                        111
+                        010
+```
+
+Trois essences, tirées par le seed ; une hauteur de tronc et une essence par
+arbre. Comme tout le reste, c'est **déterministe** : le même seed replante
+exactement la même forêt.
+
+Deux détails qui comptent :
+
+- **les feuilles se plantent avant les troncs** (`GEN.budget.treesPerTick`, 20
+  arbres par tick). Les houppiers se recouvrant, un tronc planté en même temps
+  que sa couronne finirait sous celle du voisin ;
+- **les quatre coins du houppier sont demandés au moteur avant d'écrire** : 5
+  blocs de large, ça chevauche deux chunks en X comme en Z, et une écriture dans
+  un chunk non chargé serait perdue sans erreur.
+
+Le chat confirme : `590 trees (maple, pine, cedar)`. Les marques du joueur
+(`Mark the tee`, `Mark the hole`) peignent la **surface** et ne touchent pas aux
+arbres : un tronc peut donc se dresser juste à côté de ton bloc d'or — à toi de
+choisir un coin dégagé.
 
 ### Le départ et la fin, marqués en marchant
 
