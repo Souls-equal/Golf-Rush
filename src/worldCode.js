@@ -129,6 +129,7 @@ onPlayerLeave = (playerId) => {
   try {
     charge.forget(playerId);
     hud.clearRightInfo(playerId);
+    hud.setShopOpen(playerId, false);
     session.stop(playerId);
     commands.forgetPlayer(playerId);
     identity.forget(playerId);
@@ -258,6 +259,9 @@ onPlayerBoughtShopItem = (playerId, categoryKey, itemKey, item, userInput) => {
  * rafraîchis à l'ouverture, pour ne jamais afficher un état périmé. */
 onPlayerToggledShopMenu = (playerId, isOpen) => {
   try {
+    /* Le retour des boutons va dans le Shop (`api.sendOverShopInfo`) tant
+     * qu'il est ouvert. */
+    hud.setShopOpen(playerId, isOpen);
     if (!isOpen) return;
     bootstrap();
     shop.refresh(playerId);

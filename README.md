@@ -77,6 +77,15 @@ n'affichent que le nom (`My course`, puis celui que tu tapes en publiant) :
 numérotées dans la liste (`Sunset Links (2)`) pour qu'on puisse les distinguer,
 et chaque libellé retrouve exactement sa map.
 
+**Le retour d'un bouton s'affiche dans le Shop, pas dans le chat.** Un clic te
+répond là où tu l'as fait — `api.sendOverShopInfo`, la même ligne que le message
+d'achat d'un article, deux secondes puis elle s'efface : `Tee painted 115 surface
+block(s)`, `Published Sunset Links`, `Forest planted · 559 trees`, ou en rouge le
+refus (`Stand on the ground, in a loaded chunk, then mark.`). Le chat reste pour
+la partie — un coup, un trou, un score — et les annonces à tout le monde. Si le
+Shop est fermé quand le message arrive (une génération qui se termine après),
+la ligne repart dans le chat pour ne pas être perdue.
+
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
 peut pas afficher un état périmé. « Leave the round » et « Play again » n'apparaissent

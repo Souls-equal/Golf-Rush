@@ -588,7 +588,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     if (!Number.isFinite(index) || index < 1) return false;
     const main = mainCourse();
     if (!main) {
-      hud.plainError(playerId, [text("The main course is gone.", hud.COLOURS.bad)]);
+      hud.shopError(playerId, [text("The main course is gone.", hud.COLOURS.bad)]);
       return true;
     }
     actions.startCourse(playerId, main.id, { holeIndex: index - 1 });
@@ -600,7 +600,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     case "play.main": {
       const main = mainCourse();
       if (!main) {
-        hud.plainError(playerId, [text("The main course is gone.", hud.COLOURS.bad)]);
+        hud.shopError(playerId, [text("The main course is gone.", hud.COLOURS.bad)]);
         break;
       }
       actions.startCourse(playerId, main.id);
@@ -612,7 +612,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     case "play.map": {
       const chosen = courseIdFromOption(input);
       if (!chosen) {
-        hud.info(playerId, [text("Pick a map from the list first.", hud.COLOURS.info)]);
+        hud.overShop(playerId, [text("Pick a map from the list first.", hud.COLOURS.info)]);
         break;
       }
       actions.startCourse(playerId, chosen);
@@ -632,7 +632,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       const size = Math.round(Number(input) || 0);
       if (!size) {
-        hud.info(playerId, [text("Pick a size in the list, then press Generate.", hud.COLOURS.info)]);
+        hud.overShop(playerId, [text("Pick a size in the list, then press Generate.", hud.COLOURS.info)]);
         break;
       }
       actions.generateZone(playerId, size);
@@ -654,7 +654,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       const shots = Math.round(Number(input) || 0);
       if (!shots) {
-        hud.info(playerId, [text("Type how many shots, then press Add.", hud.COLOURS.info)]);
+        hud.overShop(playerId, [text("Type how many shots, then press Add.", hud.COLOURS.info)]);
         break;
       }
       actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
@@ -673,7 +673,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       const doomed = courseIdFromOption(input);
       if (!doomed) {
-        hud.info(playerId, [text("Pick a map in the list, then press Delete.", hud.COLOURS.info)]);
+        hud.overShop(playerId, [text("Pick a map in the list, then press Delete.", hud.COLOURS.info)]);
         break;
       }
       actions.deleteCourse(playerId, doomed);
@@ -702,13 +702,13 @@ function targetMap(playerId, input) {
   const chosen = courseIdFromOption(input);
   if (!chosen) return true;
   if (actions.focusCourse(playerId, chosen)) return true;
-  hud.plainError(playerId, [text("Unknown map: " + chosen + ".", hud.COLOURS.bad)]);
+  hud.shopError(playerId, [text("Unknown map: " + chosen + ".", hud.COLOURS.bad)]);
   return false;
 }
 
 function ownerOnly(playerId) {
   if (store.isOwner(playerId)) return true;
-  hud.plainError(playerId, [text("Only the world owner can do that.", hud.COLOURS.bad)]);
+  hud.shopError(playerId, [text("Only the world owner can do that.", hud.COLOURS.bad)]);
   return false;
 }
 

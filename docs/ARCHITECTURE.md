@@ -205,7 +205,7 @@ src/game/charge.js       clic maintenu → puissance (garde : club + près de sa
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
 src/game/identity.js     une couleur par joueur (nametag + flèche)
 src/game/tutorial.js     mode entraînement, ne construit RIEN
-src/game/hud.js          chat, sons, barre, flèche au sol, carte de score
+src/game/hud.js          chat, ligne du Shop, sons, barre, flèche, carte
 src/game/store.js        base du lobby, records, classement
 src/game/commands.js     console du propriétaire (plus aucune commande joueur)
 src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
@@ -520,9 +520,30 @@ Trois surfaces, et chacune a son rôle :
 
 | Surface | API | Pour quoi |
 | --- | --- | --- |
+| **Shop** | `sendOverShopInfo(joueur, parties)` | **le retour d'un bouton** : ce que le clic vient de faire, et pourquoi il n'a pas pu |
 | **chat** | `sendMessage` / `broadcastMessage` | un événement, une fois : un coup, un trou, une pénalité, une map publiée |
 | **panneau de droite** | `setClientOption(joueur, "RightInfoText", parties)` | une valeur LENTE qu'on veut lire à tout moment : le vent |
 | **milieu de l'écran** | `sendFlyingMiddleMessage`, `initiateMiddleScreenBar` | le coup en cours, le verdict d'un trou |
+
+**Le retour d'un bouton ne va pas dans le chat.** `hud.overShop(joueur, parties)`
+passe par `api.sendOverShopInfo` : la ligne s'affiche **dans le Shop**, au même
+endroit que l'`onBoughtMessage` d'un article, deux secondes puis elle disparaît
+— au lieu de rester dans le chat et d'y noyer les coups des autres joueurs.
+`hud.shopError` fait la même chose en rouge (`✖`) pour un clic refusé. Chaque
+message garde son information la plus utile **en tête** (« Zone ready in … »,
+« Tee painted … »), parce que la ligne du Shop est courte.
+
+Qui est concerné : `setSeed`, `generateZone`, `markTee`, `markHole`, `addHole`,
+`publishCourse`, `deleteCourse`, `stopRound`, `bringBall`, leurs erreurs, et les
+messages **asynchrones** qui répondent à ces clics — `generator.finish`,
+`paint.finish`, `forest.finish`. Restent dans le chat : tout ce qui se passe
+**pendant** la partie (coups, trous, scores, records, classement) et les
+annonces à tout le monde (map publiée, record du monde).
+
+Le Shop sait qui l'a ouvert (`onPlayerToggledShopMenu` → `hud.setShopOpen`). S'il
+est **fermé** quand le message part — une génération qui se termine après la
+fermeture, une commande de console — la ligne repart dans le chat : un message
+que personne ne peut lire est un message perdu.
 
 Le panneau de droite est un `clientOption` : il **reste** affiché tant qu'on ne
 le réécrit pas, joueur par joueur. C'est ce qui a fait sortir le vent du chat —

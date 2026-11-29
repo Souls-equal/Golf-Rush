@@ -9,7 +9,7 @@
  */
 
 import { MESSAGES } from "../config.js";
-import { COLOURS, bold, error as textError, info as textInfo, say, sayAll, text, warn as textWarn } from "../utils/text.js";
+import { COLOURS, bold, error as textError, info as textInfo, line, say, sayAll, text, warn as textWarn } from "../utils/text.js";
 import { formatDuration, formatToPar, round as roundNumber } from "../utils/math.js";
 
 /** Play a sound for a player. Names come from Bloxd's sound list. */
@@ -400,6 +400,67 @@ export function help(playerId, lines) {
 
 export function plainError(playerId, parts) {
   return textError(playerId, parts);
+}
+
+/* ------------------------------------------------------------------ *
+ * Le Shop : le retour des boutons
+ * ------------------------------------------------------------------ */
+
+/* Qui a le Shop ouvert. Un retour de bouton n'a rien à faire dans le chat : il
+ * y noierait les coups des autres joueurs, alors que le Shop a une ligne
+ * dédiée (`api.sendOverShopInfo`), au même endroit que `onBoughtMessage`, qui
+ * s'affiche deux secondes puis disparaît. */
+const shopsOpen = {};
+
+/** Le Shop vient de s'ouvrir ou de se fermer (callback Bloxd). */
+export function setShopOpen(playerId, isOpen) {
+  if (!playerId) return;
+  if (isOpen) shopsOpen[playerId] = true;
+  else delete shopsOpen[playerId];
+}
+
+export function shopOpen(playerId) {
+  return !!shopsOpen[playerId];
+}
+
+function partsOf(parts, colour) {
+  if (Array.isArray(parts)) return parts;
+  if (parts && typeof parts === "object" && typeof parts.str === "string") return [parts];
+  return [text(parts, colour)];
+}
+
+/**
+ * Un message qui répond à un bouton du Shop, par `api.sendOverShopInfo` :
+ * beaucoup plus lisible qu'une ligne de chat, et il ne noie rien.
+ *
+ * Shop fermé — une génération qui se termine après la fermeture, une commande
+ * de console — le message repart dans le chat : un message que personne ne
+ * peut lire est un message perdu.
+ */
+export function overShop(playerId, parts) {
+  if (playerId && shopsOpen[playerId]) {
+    try {
+      if (typeof api.sendOverShopInfo === "function") {
+        api.sendOverShopInfo(playerId, line(parts));
+        return true;
+      }
+    } catch (_) {}
+  }
+  return info(playerId, parts);
+}
+
+/** La même chose, en rouge : un clic qui n'a pas pu aboutir. */
+export function shopError(playerId, parts) {
+  const styled = [text("✖ ", COLOURS.bad)].concat(partsOf(parts, COLOURS.bad));
+  if (playerId && shopsOpen[playerId]) {
+    try {
+      if (typeof api.sendOverShopInfo === "function") {
+        api.sendOverShopInfo(playerId, line(styled));
+        return true;
+      }
+    } catch (_) {}
+  }
+  return plainError(playerId, parts);
 }
 
 /* Shortcuts: game modules import the whole HUD from here. */

@@ -198,7 +198,7 @@ function finish() {
   for (let i = 0; i < current.counts.length; i++) {
     const entry = current.counts[i];
     if (!entry.playerId || entry.count <= 0) continue;
-    hud.info(entry.playerId, [
+    hud.overShop(entry.playerId, [
       text(entry.label + " painted ", hud.COLOURS.info),
       text(String(entry.count), hud.COLOURS.stroke),
       text(" surface block(s) — the relief was not touched.", hud.COLOURS.info),
@@ -282,7 +282,7 @@ function step() {
       if (current.counts.length) {
         for (let i = 0; i < current.counts.length; i++) {
           if (!current.counts[i].playerId) continue;
-          hud.plainError(current.counts[i].playerId, [
+          hud.shopError(current.counts[i].playerId, [
             text("The world refused to load the chunks of this mark — nothing was painted.", hud.COLOURS.bad),
           ]);
         }
