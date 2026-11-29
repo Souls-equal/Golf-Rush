@@ -43,12 +43,19 @@ const VALID_IMAGES = [
 ];
 
 /** Le bloc solide le plus haut d'une colonne (la végétation ne compte pas). */
+/* Ce qui pousse n'est pas le sol : ni la végétation, ni les arbres. */
+const PLANTS = new Set([GEN.blocks.vegetation]);
+for (const kind of GEN.trees.species) {
+  PLANTS.add(kind.log);
+  PLANTS.add(kind.leaves);
+}
+
 function topAt(world, x, z, top) {
   for (let y = top; y >= top - 14; y--) {
     const name = world.api.getBlock(x, y, z);
     /* « Unloaded » n'est pas un bloc : un chunk qu'on n'a pas touché ne dit
      * rien de la hauteur du terrain. */
-    if (name === "Air" || name === "Unloaded" || name === GEN.blocks.vegetation) continue;
+    if (name === "Air" || name === "Unloaded" || PLANTS.has(name)) continue;
     return y;
   }
   return null;
@@ -258,29 +265,18 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.equal(world.state.lostWrites, 0, "blocks were written into unloaded chunks");
   assert.ok(world.state.rectCalls > 0, "nothing was built");
 
-  /* Une zone, c'est du fairway partout, sa végétation, et les arbres : rien
-   * d'autre. */
+  /* Une zone, c'est du fairway partout et sa végétation : rien d'autre. Pas un
+   * arbre — la forêt attend que l'herbe du parcours soit posée. */
   const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
-  for (const kind of GEN.trees.species) {
-    palette.add(kind.log);
-    palette.add(kind.leaves);
-  }
   const placed = Array.from(world.state.blocks.values());
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block: " + Array.from(new Set(placed)).join(","));
   assert.ok(placed.indexOf(GEN.blocks.fairway) >= 0);
   assert.ok(placed.indexOf(GEN.blocks.vegetation) >= 0);
-
-  /* La forêt : les trois essences, et un tronc qui monte du sol. */
   for (const kind of GEN.trees.species) {
-    assert.ok(placed.indexOf(kind.log) >= 0, "no " + kind.log + " in the zone");
-    assert.ok(placed.indexOf(kind.leaves) >= 0, "no " + kind.leaves + " in the zone");
+    assert.equal(placed.indexOf(kind.log), -1, "a tree grew before the grass: " + kind.log);
+    assert.equal(placed.indexOf(kind.leaves), -1, "a tree grew before the grass: " + kind.leaves);
   }
-  assert.match(world.text(), /trees \(maple, pine, cedar\)/);
-  const trees = treesInPlan(planForSeed(1, 48));
-  assert.ok(trees.length > 50, "not dense enough: " + trees.length);
-  const tree = trees[0];
-  assert.equal(world.api.getBlock(tree.x, tree.y + 1, tree.z), tree.log, "no trunk above the ground");
-  assert.equal(world.api.getBlock(tree.x, tree.y + tree.height + 1, tree.z), tree.leaves, "no canopy above the trunk");
+  assert.doesNotMatch(world.text(), /trees/);
 
   /* Pas de trou : c'est au joueur de décider où la map commence et finit. */
   assert.match(world.text(), /created with no hole yet/);
@@ -319,6 +315,43 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   const blocks = Array.from(world.state.blocks.values());
   assert.ok(blocks.indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.equal(world.state.lostWrites, 0, "a mark was written into an unloaded chunk");
+
+  /* C'est SEULEMENT maintenant que la forêt pousse : l'herbe est posée. */
+  world.tick(400);
+  assert.match(world.text(), /Forest planted/);
+  const grown = Array.from(world.state.blocks.values());
+  for (const kind of GEN.trees.species) {
+    assert.ok(grown.indexOf(kind.log) >= 0, "no " + kind.log + " in the zone");
+    assert.ok(grown.indexOf(kind.leaves) >= 0, "no " + kind.leaves + " in the zone");
+  }
+  assert.equal(world.state.lostWrites, 0, "a tree was written into an unloaded chunk");
+
+  /* La forêt contourne le parcours : aucun tronc sur une colonne peinte (le
+   * bloc d'or, le chemin, l'herbe, le green, la fin). */
+  const painted = new Set([GEN.blocks.tee, GEN.blocks.path, GEN.blocks.grass, GEN.blocks.green, GEN.blocks.finish]);
+  const trees = treesInPlan(planForSeed(1, 48));
+  assert.ok(trees.length > 50, "not dense enough: " + trees.length);
+  let skipped = 0;
+  for (const tree of trees) {
+    const ground = world.api.getBlock(tree.x, tree.y, tree.z);
+    if (painted.has(ground)) {
+      skipped++;
+      assert.notEqual(world.api.getBlock(tree.x, tree.y + 1, tree.z), tree.log, "a trunk on painted grass");
+    }
+  }
+  assert.ok(skipped > 0, "the forest did not make room for the course");
+  /* Un arbre qui pousse vraiment : un tronc qui monte, une couronne au-dessus. */
+  const standing = trees.filter((tree) => world.api.getBlock(tree.x, tree.y + 1, tree.z) === tree.log);
+  assert.ok(standing.length > 40, "too few trees: " + standing.length);
+  const tree = standing[0];
+  assert.equal(world.api.getBlock(tree.x, tree.y + tree.height + 1, tree.z), tree.leaves, "no canopy above the trunk");
+
+  /* Marquer le trou une deuxième fois ne replante pas la forêt : elle est là. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.hole");
+  world.tick(200);
+  assert.equal((world.text().match(/Forest planted/g) || []).length, 1, "the forest was planted twice");
+  assert.equal(world.state.lostWrites, 0, "the second mark wrote into an unloaded chunk");
 
   /* Au milieu, ni le tablier du départ (r6) ni l'anneau du green (r13) ne
    * passent : seul le chemin peut y être. */

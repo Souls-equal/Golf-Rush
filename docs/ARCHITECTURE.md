@@ -197,6 +197,7 @@ src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion,
 src/game/wind.js         vent du monde : horloge, panneau de droite, particules
 src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
+src/game/forest.js       les arbres du fairway, plantés une fois l'herbe posée
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
 src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
 src/game/shop.js         le Shop : catégories, boutons, clics
@@ -250,43 +251,9 @@ lit les sources et le vérifie. (Le jeu garde son hasard : dispersion de la
 balle au départ, vent, sons. Ce n'est pas de la génération.)
 
 La zone sort de terre **sans trou** : `src/game/generator.js` pose les
-rectangles (900 blocs et 60 appels par tick), vérifie le sol, plante la forêt,
-enregistre la map (`gen-N`, zéro trou), puis téléporte le joueur au milieu —
-pas avant, il n'y aurait pas de sol.
-
-### Les arbres
-
-Une zone n'est pas une plaine : c'est une forêt. `treesInPlan(plan)` place un
-arbre par case d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans sa
-case** par le hash du seed (sinon on verrait un damier), avec `chance` (0,9) de
-chance qu'il pousse. C'est ce décalage qui fait la densité : les houppiers de
-5 × 5 se touchent et se recouvrent. `clearing` (4) garde un rond vide au centre,
-là où le joueur arrive.
-
-La forme est fixe (`treeRects`), trois essences tirées par le seed (Maple, Pine,
-Cedar / Log + Leaves) :
-
-```
-tronc            1 → 3 blocs au-dessus du sol
-houppier         5 × 5 sur DEUX couches, centré sur le tronc
-                 3 × 3 sur une couche
-sommet           la croix  010
-                           111
-                           010
-```
-
-Deux passes : **toutes les feuilles d'abord, tous les troncs ensuite**. Dans une
-forêt serrée, un tronc planté en même temps que sa couronne finirait sous celle
-du voisin. Le générateur demande les **quatre coins** du houppier
-(`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux chunks en
-X comme en Z, et une écriture dans un chunk non chargé serait perdue sans
-erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128 en
-compte ~590, pour ~7 s de pose au total.
-
-Les arbres font partie du terrain : même seed, même forêt, et `/gr dump` n'a
-rien de plus à écrire. Les marques du joueur (`Mark the tee`, `Mark the hole`)
-peignent la **surface** et ne touchent pas aux arbres : un tronc peut donc
-surplomber un tablier, et le joueur choisit un autre coin de la zone s'il gêne.
+rectangles (900 blocs et 60 appels par tick), vérifie le sol, enregistre la map
+(`gen-N`, zéro trou), puis téléporte le joueur au milieu — pas avant, il n'y
+aurait pas de sol. **Aucun arbre à ce moment-là** : la zone est nue.
 
 **Et le sol est vérifié avant l'arrivée.** Une écriture perdue (chunk refusé,
 rectangle avalé par le moteur) laisserait un trou dans la map, et le joueur
@@ -307,11 +274,59 @@ annonce `ground checked: N columns · nothing missing` (ou `· M blocks
 replaced`), et `GEN.budget.verifyPerTick` (900) règle le nombre de colonnes
 relues par tick.
 
+### Les arbres
+
+`src/game/forest.js`. La forêt ne pousse **pas** avec la zone : elle attend que
+le joueur ait posé son herbe. `actions.markHole` peint le dernier tablier, le
+chemin et le green, et passe un `then` à `paint.enqueue` ; paint l'appelle quand
+le **dernier bloc de la marque** est posé. C'est le signal.
+
+L'ordre sert à quelque chose : à cet instant, une colonne peinte n'est plus du
+fairway (c'est de l'herbe, du chemin, du green ou le bloc d'or), et `roomFor`
+écarte l'arbre dont le tronc tomberait dessus. **La forêt contourne le
+parcours** — sans jamais avoir à arracher un arbre.
+
+`treesInPlan(plan)` place un arbre par case d'une grille de `GEN.trees.spacing`
+(5) blocs, **décalé dans sa case** par le hash du seed (sinon on verrait un
+damier), avec `chance` (0,9) de chance qu'il pousse. C'est ce décalage qui fait
+la densité : les houppiers de 5 × 5 se touchent et se recouvrent. `clearing`
+(4) garde un rond vide au centre, là où le joueur arrive.
+
+La forme est fixe (`treeRects`), trois essences tirées par le seed (Maple, Pine,
+Cedar / Log + Leaves) :
+
+```
+tronc            1 → 3 blocs au-dessus du sol
+houppier         5 × 5 sur DEUX couches, centré sur le tronc
+                 3 × 3 sur une couche
+sommet           la croix  010
+                           111
+                           010
+```
+
+Deux passes : **toutes les feuilles d'abord, tous les troncs ensuite**. Dans une
+forêt serrée, un tronc planté en même temps que sa couronne finirait sous celle
+du voisin. Le générateur demande les **quatre coins** du houppier
+(`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux chunks en
+X comme en Z, et une écriture dans un chunk non chargé serait perdue sans
+erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128 en
+compte ~590, dont ~30 s'écartent devant le parcours, pour ~3 s de pose.
+
+Une zone n'est plantée qu'une fois (`planted`) : marquer le trou deux fois ne
+replante pas 37 000 blocs. Même seed, même forêt ; le chat annonce
+`Forest planted · N trees · M skipped where you painted`.
+
 ## 9 bis 2. Les marques du parcours
 
 C'est le joueur qui décide où la map commence et où elle finit, et ces marques
 **ne touchent pas au relief** : on lit le bloc de surface de chaque colonne et
-on l'échange (`src/game/paint.js`).
+on l'échange (`src/game/paint.js`). La recherche de la surface ignore ce qui
+pousse (`GROWTH` : végétation, troncs, feuilles) — on peint la terre, jamais le
+haut d'un arbre, même si la forêt est déjà là quand on re-marque un trou.
+
+Le dernier bloc d'une marque peut porter un `then` : c'est le signal que
+l'herbe est posée, et c'est ainsi que la forêt du fairway démarre
+(`actions.markHole` → `forest.plant`).
 
 ```
 Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius), semé par
@@ -501,12 +516,12 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 - `tests/gen.test.js` (12 cas) : la zone sans monde Bloxd — même seed = mêmes
   collines, même seed = même endroit (`spotForSeed`), `planForSeed` stable,
-  la forêt (grille décalée, trois essences, tronc de 1 à 3, rond d'arrivée
-  dégagé, même seed = même forêt) et la forme d'un arbre (tronc, 5×2×5, 3×1×3,
-  croix du sommet, et les deux passes feuilles/tronc),
-  `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre),
-  `mixSeeds` sensible à chaque argument, et **aucun `Math.random`** dans les
-  quatre fichiers de génération (test sur les sources).
+  `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre), `mixSeeds`
+  sensible à chaque argument, la forêt (grille décalée, trois essences, tronc de
+  1 à 3, rond d'arrivée dégagé, même seed = même forêt) et la forme d'un
+  arbre (tronc, 5×2×5, 3×1×3, croix du sommet, les deux passes feuilles/tronc),
+  et **aucun `Math.random`** dans les quatre fichiers de génération (test sur
+  les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
 - `tests/shop.test.js` (18 cas) : charge le bundle, vérifie que le Shop a ses
@@ -518,7 +533,10 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   boutons de construction, que les réglages se font par la console (`/gr set`)
   et plus dans le Shop, et qu'une zone générée n'écrit **que** dans des
   chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
-  moteur : le test exige zéro écriture perdue), et que chaque `image` du Shop
+  moteur : le test exige zéro écriture perdue), qu'une zone sort **nue** (pas
+  un arbre avant l'herbe) et que la forêt ne pousse qu'après le trou, en
+  contournant les colonnes peintes (aucun tronc sur le bloc d'or, le chemin ou
+  le green), et que chaque `image` du Shop
   est un vrai nom de bloc ou d'item. Trois cas couvrent les **saisies** : chaque
   bouton qui agit sur une map porte sa liste avec l'`initialValue` dedans (et
   aucun article n'a d'`autoSubmit`), deux cas couvrent les **seeds** (le même
@@ -580,6 +598,12 @@ README.
 
 ## 11. Limites connues
 
+- **La forêt ne se replante pas** : une zone est plantée une fois, au premier
+  `Mark the hole`. Re-marquer un trou décale l'herbe (le chemin, l'anneau, le
+  green) mais laisse les arbres déjà debout : un tronc peut donc se retrouver
+  dans le nouveau green, et les trous suivants d'une même zone poussent après
+  la forêt. Décaler la plantation après `Add the hole` reviendrait à attendre
+  que le joueur ait fini tous ses trous — c'est le compromis retenu.
 - **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
   spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
 - **Le vent est global et sans relief** : un seul état pour le monde, et la

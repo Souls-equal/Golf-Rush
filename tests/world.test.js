@@ -507,16 +507,18 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.rectCalls > 0, "no rect was placed");
 
-  /* Fairway, its vegetation and the trees — nothing else: no rough, no green,
-   * no corridor. */
+  /* Fairway and its vegetation — nothing else: no rough, no green, no
+   * corridor, and no tree either. The forest comes later, once the player has
+   * finished painting the normal grass (`src/game/forest.js`). */
   const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
-  for (const kind of GEN.trees.species) {
-    palette.add(kind.log);
-    palette.add(kind.leaves);
-  }
   const placed = [...world.state.blocks.values()];
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block in the zone: " + [...new Set(placed)].join(","));
   for (const block of palette) assert.ok(placed.includes(block), "missing block: " + block);
+  for (const kind of GEN.trees.species) {
+    assert.equal(placed.indexOf(kind.log), -1, "a tree was planted before the grass: " + kind.log);
+    assert.equal(placed.indexOf(kind.leaves), -1, "a tree was planted before the grass: " + kind.leaves);
+  }
+  assert.doesNotMatch(world.text(), /trees/);
 
   /* The seed alone decides where the zone is: seed 1 is at `spotForSeed(1)`.
    * No `Math.random` is involved, so this is reproducible. */

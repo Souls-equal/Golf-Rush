@@ -15,12 +15,13 @@
  */
 
 import { GEN } from "../config.js";
-import { mixSeeds, normalizeSeed, pathCells, pathStyle, seedFromText } from "../core/gen.js";
+import { mixSeeds, normalizeSeed, pathCells, pathStyle, planForSeed, seedFromText } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
 import * as clubs from "./clubs.js";
 import * as course from "./course.js";
+import * as forest from "./forest.js";
 import * as generator from "./generator.js";
 import * as hud from "./hud.js";
 import * as paint from "./paint.js";
@@ -511,7 +512,17 @@ export function markHole(playerId) {
       markerOf(state.tee, GEN.blocks.tee),
       markerOf(standing, GEN.blocks.finish),
     ].filter(Boolean)),
-    { playerId, label: "Finish" },
+    {
+      playerId,
+      label: "Finish",
+      /* L'herbe est posée : c'est SEULEMENT maintenant que la forêt du fairway
+       * pousse, et elle contourne tout ce que le joueur vient de peindre
+       * (tablier, chemin, anneau, green). Voir `src/game/forest.js`. */
+      then: function () {
+        const size = Math.round(Number(target.size) || Number(GEN.size) || 128);
+        forest.plant(planForSeed(seed, size), { playerId });
+      },
+    },
   );
 
   hud.info(playerId, [
