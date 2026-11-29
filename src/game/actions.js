@@ -15,7 +15,7 @@
  */
 
 import { GEN } from "../config.js";
-import { normalizeSeed, planForSeed, seedFromText } from "../core/gen.js";
+import { PATH_MODES, normalizeSeed, pathMode, planForSeed, seedFromText } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
@@ -26,6 +26,7 @@ import * as generator from "./generator.js";
 import * as hud from "./hud.js";
 import * as marks from "./marks.js";
 import * as paint from "./paint.js";
+import * as pathmode from "./pathmode.js";
 import * as rebuild from "./rebuild.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
@@ -427,7 +428,7 @@ export function markTee(playerId) {
    * d'or : dans l'autre ordre, l'herbe recouvrirait la marque. Rien ne bouge en
    * Y : on échange des surfaces. Tous les rayons organiques viennent du seed de
    * la map et de la position : rien n'est tiré au sort. */
-  const link = marks.linkOperations(standing, state.hole, seed);
+  const link = marks.linkOperations(standing, state.hole, seed, target.mode);
   paint.enqueue(
     link
       .concat(marks.teePad(seed, standing))
@@ -453,7 +454,7 @@ export function markTee(playerId) {
     text("Tee marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
-    text(link.length ? " · " + marks.styleName(link[0].style) + " path to the finish" : "", hud.COLOURS.good),
+    text(link.length ? " · " + marks.styleName(link[0].style) + " " + marks.styleKind(link[0].style) + " to the finish" : "", hud.COLOURS.good),
     text(" · " + target.name + " · seed " + seed + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
   ]);
   return true;
@@ -477,7 +478,7 @@ export function markHole(playerId) {
   /* Le chemin, puis le grand tablier d'herbe, puis le green plus petit, puis
    * la marque : chaque étape recouvre la précédente, la marque recouvre tout.
    * Même seed + mêmes positions = mêmes blocs, au bloc près. */
-  const link = marks.linkOperations(state.tee, standing, seed);
+  const link = marks.linkOperations(state.tee, standing, seed, target.mode);
   paint.enqueue(
     link
       .concat(marks.finishPads(seed, standing))
@@ -500,9 +501,74 @@ export function markHole(playerId) {
     text("Finish marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.finish + " · grass ring r" + GEN.pads.finishRadius + " · green r" + GEN.pads.greenRadius, hud.COLOURS.info),
-    text(link.length ? " · " + marks.styleName(link[0].style) + " path from the tee" : "", hud.COLOURS.good),
+    text(link.length ? " · " + marks.styleName(link[0].style) + " " + marks.styleKind(link[0].style) + " from the tee" : "", hud.COLOURS.good),
     text(" · seed " + seed + " · buy Add the hole to keep it.", hud.COLOURS.info),
   ]);
+  return true;
+}
+
+/**
+ * Le mode d'un parcours, à partir de ce que le joueur a choisi dans la liste —
+ * un libellé (« Large Whirl ») ou l'identifiant (« large-whirl »).
+ *
+ * @returns {object|null} une entrée de `PATH_MODES`
+ */
+function modeFrom(token) {
+  const raw = String(token === undefined || token === null ? "" : token).trim().toLowerCase();
+  if (!raw) return null;
+  if (pathMode(raw)) return pathMode(raw);
+  for (let i = 0; i < PATH_MODES.length; i++) {
+    if (PATH_MODES[i].label.toLowerCase() === raw) return PATH_MODES[i];
+  }
+  return null;
+}
+
+/**
+ * Choisir la forme du parcours : le tracé de TOUS les trous est refait.
+ *
+ * Un mode, c'est une forme (ligne, slalom, tourbillon) et une largeur (normale,
+ * large). L'ancien tracé est effacé avant que le nouveau soit peint — sinon la
+ * map garderait les deux (voir `src/game/pathmode.js`).
+ *
+ * @param {string} playerId
+ * @param {string} token le libellé choisi dans la liste du Shop
+ */
+export function applyPathMode(playerId, token) {
+  const target = editingCourse(playerId);
+  if (!target) {
+    hud.shopError(playerId, [text("No map yet: Create → Generate a zone first.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const mode = modeFrom(token);
+  if (!mode) {
+    hud.shopError(playerId, [text("Pick a path mode in the list, then press Apply.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (!target.holes || !target.holes.length) {
+    hud.shopError(playerId, [text("Mark a tee and a hole, then Add the hole: a path needs two ends.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (paint.isRunning()) {
+    hud.shopError(playerId, [text("A mark is still being painted — press Apply again in a moment.", hud.COLOURS.bad)]);
+    return false;
+  }
+
+  const previous = target.mode || "";
+  target.mode = mode.id;
+  const result = pathmode.apply(target, {
+    playerId: playerId,
+    previousMode: previous,
+    onDone: function () {
+      /* La map a changé : on la réécrit dans la base du lobby et dans celle de
+       * son auteur, comme n'importe quelle autre modification. */
+      store.saveCourses();
+      store.saveOwnMaps(playerId);
+    },
+  });
+  if (!result.ok) {
+    target.mode = previous;
+    return false;
+  }
   return true;
 }
 

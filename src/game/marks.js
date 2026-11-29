@@ -18,7 +18,7 @@
  */
 
 import { GEN } from "../config.js";
-import { mixSeeds, pathCells, pathStyle } from "../core/gen.js";
+import { mixSeeds, pathCells, pathHalfWidthOf, pathLabel, pathMode, pathStyle } from "../core/gen.js";
 
 /**
  * La bande qui relie le départ au green. Toujours calculée (départ, trou) dans
@@ -27,14 +27,18 @@ import { mixSeeds, pathCells, pathStyle } from "../core/gen.js";
  * La bande naît SUR le départ : sans le filtre de la première colonne, elle
  * repeindrait le bloc d'or en herbe de chemin et la marque disparaîtrait.
  */
-export function linkOperations(from, to, courseSeed) {
+export function linkOperations(from, to, courseSeed, mode) {
   if (!from || !to) return [];
   const seed = mixSeeds(courseSeed, from[0], from[2], to[0], to[2], 23);
   const trimEnd = Math.max(1, Math.round(Number(GEN.pads.greenRadius) || 6) + 1);
+  const chosen = pathMode(mode);
   const cells = pathCells([from[0], from[2]], [to[0], to[2]], {
     seed,
-    halfWidth: GEN.pads.pathHalfWidth,
     trimEnd,
+    /* Un mode impose sa forme ET sa largeur ; sans mode, l'allure vient du
+     * seed et la largeur de la config (comportement historique). */
+    mode: chosen ? chosen.id : "",
+    halfWidth: chosen ? pathHalfWidthOf(chosen.width) : GEN.pads.pathHalfWidth,
   });
   if (!cells.length) return [];
   const startX = Math.floor(from[0]);
@@ -49,7 +53,7 @@ export function linkOperations(from, to, courseSeed) {
       cells: kept,
       block: GEN.blocks.path,
       centreY: Math.round((from[1] + to[1]) / 2),
-      style: pathStyle(seed),
+      style: chosen ? chosen.id : pathStyle(seed),
     },
   ];
 }
@@ -101,11 +105,14 @@ export function markerOf(position, block) {
   };
 }
 
-/** Le nom du tracé, pour le chat : `straight`, `curved` ou `S-shaped`. */
+/** Le nom du tracé, pour le chat : « Large Whirl », « curved », … */
 export function styleName(style) {
-  if (style === "curve") return "curved";
-  if (style === "s") return "S-shaped";
-  return "straight";
+  return pathLabel(style);
+}
+
+/** Un mode choisi donne un « parkour » ; une allure du seed, un « path ». */
+export function styleKind(style) {
+  return pathMode(style) ? "parkour" : "path";
 }
 
 /**
@@ -116,15 +123,16 @@ export function styleName(style) {
  * @param {number} seed seed de la map
  * @param {number[]} tee
  * @param {number[]} hole
+ * @param {string} [mode] identifiant d'un `PATH_MODES` (voir `course.mode`)
  * @returns {Array<object>}
  */
-export function holeOperations(seed, tee, hole) {
+export function holeOperations(seed, tee, hole, mode) {
   const ops = [];
   const add = function (list) {
     for (let i = 0; i < list.length; i++) if (list[i]) ops.push(list[i]);
   };
   add(teePad(seed, tee));
-  add(linkOperations(tee, hole, seed));
+  add(linkOperations(tee, hole, seed, mode));
   add(finishPads(seed, hole));
   add([markerOf(tee, GEN.blocks.tee), markerOf(hole, GEN.blocks.finish)]);
   return ops;

@@ -66,6 +66,9 @@ function cloneCourses(list) {
      * le restent (voir `isPublished`). */
     if (course.published === false) entry.published = false;
     if (course.owner) entry.owner = String(course.owner);
+    /* Le mode du parcours (`PATH_MODES`) : c'est lui qui décide de la forme et
+     * de la largeur du chemin, trou après trou. */
+    if (course.mode) entry.mode = String(course.mode);
     out.push(entry);
   }
   return out;
@@ -291,6 +294,9 @@ export function addCourse(id, name, extra) {
     if (Number.isFinite(Number(extra.seed)) && Number(extra.seed) >= 1) course.seed = Math.round(Number(extra.seed));
     if (Number.isFinite(Number(extra.size)) && Number(extra.size) >= 1) course.size = Math.round(Number(extra.size));
     if (extra.owner) course.owner = String(extra.owner);
+    /* Le mode du parcours fait partie de la map dès sa naissance : une zone
+     * neuve part en `normal-line` (voir `generator.js`). */
+    if (extra.mode) course.mode = String(extra.mode);
     /* Une map neuve est un brouillon : elle n'entre dans Play qu'une fois
      * publiée (`publishCourse`). */
     if (extra.published === false) course.published = false;

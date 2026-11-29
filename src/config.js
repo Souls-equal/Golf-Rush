@@ -268,8 +268,10 @@ export const GEN = {
     greenRadius: 6,
     greenWobble: 0.2,
     /* The band that links the tee to the green: half width, and how far from
-     * the finish it stops (it joins the grass ring, not the green). */
+     * the finish it stops (it joins the grass ring, not the green). `Large`
+     * path modes double it: a wide motorway instead of a trail. */
     pathHalfWidth: 4,
+    pathHalfWidthLarge: 8,
   },
 
   /* Les arbres du fairway. Une grille de `spacing` blocs, un candidat par
