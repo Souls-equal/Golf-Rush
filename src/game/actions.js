@@ -556,6 +556,71 @@ export function applyPathMode(playerId, token) {
   return true;
 }
 
+/**
+ * Le mode d'un parcours, à partir de ce que le joueur a choisi dans la liste —
+ * un libellé (« Large Whirl ») ou l'identifiant (« large-whirl »).
+ *
+ * @returns {object|null} une entrée de `PATH_MODES`
+ */
+function modeFrom(token) {
+  const raw = String(token === undefined || token === null ? "" : token).trim().toLowerCase();
+  if (!raw) return null;
+  if (pathMode(raw)) return pathMode(raw);
+  for (let i = 0; i < PATH_MODES.length; i++) {
+    if (PATH_MODES[i].label.toLowerCase() === raw) return PATH_MODES[i];
+  }
+  return null;
+}
+
+/**
+ * Choisir la forme du parcours : le tracé de TOUS les trous est refait.
+ *
+ * Un mode, c'est une forme (ligne, slalom, tourbillon) et une largeur (normale,
+ * large). L'ancien tracé est effacé avant que le nouveau soit peint — sinon la
+ * map garderait les deux (voir `src/game/pathmode.js`).
+ *
+ * @param {string} playerId
+ * @param {string} token le libellé choisi dans la liste du Shop
+ */
+export function applyPathMode(playerId, token) {
+  const target = editingCourse(playerId);
+  if (!target) {
+    hud.shopError(playerId, [text("No map yet: Create → Generate a zone first.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const mode = modeFrom(token);
+  if (!mode) {
+    hud.shopError(playerId, [text("Pick a path mode in the list, then press Apply.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (!target.holes || !target.holes.length) {
+    hud.shopError(playerId, [text("Mark a tee and a hole, then Add the hole: a path needs two ends.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (paint.isRunning()) {
+    hud.shopError(playerId, [text("A mark is still being painted — press Apply again in a moment.", hud.COLOURS.bad)]);
+    return false;
+  }
+
+  const previous = target.mode || "";
+  target.mode = mode.id;
+  const result = pathmode.apply(target, {
+    playerId: playerId,
+    previousMode: previous,
+    onDone: function () {
+      /* La map a changé : on la réécrit dans la base du lobby et dans celle de
+       * son auteur, comme n'importe quelle autre modification. */
+      store.saveCourses();
+      store.saveOwnMaps(playerId);
+    },
+  });
+  if (!result.ok) {
+    target.mode = previous;
+    return false;
+  }
+  return true;
+}
+
 export function addHole(playerId, parToken) {
   const target = editingCourse(playerId);
   if (!target) {
