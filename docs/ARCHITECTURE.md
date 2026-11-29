@@ -223,6 +223,8 @@ reliefAt(plan, x, z)            ─► 0 → GEN.hills.amplitude
 cellAt(plan, x, z)              ─► { kind:"fairway", y, block, vegetation }
 rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
 createStream(plan)              ─► les rectangles, ligne par ligne
+treesInPlan(plan)               ─► la forêt : { x, z, y, height, log, leaves }
+treeRects(arbre, {only})        ─► les rectangles d'un arbre (feuilles ou tronc)
 discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
 pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
 ```
@@ -240,16 +242,51 @@ pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
   du chemin : mêmes positions, mêmes blocs ; autre trou, autre tracé.
 
 Le seed s'écrit (`Create → Map seed`, un nombre ou un mot), il est enregistré
-dans la map (`course.seed`, avec `course.size`) et sort avec
-`Export the map table` : `seed + size + holes` suffisent à rejouer la map à
+dans la map (`course.seed`, avec `course.size`) et sort avec `/gr dump` :
+`seed + size + holes` suffisent à rejouer la map à
 l'identique. Aucun `Math.random` dans `src/core/gen.js`,
 `src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
 lit les sources et le vérifie. (Le jeu garde son hasard : dispersion de la
 balle au départ, vent, sons. Ce n'est pas de la génération.)
 
 La zone sort de terre **sans trou** : `src/game/generator.js` pose les
-rectangles (900 blocs et 60 appels par tick), enregistre la map (`gen-N`, zéro
-trou), puis téléporte le joueur au milieu — pas avant, il n'y aurait pas de sol.
+rectangles (900 blocs et 60 appels par tick), vérifie le sol, plante la forêt,
+enregistre la map (`gen-N`, zéro trou), puis téléporte le joueur au milieu —
+pas avant, il n'y aurait pas de sol.
+
+### Les arbres
+
+Une zone n'est pas une plaine : c'est une forêt. `treesInPlan(plan)` place un
+arbre par case d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans sa
+case** par le hash du seed (sinon on verrait un damier), avec `chance` (0,9) de
+chance qu'il pousse. C'est ce décalage qui fait la densité : les houppiers de
+5 × 5 se touchent et se recouvrent. `clearing` (4) garde un rond vide au centre,
+là où le joueur arrive.
+
+La forme est fixe (`treeRects`), trois essences tirées par le seed (Maple, Pine,
+Cedar / Log + Leaves) :
+
+```
+tronc            1 → 3 blocs au-dessus du sol
+houppier         5 × 5 sur DEUX couches, centré sur le tronc
+                 3 × 3 sur une couche
+sommet           la croix  010
+                           111
+                           010
+```
+
+Deux passes : **toutes les feuilles d'abord, tous les troncs ensuite**. Dans une
+forêt serrée, un tronc planté en même temps que sa couronne finirait sous celle
+du voisin. Le générateur demande les **quatre coins** du houppier
+(`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux chunks en
+X comme en Z, et une écriture dans un chunk non chargé serait perdue sans
+erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128 en
+compte ~590, pour ~7 s de pose au total.
+
+Les arbres font partie du terrain : même seed, même forêt, et `/gr dump` n'a
+rien de plus à écrire. Les marques du joueur (`Mark the tee`, `Mark the hole`)
+peignent la **surface** et ne touchent pas aux arbres : un tronc peut donc
+surplomber un tablier, et le joueur choisit un autre coin de la zone s'il gêne.
 
 **Et le sol est vérifié avant l'arrivée.** Une écriture perdue (chunk refusé,
 rectangle avalé par le moteur) laisserait un trou dans la map, et le joueur
@@ -462,8 +499,11 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 10. Tests
 
-- `tests/gen.test.js` (10 cas) : la zone sans monde Bloxd — même seed = mêmes
+- `tests/gen.test.js` (12 cas) : la zone sans monde Bloxd — même seed = mêmes
   collines, même seed = même endroit (`spotForSeed`), `planForSeed` stable,
+  la forêt (grille décalée, trois essences, tronc de 1 à 3, rond d'arrivée
+  dégagé, même seed = même forêt) et la forme d'un arbre (tronc, 5×2×5, 3×1×3,
+  croix du sommet, et les deux passes feuilles/tronc),
   `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre),
   `mixSeeds` sensible à chaque argument, et **aucun `Math.random`** dans les
   quatre fichiers de génération (test sur les sources).

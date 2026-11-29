@@ -209,6 +209,110 @@ export function cellAt(plan, x, z) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Les arbres
+ * ------------------------------------------------------------------ */
+
+/**
+ * Les arbres d'une zone. Rien n'est tiré au sort au moment de planter : une
+ * grille de `GEN.trees.spacing` blocs, un candidat par case, **décalé dans sa
+ * case** par le hash du seed (sinon on verrait un damier). `chance` laisse des
+ * trouées, `clearing` garde un rond vide au centre — c'est là que le joueur
+ * arrive.
+ *
+ * Même seed = même forêt, au bloc près : les arbres font partie du terrain.
+ *
+ * @param {object} plan
+ * @returns {Array<{x:number, z:number, y:number, height:number, log:string, leaves:string}>}
+ */
+export function treesInPlan(plan) {
+  const settings = GEN.trees || {};
+  const species = Array.isArray(settings.species) ? settings.species : [];
+  if (!species.length) return [];
+  const spacing = Math.max(2, Math.round(Number(settings.spacing) || 5));
+  const chance = clamp(settings.chance === undefined ? 0.9 : Number(settings.chance), 0, 1);
+  const minTrunk = Math.max(1, Math.round(Number(settings.minTrunk) || 1));
+  const maxTrunk = Math.max(minTrunk, Math.round(Number(settings.maxTrunk) || minTrunk));
+  const clearing = Math.max(0, Math.round(Number(settings.clearing) || 0));
+  const centre = Array.isArray(plan.centre) ? plan.centre : [0, 0, 0];
+  const trees = [];
+
+  for (let gx = plan.minX; gx <= plan.maxX; gx += spacing) {
+    for (let gz = plan.minZ; gz <= plan.maxZ; gz += spacing) {
+      /* Une case sur dix reste vide : la forêt respire. */
+      if (hash2D(gx, gz, plan.seed + 101) > chance) continue;
+      const x = clamp(gx + Math.floor(hash2D(gx, gz, plan.seed + 202) * spacing), plan.minX, plan.maxX);
+      const z = clamp(gz + Math.floor(hash2D(gx, gz, plan.seed + 303) * spacing), plan.minZ, plan.maxZ);
+      /* Le rond où le joueur apparaît reste dégagé. */
+      if (clearing > 0 && Math.max(Math.abs(x - centre[0]), Math.abs(z - centre[2])) <= clearing) continue;
+      const kind = species[Math.min(species.length - 1, Math.floor(hash2D(gx, gz, plan.seed + 404) * species.length))];
+      const height = minTrunk + Math.floor(hash2D(gx, gz, plan.seed + 505) * (maxTrunk - minTrunk + 1));
+      trees.push({
+        x: x,
+        z: z,
+        y: heightAt(plan, x, z),
+        height: Math.min(maxTrunk, Math.max(minTrunk, height)),
+        log: kind.log,
+        leaves: kind.leaves,
+      });
+    }
+  }
+  return trees;
+}
+
+/**
+ * Les rectangles d'un arbre, dans l'ordre où ils se posent :
+ *
+ *   le tronc            1 → 3 blocs au-dessus du sol ;
+ *   deux couches 5×2×5  centrées sur le tronc ;
+ *   une couche 3×1×3    centrée ;
+ *   la croix            `010 / 111 / 010` au sommet.
+ *
+ * `options.only` = `"leaves"` ou `"trunk"` : on plante toutes les feuilles
+ * avant tous les troncs, sinon le feuillage d'un voisin avale le tronc du
+ * suivant (les arbres sont serrés, leurs houppiers se recouvrent).
+ *
+ * @param {object} tree
+ * @param {{only?:string}} [options]
+ * @returns {{p1:number[], p2:number[], block:string, cost:number}[]}
+ */
+export function treeRects(tree, options) {
+  const only = (options && options.only) || "all";
+  const x = Math.round(Number(tree && tree.x) || 0);
+  const z = Math.round(Number(tree && tree.z) || 0);
+  const y = Math.round(Number(tree && tree.y) || 0);
+  const height = Math.max(1, Math.round(Number(tree && tree.height) || 1));
+  const top = y + height;
+  const out = [];
+
+  const rect = function (x1, y1, z1, x2, y2, z2, block) {
+    out.push({
+      p1: [x1, y1, z1],
+      p2: [x2, y2, z2],
+      block: block,
+      cost: (Math.abs(x2 - x1) + 1) * (Math.abs(y2 - y1) + 1) * (Math.abs(z2 - z1) + 1),
+    });
+  };
+
+  if (only !== "leaves") rect(x, y + 1, z, x, top, z, tree.log);
+  if (only === "trunk") return out;
+
+  rect(x - 2, top + 1, z - 2, x + 2, top + 1, z + 2, tree.leaves);
+  rect(x - 2, top + 2, z - 2, x + 2, top + 2, z + 2, tree.leaves);
+  rect(x - 1, top + 3, z - 1, x + 1, top + 3, z + 1, tree.leaves);
+  rect(x - 1, top + 4, z, x + 1, top + 4, z, tree.leaves);
+  rect(x, top + 4, z - 1, x, top + 4, z - 1, tree.leaves);
+  rect(x, top + 4, z + 1, x, top + 4, z + 1, tree.leaves);
+  return out;
+}
+
+/** Le bloc le plus haut d'un arbre (pour réserver le bon chunk). */
+export function treeTop(tree) {
+  const y = Math.round(Number(tree && tree.y) || 0);
+  const height = Math.max(1, Math.round(Number(tree && tree.height) || 1));
+  return y + height + 4;
+}
+
+/* ------------------------------------------------------------------ *
  * Disques organiques (les tabliers du départ et du trou)
  * ------------------------------------------------------------------ */
 

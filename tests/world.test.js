@@ -507,8 +507,13 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.rectCalls > 0, "no rect was placed");
 
-  /* Fairway and its vegetation, nothing else: no rough, no green, no corridor. */
+  /* Fairway, its vegetation and the trees — nothing else: no rough, no green,
+   * no corridor. */
   const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
+  for (const kind of GEN.trees.species) {
+    palette.add(kind.log);
+    palette.add(kind.leaves);
+  }
   const placed = [...world.state.blocks.values()];
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block in the zone: " + [...new Set(placed)].join(","));
   for (const block of palette) assert.ok(placed.includes(block), "missing block: " + block);
