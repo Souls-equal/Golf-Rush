@@ -220,7 +220,7 @@ export const TERRAIN = {
  */
 export const GEN = {
   /* Random location, far from the hand-built course: X/Z anywhere in
-   * ±100 000, Y between 1 000 and 100 000 — courses can never overlap. */
+   * ±100 000, Y between 1 000 and 100 000 — two zones can never overlap. */
   range: {
     x: [-100000, 100000],
     y: [1000, 100000],
@@ -231,48 +231,55 @@ export const GEN = {
   maxSize: 192,
 
   blocks: {
+    /* A zone is fairway, and only fairway: that is the whole ground. */
     fairway: "Overgrown Pine Grass Block",
     vegetation: "Pine Grass",
+    /* The plain grass of this world: the apron around the tee and the ring
+     * around the green. */
+    grass: "Overgrown Grass Block",
     green: "Overgrown Jungle Grass Block",
-    rough: "Overgrown Grass Block",
+    /* The two markers the player places by marking a spot. */
+    tee: "Block of Gold",
+    finish: "Finish Block",
   },
 
-  /* Surface heights, relative to the random Y. */
-  heights: {
-    hole: 2,
-    tee: 3,
-    roughMin: 1,
-    roughMax: 6,
-    /* Rough next to the fairway is pulled to the fairway height ±1. */
-    shoulder: 8,
+  /* Basic hills: `waves` hills across the zone, 0 → `amplitude` blocks above
+   * the chosen Y. Nothing else — no corridor, no cliff, no shoulder. A
+   * one-block step is the steepest slope two neighbouring columns can take,
+   * whatever the size of the zone (`waves` is divided by the size, so a small
+   * zone and a big one have the same number of hills, just wider). */
+  hills: {
+    amplitude: 4,
+    waves: 2.2,
+    octaves: 2,
   },
 
-  fairway: {
-    halfWidth: 9,
-    /* How far the strip winds from the straight tee → hole line. */
-    bend: 14,
-    /* No plants within this radius of the tee: the ball starts clean. */
-    teeClear: 5,
-  },
-
-  green: {
-    radius: 9,
-    /* Edge wobble: radius × (0.75 → 1.2) around the hole. */
-    wobble: 0.45,
+  /* Aprons painted on the surface the zone already has. Radius in blocks;
+   * `wobble` turns the circle into an organic blob (radius × (1 ± wobble)). */
+  pads: {
+    teeRadius: 6,
+    teeWobble: 0.3,
+    /* The big grass ring around the finish, then the green inside it. */
+    finishRadius: 13,
+    finishWobble: 0.25,
+    greenRadius: 6,
+    greenWobble: 0.2,
   },
 
   /* Ground layers under the surface (the zone floats, so 2 is enough). */
   thick: 2,
 
   /* Building budget. Raise `blocksPerTick` to build faster, lower it if the
-   * server stutters. */
+   * server stutters. `paintPerTick` counts COLUMNS of an apron. */
   budget: {
     rectsPerTick: 60,
     blocksPerTick: 900,
     buffer: 256,
     maxRectBlocks: 360,
+    paintPerTick: 150,
   },
 };
+
 
 /* ------------------------------------------------------------------ *
  * Wind

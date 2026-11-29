@@ -37,7 +37,34 @@ const VALID_IMAGES = [
   "Book",
   "Stick",
   "Snowball",
+  "Block of Gold",
+  "Finish Block",
 ];
+
+/** Le bloc solide le plus haut d'une colonne (la végétation ne compte pas). */
+function topAt(world, x, z, top) {
+  for (let y = top; y >= top - 14; y--) {
+    const name = world.api.getBlock(x, y, z);
+    /* « Unloaded » n'est pas un bloc : un chunk qu'on n'a pas touché ne dit
+     * rien de la hauteur du terrain. */
+    if (name === "Air" || name === "Unloaded" || name === GEN.blocks.vegetation) continue;
+    return y;
+  }
+  return null;
+}
+
+/** La hauteur de surface de chaque colonne d'un carré, pour comparer avant /
+ * après une marque : le relief ne doit pas bouger d'un seul bloc. */
+function heights(world, x0, z0, radius, top) {
+  const out = new Map();
+  for (let x = x0 - radius; x <= x0 + radius; x++) {
+    for (let z = z0 - radius; z <= z0 + radius; z++) {
+      const y = topAt(world, x, z, top);
+      if (y !== null) out.set(x + "," + z, y);
+    }
+  }
+  return out;
+}
 
 function join(world, id, pos) {
   world.addPlayer(id || "p1", "Alice", pos || [0.5, 21, 0.5]);
@@ -150,7 +177,7 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   assert.match(world.text(), /Tee marked \[2, 20, 2\]/);
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
-  assert.match(world.text(), /Hole marked \[10, 20, 20\]/);
+  assert.match(world.text(), /Finish marked \[10, 20, 20\]/);
   world.buy("p1", "create.add", "3");
   assert.match(world.text(), /Hole 1 added to links/);
 
@@ -194,7 +221,7 @@ test("a tuning button writes the value and updates its own label", () => {
   assert.match(world.text(), /Bad value: chargeMs = nope/);
 });
 
-test("a generated zone is only written into loaded chunks", () => {
+test("a generated zone is hills of fairway, written only into loaded chunks", () => {
   const world = createWorld();
   join(world);
 
@@ -209,16 +236,60 @@ test("a generated zone is only written into loaded chunks", () => {
   assert.equal(world.state.lostWrites, 0, "blocks were written into unloaded chunks");
   assert.ok(world.state.rectCalls > 0, "nothing was built");
 
-  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation, GEN.blocks.green, GEN.blocks.rough]);
+  /* Une zone, c'est du fairway partout, et rien d'autre. */
+  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
   const placed = Array.from(world.state.blocks.values());
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block: " + Array.from(new Set(placed)).join(","));
-  for (const block of palette) assert.ok(placed.indexOf(block) >= 0, "missing block: " + block);
+  assert.ok(placed.indexOf(GEN.blocks.fairway) >= 0);
+  assert.ok(placed.indexOf(GEN.blocks.vegetation) >= 0);
 
-  /* Le joueur est arrivé sur le départ, et le trou se joue tout de suite. */
+  /* Pas de trou : c'est au joueur de décider où la map commence et finit. */
+  assert.match(world.text(), /created with no hole yet/);
   const pos = world.api.getPosition("p1");
-  assert.equal(pos.join(","), "0.5,50504.05,-15.5");
-  world.callbacks.onBlockStandStart("p1", 0, 50503, -16, GEN.blocks.fairway);
-  world.tick(5);
-  assert.match(world.text(), /Starting "Procedural Zone 1"/);
-  assert.ok(world.ballOf("p1"));
+  assert.equal(Math.floor(pos[0]), 0);
+  assert.equal(Math.floor(pos[2]), 0);
+
+  /* Le relief est photographié AVANT : il ne doit pas bouger d'un bloc. */
+  const before = heights(world, 0, 8, 20, Math.floor(pos[1]) + 4);
+
+  /* Il marque le départ : bloc d'or sous lui, tablier d'herbe autour. */
+  world.buy("p1", "create.tee");
+  world.tick(40);
+  assert.match(world.text(), /Tee painted/);
+  const tee = [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
+  assert.equal(world.api.getBlock(tee[0], tee[1], tee[2]), GEN.blocks.tee, "no Block of Gold under the tee");
+  assert.ok(Array.from(world.state.blocks.values()).indexOf(GEN.blocks.grass) >= 0, "no grass apron");
+
+  /* Puis la fin, 20 blocs plus loin (même chunk, déjà chargé). */
+  let surface = null;
+  for (let y = Math.floor(pos[1]) + 4; y >= Math.floor(pos[1]) - 6; y--) {
+    const name = world.api.getBlock(0, y, 20);
+    if (name !== "Air" && name !== GEN.blocks.vegetation) {
+      surface = y;
+      break;
+    }
+  }
+  assert.ok(surface !== null, "no ground 20 blocks away");
+  world.api.setPosition("p1", 0.5, surface + 1.05, 20.5);
+  world.buy("p1", "create.hole");
+  world.tick(80);
+  assert.match(world.text(), /Finish painted/);
+  assert.equal(world.api.getBlock(0, surface, 20), GEN.blocks.finish, "no Finish Block");
+  const blocks = Array.from(world.state.blocks.values());
+  assert.ok(blocks.indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
+  assert.equal(world.state.lostWrites, 0, "a mark was written into an unloaded chunk");
+
+  /* Même relief qu'avant les marques, partout : on a échangé des blocs, pas
+   * déplacé le terrain. */
+  const after = heights(world, 0, 8, 20, Math.floor(pos[1]) + 4);
+  assert.deepEqual(Array.from(after.entries()), Array.from(before.entries()), "the marks moved the terrain");
+
+  /* Enfin le trou : la map devient jouable. */
+  world.buy("p1", "create.add", "3");
+  assert.match(world.text(), /Hole 1 added to gen-1/);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "play.map", "gen-1 · Procedural Zone 1");
+  world.tick(10);
+  assert.match(world.text(), /Hole 1\/1/);
+  assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
 });

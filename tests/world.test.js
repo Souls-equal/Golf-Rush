@@ -467,37 +467,77 @@ test("finishing points a HUD arrow at the next tee, cleared on the next round", 
   assert.ok(world.state.directionCleared.length > cleared);
 });
 
-test("a procedural zone is built far away and becomes a playable hole", () => {
+test("a zone is plain hills of fairway, and the player places the tee and the hole", () => {
   const world = createWorld();
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
 
   world.callbacks.playerCommand("p1", "/gr random 48");
   assert.match(world.text(), /Generating a 48×48 zone at/);
-  world.tick(120);
+  world.tick(200);
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.rectCalls > 0, "no rect was placed");
 
-  /* Only the four blocks of the palette, and all four are actually used. */
-  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation, GEN.blocks.green, GEN.blocks.rough]);
+  /* Fairway and its vegetation, nothing else: no rough, no green, no corridor. */
+  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
   const placed = [...world.state.blocks.values()];
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block in the zone: " + [...new Set(placed)].join(","));
   for (const block of palette) assert.ok(placed.includes(block), "missing block: " + block);
 
-  /* `Math.random = 0.5` → [0, 50500, 0]; the player lands on the generated tee
-   * (size 48: tee at z = -16, surface at y = 50503). */
+  /* `Math.random = 0.5` → the middle of the zone is [0, 50500, 0]. */
   const pos = world.api.getPosition("p1");
-  assert.equal(pos.join(","), "0.5,50504.05,-15.5");
+  assert.equal(Math.floor(pos[0]), 0);
+  assert.equal(Math.floor(pos[2]), 0);
+  assert.ok(pos[1] > 50500 && pos[1] <= 50500 + 5.5, "spawn Y out of the hills: " + pos[1]);
 
-  /* The zone is registered as a course... */
+  /* The map exists, with NO hole: the player decides where it starts and ends. */
+  assert.match(world.text(), /created with no hole yet/);
   world.callbacks.playerCommand("p1", "/gr maps");
   assert.match(world.text(), /gen-1/);
 
-  /* ...and is playable: stepping on its tee starts a round with a ball. */
-  world.callbacks.onBlockStandStart("p1", 0, 50503, -16, "Overgrown Pine Grass Block");
-  world.tick(5);
+  /* Mark the tee where the player landed: Block of Gold + grass apron. */
+  world.callbacks.playerCommand("p1", "/gr tee");
+  world.tick(30);
+  assert.match(world.text(), /Tee painted/);
+  const tee = [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
+  assert.equal(world.api.getBlock(tee[0], tee[1], tee[2]), GEN.blocks.tee, "no Block of Gold under the tee");
+  assert.ok(
+    [...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0,
+    "no grass apron around the tee",
+  );
+
+  /* Walk 20 blocks north (same chunk) and mark the finish. */
+  let surface = null;
+  for (let y = Math.floor(pos[1]) + 4; y >= Math.floor(pos[1]) - 6; y--) {
+    const name = world.api.getBlock(0, y, 20);
+    if (name !== "Air" && name !== GEN.blocks.vegetation) {
+      surface = y;
+      break;
+    }
+  }
+  assert.ok(surface !== null, "no ground 20 blocks north");
+  world.api.setPosition("p1", 0.5, surface + 1.05, 20.5);
+
+  world.callbacks.playerCommand("p1", "/gr holepos");
+  world.tick(60);
+  assert.match(world.text(), /Finish painted/);
+  assert.equal(world.api.getBlock(0, surface, 20), GEN.blocks.finish, "no Finish Block");
+  assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
+  assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0, "no grass ring");
+
+  /* The relief did not move: the surface of the hole is still where it was. */
+  const underFinish = world.api.getBlock(0, surface - 1, 20);
+  assert.notEqual(underFinish, "Air", "the finish block floats");
+
+  /* Add the hole: the map becomes playable. */
+  world.callbacks.playerCommand("p1", "/gr add 3");
+  assert.match(world.text(), /Hole 1 added to gen-1/);
+
+  world.api.setPosition("p1", 0.5, 21, 0.5);
+  world.callbacks.onBlockStandStart("p1", tee[0], tee[1], tee[2], GEN.blocks.tee);
+  world.tick(10);
   assert.match(world.text(), /Starting "Procedural Zone 1"/);
-  assert.ok(world.ballOf("p1"), "the generated hole must spawn a ball");
+  assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
 });
 
 test("the ball spawn point is random, in a circle, and always in air", () => {

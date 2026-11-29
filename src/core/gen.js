@@ -1,13 +1,15 @@
 /* Génération d'une zone de golf : le plan, sans monde Bloxd.
  *
- * Module pur : on décrit une zone (bruit, relief, fairway, green) et on la
- * découpe en rectangles `[p1, p2, block]` que `src/game/generator.js` posera
- * quelques centaines de blocs à la fois. Ici, aucun `api`, donc tout est
- * testable : la forme du green, le tracé du fairway, la palette, le coût.
+ * Une zone, c'est **des collines, et rien d'autre** : un sol de fairway
+ * (`Overgrown Pine Grass Block`) avec sa végétation (`Pine Grass`) sur toutes
+ * les cases +1, posé sur `thick` couches. Pas de couloir, pas de falaise, pas
+ * de rough : la forme du parcours vient APRÈS, quand le joueur marque son
+ * départ et son trou (voir `src/game/paint.js`), et ces marques ne changent
+ * pas le relief — elles échangent des blocs de surface.
  *
- * Le bruit est un value noise maison sur un hash entier (pas de `Math.sin`
- * bricolé) : le même seed donne exactement la même zone, sur n'importe quel
- * moteur JS.
+ * Module pur : aucun `api`, donc tout est testable. Le bruit est un value
+ * noise sur un hash entier (pas de `Math.sin` bricolé) : le même seed donne
+ * exactement la même zone, sur n'importe quel moteur JS.
  */
 
 import { GEN } from "../config.js";
@@ -40,19 +42,24 @@ export function smoothNoise(x, z, seed) {
   return a * (1 - ux) * (1 - uz) + b * ux * (1 - uz) + c * (1 - ux) * uz + d * ux * uz;
 }
 
-/** Quatre octaves de bruit : du relief large et des détails. */
-export function fractalNoise(x, z, seed) {
+/**
+ * Plusieurs octaves de bruit. Deux octaves très larges suffisent pour des
+ * collines : la première donne la pente, la seconde un peu de relief.
+ */
+export function fractalNoise(x, z, seed, scale, octaves) {
+  const first = Number(scale) || 0.02;
+  const count = Math.max(1, Math.round(Number(octaves) || GEN.hills.octaves));
   let value = 0;
-  let scale = 0.045;
+  let step = first;
   let amplitude = 1;
-  let totalAmplitude = 0;
-  for (let i = 0; i < 4; i++) {
-    value += smoothNoise(x * scale, z * scale, seed + i * 7919) * amplitude;
-    totalAmplitude += amplitude;
-    scale *= 2;
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    value += smoothNoise(x * step, z * step, seed + i * 7919) * amplitude;
+    total += amplitude;
+    step *= 2;
     amplitude *= 0.5;
   }
-  return value / totalAmplitude;
+  return value / total;
 }
 
 /* ------------------------------------------------------------------ *
@@ -60,10 +67,10 @@ export function fractalNoise(x, z, seed) {
  * ------------------------------------------------------------------ */
 
 /**
- * Décrit une zone.
+ * Décrit une zone : un carré de `size` blocs centré sur `centre`, dont la
+ * surface ondule de 0 à `GEN.hills.amplitude` blocs.
  *
  * @param {{seed:number, centre:number[], size?:number}} options
- *   `centre` = les coordonnées monde choisies au hasard.
  * @returns {object} plan (coordonnées monde, en blocs)
  */
 export function createPlan(options) {
@@ -75,11 +82,6 @@ export function createPlan(options) {
   const centreY = Math.round(centre[1]);
   const centreZ = Math.round(centre[2]);
 
-  /* Le trou est près du centre, le départ au sud de la zone : la longueur du
-   * fairway est donc ~80 % de la taille, et le green reste dans la zone. */
-  const holeRel = { x: Math.round(size * 0.05), z: Math.round(size * 0.1) };
-  const teeRel = { x: 0, z: -Math.round(size * 0.34) };
-
   return {
     seed,
     size,
@@ -89,109 +91,80 @@ export function createPlan(options) {
     minZ: centreZ - half,
     maxZ: centreZ + half,
     half,
-    teeRel,
-    holeRel,
-    /* Bloc de départ / bloc du trou, en coordonnées monde (y = surface). */
-    tee: { x: centreX + teeRel.x, y: centreY + GEN.heights.tee, z: centreZ + teeRel.z },
-    hole: { x: centreX + holeRel.x, y: centreY + GEN.heights.hole, z: centreZ + holeRel.z },
+    /* Le Y choisi au hasard est le pied des collines : la surface est entre
+     * `baseY` et `baseY + amplitude`. */
+    baseY: centreY,
+    /* Fréquence du bruit : toujours ~2 collines par zone, quelle que soit sa
+     * taille. */
+    scale: Math.max(0.001, (Number(GEN.hills.waves) || 2) / Math.max(8, size)),
+  };
+}
+
+/** Hauteur (relative au Y du plan) d'une colonne : 0 → `GEN.hills.amplitude`. */
+export function reliefAt(plan, x, z) {
+  const value = fractalNoise(x, z, plan.seed, plan.scale, GEN.hills.octaves);
+  return Math.round(value * Math.max(0, Number(GEN.hills.amplitude) || 0));
+}
+
+/** Y de la surface (le bloc sur lequel on marche) d'une colonne. */
+export function heightAt(plan, x, z) {
+  return plan.baseY + reliefAt(plan, x, z);
+}
+
+/**
+ * La case (x, z) de la zone.
+ * @returns {{kind:string, y:number, block:string, vegetation:boolean}}
+ */
+export function cellAt(plan, x, z) {
+  return {
+    kind: "fairway",
+    y: heightAt(plan, x, z),
+    block: GEN.blocks.fairway,
+    vegetation: true,
   };
 }
 
 /* ------------------------------------------------------------------ *
- * Forme
+ * Disques organiques (les tabliers du départ et du trou)
  * ------------------------------------------------------------------ */
 
-/** Position relative au centre de la zone. */
-function rel(plan, x, z) {
-  return { x: x - plan.centre[0], z: z - plan.centre[2] };
+/**
+ * Rayon d'un disque organique dans une direction : le rayon demandé, modulé
+ * par deux cosinus déphasés — un cercle « un peu modifié aléatoirement », pas
+ * une patate.
+ */
+export function organicRadius(radius, angle, wobble, seed) {
+  const amount = clamp(Number(wobble) || 0, 0, 1);
+  const wave = Math.cos(angle * 3 + seed * 0.7) * 0.5 + Math.cos(angle * 5 - seed * 0.3) * 0.5;
+  return Math.max(1, radius * (1 + wave * amount));
 }
 
 /**
- * Rayon du green dans une direction : le rayon demandé, modulé par le bruit,
- * pour un contour organique plutôt qu'un cercle parfait.
+ * Les colonnes d'un disque organique, au sol (x, z). Utilisé pour peindre un
+ * tablier d'herbe ou le green : on remplace la surface, on ne la déplace pas.
+ *
+ * @returns {number[][]} liste de `[x, z]`
  */
-export function greenRadiusAt(plan, dx, dz) {
-  const angle = Math.atan2(dz, dx);
-  const wobble = Math.cos(angle * 3 + plan.seed * 0.7) * 0.5 + Math.cos(angle * 5 - plan.seed * 0.3) * 0.5;
-  return GEN.green.radius * (1 + wobble * GEN.green.wobble);
-}
-
-/** Le point est-il dans le green (autour du trou) ? */
-export function inGreen(plan, x, z) {
-  const dx = x - plan.centre[0] - plan.holeRel.x;
-  const dz = z - plan.centre[2] - plan.holeRel.z;
-  const distance = Math.sqrt(dx * dx + dz * dz);
-  if (distance > GEN.green.radius * (1 + GEN.green.wobble)) return false;
-  return distance <= greenRadiusAt(plan, dx, dz);
-}
-
-/** Avancement le long du fairway (0 au départ, 1 au trou), ou null hors bande. */
-function fairwayProgress(plan, z) {
-  const from = plan.centre[2] + plan.teeRel.z;
-  const to = plan.centre[2] + plan.holeRel.z;
-  if (to === from) return null;
-  const t = (z - from) / (to - from);
-  if (t < 0 || t > 1) return null;
-  return t;
-}
-
-/** Axe du fairway à cet avancement : il serpente entre le départ et le trou. */
-export function fairwayAxis(plan, t) {
-  const target = plan.centre[0] + plan.holeRel.x;
-  const start = plan.centre[0] + plan.teeRel.x;
-  const straight = start + (target - start) * t;
-  /* sin(0) = sin(2π) = 0 : l'axe passe exactement par le départ et le trou. */
-  const wave = Math.sin(t * Math.PI * 2) * GEN.fairway.bend;
-  return straight + wave;
-}
-
-/**
- * Type de terrain d'une case : "green", "fairway" ou "rough", et sa hauteur.
- * La hauteur est la couche de surface (le bloc que la balle touche).
- */
-export function cellAt(plan, x, z) {
-  if (inGreen(plan, x, z)) {
-    return { kind: "green", y: plan.hole.y, block: GEN.blocks.green, vegetation: false };
-  }
-
-  const t = fairwayProgress(plan, z);
-  if (t !== null) {
-    const axis = fairwayAxis(plan, t);
-    const width = GEN.fairway.halfWidth * (0.8 + 0.4 * smoothNoise(x * 0.08, z * 0.08, plan.seed + 31));
-    const distance = Math.abs(x - axis);
-    const corridorY = Math.round(GEN.heights.tee + (GEN.heights.hole - GEN.heights.tee) * t);
-
-    if (distance <= width) {
-      const nearTee =
-        Math.abs(x - (plan.centre[0] + plan.teeRel.x)) <= GEN.fairway.teeClear &&
-        Math.abs(z - (plan.centre[2] + plan.teeRel.z)) <= GEN.fairway.teeClear;
-      return {
-        kind: "fairway",
-        y: plan.centre[1] + corridorY,
-        block: GEN.blocks.fairway,
-        /* La végétation est le bloc +1 du fairway — sauf autour du départ, où
-         * la balle doit apparaître dans de l'air franc. */
-        vegetation: !nearTee,
-      };
-    }
-
-    /* Épaule : sous le rough qui borde le fairway, on limite l'écart de
-     * hauteur pour éviter une falaise de 5 blocs au bord du green. */
-    if (distance <= width + GEN.heights.shoulder) {
-      const relief = roughHeight(plan, x, z);
-      const shoulderY = clamp(relief, corridorY - 1, corridorY + 1);
-      return { kind: "rough", y: plan.centre[1] + shoulderY, block: GEN.blocks.rough, vegetation: false };
+export function discCells(x0, z0, radius, wobble, seed) {
+  const output = [];
+  const r = Math.max(1, Number(radius) || 1);
+  const cx = Math.round(Number(x0) || 0);
+  const cz = Math.round(Number(z0) || 0);
+  const limit = Math.ceil(r * (1 + clamp(Number(wobble) || 0, 0, 1))) + 1;
+  for (let x = cx - limit; x <= cx + limit; x++) {
+    for (let z = cz - limit; z <= cz + limit; z++) {
+      const dx = x - cx;
+      const dz = z - cz;
+      const distance = Math.sqrt(dx * dx + dz * dz);
+      if (distance === 0) {
+        output.push([x, z]);
+        continue;
+      }
+      const allowed = organicRadius(r, Math.atan2(dz, dx), wobble, seed);
+      if (distance <= allowed) output.push([x, z]);
     }
   }
-
-  return { kind: "rough", y: plan.centre[1] + roughHeight(plan, x, z), block: GEN.blocks.rough, vegetation: false };
-}
-
-/** Relief du rough : 1 → 6 blocs au-dessus du Y choisi. */
-function roughHeight(plan, x, z) {
-  const value = fractalNoise(x, z, plan.seed);
-  const span = Math.max(0, GEN.heights.roughMax - GEN.heights.roughMin);
-  return GEN.heights.roughMin + Math.floor(value * (span + 1));
+  return output;
 }
 
 /* ------------------------------------------------------------------ *
@@ -199,11 +172,11 @@ function roughHeight(plan, x, z) {
  * ------------------------------------------------------------------ */
 
 /**
- * Les rectangles d'une ligne `z`, groupés par (bloc, hauteur, végétation).
+ * Les rectangles d'une ligne `z`, groupés par hauteur.
  *
  * Un rect de sol fait `thick` blocs d'épaisseur (de `y - thick + 1` à `y`) :
  * la zone flotte, deux couches suffisent et coûtent deux fois moins qu'un
- * remplissage massif.
+ * remplissage massif. La végétation est un rect de plus, à `y + 1`.
  *
  * @returns {{p1:number[], p2:number[], block:string, cost:number}[]}
  */
@@ -217,13 +190,12 @@ export function rowRects(plan, z) {
     if (!run) return;
     let start = run.start;
     while (start <= run.end) {
-      /* Un appel ne peut pas dépasser `maxRect` blocs de long. */
       const end = Math.min(run.end, start + Math.max(1, Math.floor(maxRect / thick)) - 1);
       const length = end - start + 1;
       rects.push({
         p1: [start, run.y - thick + 1, z],
         p2: [end, run.y, z],
-        block: run.block,
+        block: GEN.blocks.fairway,
         cost: length * thick,
       });
       if (run.vegetation) {
@@ -241,12 +213,11 @@ export function rowRects(plan, z) {
 
   for (let x = plan.minX; x <= plan.maxX; x++) {
     const cell = cellAt(plan, x, z);
-    const key = cell.block + "|" + cell.y + "|" + (cell.vegetation ? 1 : 0);
-    if (run && run.key === key) {
+    if (run && run.y === cell.y) {
       run.end = x;
     } else {
       flush();
-      run = { key, start: x, end: x, y: cell.y, block: cell.block, vegetation: cell.vegetation };
+      run = { start: x, end: x, y: cell.y, vegetation: cell.vegetation };
     }
   }
   flush();

@@ -7,8 +7,8 @@
  * coordonnées de blocs en positions de jeu.
  */
 
-import { distanceXZ } from "../utils/math.js";
-import { normalize3 } from "../utils/math.js";
+import { GEN } from "../config.js";
+import { distanceXZ, normalize3 } from "../utils/math.js";
 
 /* La balle est un mob de 0.4 bloc : son centre se pose à ~0.2 au-dessus du
  * bloc de départ. `tee[1] + 1.25` la fait apparaître juste au-dessus de la
@@ -121,6 +121,29 @@ export function standingBlock(playerId) {
   }
   if (!pos) return null;
   return [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
+}
+
+/**
+ * Le bloc SOLIDE sous un joueur, en descendant si besoin : un joueur qui saute,
+ * qui tombe ou qui se tient dans la végétation ne doit pas poser sa marque
+ * dans l'air. Renvoie `null` si le chunk n'est pas chargé (on ne devine pas)
+ * ou si rien de solide n'est trouvé sous lui.
+ *
+ * @returns {number[]|null} `[x, y, z]` du bloc à marquer
+ */
+export function standingSurface(playerId, maxDown) {
+  const cell = standingBlock(playerId);
+  if (!cell) return null;
+  const limit = Math.max(1, Math.round(Number(maxDown) || 6));
+  for (let dy = 0; dy < limit; dy++) {
+    const y = cell[1] - dy;
+    const name = blockName(cell[0], y, cell[2]);
+    if (name === null || name === "Unloaded") return null;
+    if (name === "Air") continue;
+    if (name === GEN.blocks.vegetation) continue;
+    return [cell[0], y, cell[2]];
+  }
+  return null;
 }
 
 /**

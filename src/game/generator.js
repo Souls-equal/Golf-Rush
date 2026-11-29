@@ -9,16 +9,19 @@
  *   2. poser les blocs par paquets (`setBlockRect`), quelques centaines par
  *      tick : une zone de 128 × 128 ne doit pas figer le serveur une seconde,
  *      et seulement dans des chunks CHARGÉS (sinon l'écriture est perdue) ;
- *   3. téléporter le joueur sur le départ et enregistrer le trou dans les
- *      parcours, pour qu'il puisse jouer tout de suite.
+ *   3. enregistrer la zone comme map et y téléporter le joueur, qui marque
+ *      ensuite son départ et son trou (voir `src/game/paint.js`).
+ *
+ * Une zone n'a NI départ NI trou au moment où elle sort de terre : c'est une
+ * map vide de collines, et c'est le joueur qui décide où elle commence et où
+ * elle finit.
  *
  * Une seule génération à la fois : deux `setBlockRect` concurrents sur la même
  * zone, et c'est le sol qui part en morceaux.
  */
 
 import { GEN } from "../config.js";
-import { createPlan, createStream } from "../core/gen.js";
-import { estimatePar } from "../core/round.js";
+import { createPlan, createStream, heightAt } from "../core/gen.js";
 import { clamp } from "../utils/math.js";
 import { afterTicks } from "../utils/scheduler.js";
 import { text } from "../utils/text.js";
@@ -74,6 +77,9 @@ export function start(playerId, options) {
 
   job = {
     playerId,
+    /* Appelé quand la map existe : `actions.generateZone` s'en sert pour
+     * sélectionner la nouvelle zone dans le brouillon du joueur. */
+    onCourse: options && typeof options.onCourse === "function" ? options.onCourse : null,
     plan,
     stream: createStream(plan),
     queue: [],
@@ -109,8 +115,8 @@ function schedule() {
  */
 function warmPoints(plan) {
   const points = [];
-  const low = plan.centre[1] + 1;
-  const high = plan.centre[1] + Math.max(1, Number(GEN.heights.roughMax) || 1);
+  const low = plan.baseY + 1;
+  const high = plan.baseY + Math.max(1, Number(GEN.hills.amplitude) || 1);
   for (let x = plan.minX; x <= plan.maxX + 32; x += 32) {
     for (let z = plan.minZ; z <= plan.maxZ + 32; z += 32) {
       points.push([x, low, z]);
@@ -223,14 +229,17 @@ function finish() {
   if (!current) return;
 
   const plan = current.plan;
-  const teeBlock = [plan.tee.x, plan.tee.y, plan.tee.z];
-  const holeBlock = [plan.hole.x, plan.hole.y, plan.hole.z];
+  /* Le joueur arrive au milieu de sa zone, sur la colline centrale. */
+  const spawnX = plan.centre[0];
+  const spawnZ = plan.centre[2];
+  const spawnY = heightAt(plan, spawnX, spawnZ);
+  const spawn = [spawnX + 0.5, spawnY + 1.05, spawnZ + 0.5];
 
-  /* Le chunk du départ doit être chargé AVANT de vérifier le bloc et de
+  /* Le chunk du milieu doit être chargé AVANT de vérifier le bloc et de
    * téléporter : sinon on lirait « Unloaded » et le joueur arriverait dans une
    * zone pas encore là. */
-  if (!chunks.isLoaded(teeBlock[0], teeBlock[1], teeBlock[2])) {
-    chunks.touch(teeBlock[0], teeBlock[1], teeBlock[2]);
+  if (!chunks.isLoaded(spawn[0], spawnY, spawn[2])) {
+    chunks.touch(spawn[0], spawnY, spawn[2]);
     current.finishWaits++;
     if (current.finishWaits > 100) {
       abort("The world refused to load the zone — nothing was saved, nobody was moved.");
@@ -243,41 +252,47 @@ function finish() {
   }
 
   job = null;
+
   const seconds = Math.max(0, (Date.now() - current.startedMs) / 1000);
 
-  /* Enregistrer le trou : la zone est jouable tout de suite. */
+  /* La map est enregistrée VIDE : ni départ ni trou. Le joueur les marque. */
   let courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter);
   if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter);
-  if (courseRef) {
-    const par = estimatePar(course.holeDistance({ tee: teeBlock, hole: holeBlock }), store.settings().shotEstimate);
-    store.addHole(courseRef, teeBlock, holeBlock, par);
+  if (courseRef && current.onCourse) {
+    try {
+      current.onCourse(courseRef);
+    } catch (error) {
+      report(error);
+    }
   }
 
   hud.info(current.playerId, [
     text("Zone ready in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
     text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
-    text(" · tee [" + teeBlock.join(", ") + "]", hud.COLOURS.stroke),
-    text(" · hole [" + holeBlock.join(", ") + "]", hud.COLOURS.stroke),
+    text(" · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]", hud.COLOURS.stroke),
   ]);
   if (courseRef) {
     hud.info(current.playerId, [
-      text("Course ", hud.COLOURS.info),
+      text("Map ", hud.COLOURS.info),
       text(courseRef.id, hud.COLOURS.stroke),
-      text(" added (par " + (courseRef.holes[0] ? courseRef.holes[0].par : "?") + ") · step on the tee, or open the Shop → ", hud.COLOURS.info),
-      text("Play", hud.COLOURS.stroke),
-      text(" and pick it from your maps.", hud.COLOURS.info),
+      text(" created with no hole yet · walk to the spot you want to start from, then ", hud.COLOURS.info),
+      text("Create → Mark the tee", hud.COLOURS.stroke),
+      text(" (Block of Gold + grass apron), then ", hud.COLOURS.info),
+      text("Mark the hole", hud.COLOURS.stroke),
+      text(" (Finish Block + green) and ", hud.COLOURS.info),
+      text("Add the hole", hud.COLOURS.stroke),
+      text(".", hud.COLOURS.info),
     ]);
   }
 
   /* Le moteur peut refuser des blocs hors de sa hauteur maximale — et la plage
-   * de Y demandée monte à 100 000. On vérifie donc que le départ existe avant
-   * de téléporter qui que ce soit : mieux vaut un message clair qu'un joueur
+   * de Y demandée monte à 100 000. Mieux vaut un message clair qu'un joueur
    * qui tombe dans le vide. */
-  const teeBlockName = course.blockName(teeBlock[0], teeBlock[1], teeBlock[2]);
-  if (teeBlockName === "Air" || teeBlockName === null) {
+  const surfaceName = course.blockName(spawnX, spawnY, spawnZ);
+  if (surfaceName === "Air" || surfaceName === null) {
     hud.plainError(current.playerId, [
       text(
-        "The zone could not be built at y = " + teeBlock[1] + " (world height limit?). Nothing was saved, nobody was moved.",
+        "The zone could not be built at y = " + spawnY + " (world height limit?). Nothing was saved, nobody was moved.",
         hud.COLOURS.bad,
       ),
     ]);
@@ -292,8 +307,6 @@ function finish() {
   } catch (_) {}
   if (!stillThere) return;
 
-  const spawn = course.teeSpawn({ tee: teeBlock, hole: holeBlock });
-  if (!spawn) return;
   try {
     api.setPosition(current.playerId, spawn[0], spawn[1], spawn[2]);
     hud.sound(current.playerId, "cloth2", 0.6, 1.2);

@@ -194,7 +194,8 @@ src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
 src/game/wind.js         vent du monde : horloge, annonces, particules blanches
-src/game/generator.js    pose la zone par paquets, téléporte, enregistre le trou
+src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
+src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
 src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
 src/game/shop.js         le Shop : catégories, boutons, clics
@@ -212,19 +213,50 @@ src/utils/               scheduler en ticks, maths, texte
 ## 9 bis. Zones procédurales
 
 ```
-createPlan(seed, centre, size)  ─► plan (coordonnées monde, trou + départ)
-cellAt(plan, x, z)              ─► { kind, y, block, vegetation }
+createPlan(seed, centre, size)  ─► plan (coordonnées monde, baseY, fréquence)
+reliefAt(plan, x, z)            ─► 0 → GEN.hills.amplitude
+cellAt(plan, x, z)              ─► { kind:"fairway", y, block, vegetation }
 rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
-createStream(plan)              ─► les rectangles, ligne par ligne, sans tout matérialiser
+createStream(plan)              ─► les rectangles, ligne par ligne
+discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
 ```
 
-`Create → Generate a zone` choisit un point au hasard dans `GEN.range` (±100 000
-en X/Z, Y entre 1 000 et 100 000), calcule le plan, puis
-`src/game/generator.js` pose les rectangles **900 blocs et 60 appels par tick**
-au maximum (`GEN.budget`), avec un repli `setBlock` si `setBlockRect` manque.
-Une seule génération à la fois. À la fin : le trou est enregistré dans `store`
-(`gen-N`) et le joueur est téléporté sur le départ — pas avant, il n'y aurait
-pas de sol.
+Une zone, c'est **des collines, et rien d'autre** : du fairway partout
+(`Overgrown Pine Grass Block` + `Pine Grass` au-dessus), sur `thick` couches, à
+un endroit tiré au hasard dans `GEN.range` (±100 000 en X/Z, Y entre 1 000 et
+100 000). Le bruit est un value noise sur hash entier, à deux octaves, dont la
+fréquence est `GEN.hills.waves / size` : la même allure quelle que soit la
+taille, et **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé).
+
+La zone sort de terre **sans trou** : `src/game/generator.js` pose les
+rectangles (900 blocs et 60 appels par tick), enregistre la map (`gen-N`, zéro
+trou), puis téléporte le joueur au milieu — pas avant, il n'y aurait pas de sol.
+
+## 9 bis 2. Les marques du parcours
+
+C'est le joueur qui décide où la map commence et où elle finit, et ces marques
+**ne touchent pas au relief** : on lit le bloc de surface de chaque colonne et
+on l'échange (`src/game/paint.js`).
+
+```
+Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius)
+                  puis le bloc du dessous → "Block of Gold"
+Mark the hole  ─► grand disque d'herbe (finishRadius)
+                  puis green d'herbe de jungle (greenRadius)
+                  puis la surface du centre → "Finish Block"
+Add the hole   ─► store.addHole(tee, hole, par) — la map devient jouable
+```
+
+Les opérations sont jouées dans l'ordre (un tablier d'abord, la marque ensuite,
+sinon elle serait recouverte), 150 colonnes par tick (`GEN.budget.paintPerTick`),
+en sautant la végétation au-dessus de la surface peinte, et uniquement dans des
+chunks chargés. Deux marques qui se suivent sont mises à la queue leu leu : on
+peut marquer le départ puis le trou sans attendre.
+
+Elles s'appliquent à **toutes** les maps marquées en jeu (pas au parcours
+principal, qui vient de `src/config.js` : `editingCourse` ne retombe jamais
+dessus, sinon un `Mark the tee` peindrait un bloc d'or sur un trou construit
+exprès).
 
 ### Chunks : demander, attendre, écrire
 
@@ -303,12 +335,15 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
   que les clubs sont distribués **renommés** (`customDisplayName`), que le vent
   ne pousse qu'en l'air et que ses particules sont blanches, qu'une zone
-  procédurale est posée loin, dans la palette demandée, puis devient un trou
-  jouable, et qu'aucune erreur interne n'est journalisée. C'est le test qui
+  procédurale est posée loin (fairway et végétation seulement, sans trou), que
+  `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
+  l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté
+  devient jouable, et qu'aucune erreur interne n'est journalisée. C'est le test qui
   attrape les erreurs d'API.
-- `tests/gen.test.js` : le plan procédural (même seed → même zone, palette
-  exacte, green plat et organique, fairway qui porte sa végétation, rectangles
-  qui couvrent chaque ligne avec l'épaisseur, flux complet).
+- `tests/gen.test.js` : le plan procédural (même seed → même zone, fairway
+  partout avec sa végétation, relief dans les bornes et sans falaise —
+  ≤ 1 bloc entre deux colonnes voisines —, rectangles qui couvrent chaque ligne
+  avec l'épaisseur, flux complet, disques organiques dans leurs bornes).
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic, le rendu
