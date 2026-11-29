@@ -340,7 +340,7 @@ test("every selection button carries its own list and its own buy button", () =>
 
   /* Chaque bouton qui agit sur une map porte la liste, et la liste contient
    * bien les deux maps : on choisit, puis on appuie sur son bouton. */
-  for (const key of ["create.select", "create.tee", "create.hole", "create.undo", "create.remove", "create.autopar"]) {
+  for (const key of ["create.select", "create.tee", "create.hole", "create.remove"]) {
     const entry = world.shopItem("p1", key);
     assert.ok(entry.userInput, "no list on " + key);
     const options = Array.from(entry.userInput.dropdownOptions).join(",");
@@ -501,12 +501,16 @@ test("the exported map table carries the seed, so a zone can be replayed", () =>
   assert.match(world.text(), /Zone ready/);
 
   /* Export the map table : `seed` + `size` + les trous, tout ce qu'il faut
-   * pour refaire le terrain ailleurs. */
-  world.buy("p1", "create.dump");
+   * pour refaire le terrain ailleurs. Plus de bouton dans le Shop : c'est
+   * `/gr dump`, en cachette du propriétaire. */
+  assert.equal(world.shopItem("p1", "create.dump"), null);
+  world.callbacks.playerCommand("p1", "/gr dump");
   assert.match(world.text(), /seed: 42/);
   assert.match(world.text(), /size: 48/);
 
-  /* La map garde son seed ; le bouton propose le suivant (aucun tirage). */
+  /* La map garde son seed ; le bouton propose le suivant (aucun tirage) —
+   * lisible à la prochaine ouverture du Shop, comme pour un joueur. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
   assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "43");
 });
 
@@ -586,4 +590,33 @@ test("Bring my ball sits in Bloxd's utilities category, only with a ball", () =>
   world.buy("p1", "play.stop");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   assert.equal(world.shopItem("p1", "util.ball").hidden, true);
+});
+
+test("export, reload, recompute and undo left the shop for the owner console", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+
+  /* Plus aucun de ces quatre boutons dans le Shop. */
+  for (const key of ["create.dump", "create.reload", "create.autopar", "create.undo"]) {
+    assert.equal(world.shopItem("p1", key), null, key + " is still in the shop");
+  }
+
+  /* Une map avec un trou, puis `/gr undo` : le dernier trou part. */
+  world.callbacks.playerCommand("p1", "/gr new links");
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 10.5, 21, 20.5);
+  world.buy("p1", "create.hole");
+  world.buy("p1", "create.add", "3");
+  assert.match(world.text(), /Hole 1 added to links/);
+
+  world.callbacks.playerCommand("p1", "/gr undo");
+  assert.match(world.text(), /Hole 1 removed from links/);
+
+  /* Et les trois autres répondent toujours, en cachette. */
+  world.callbacks.playerCommand("p1", "/gr autopar");
+  world.callbacks.playerCommand("p1", "/gr dump");
+  assert.match(world.text(), /Map table/);
+  world.callbacks.playerCommand("p1", "/gr reload");
+  assert.match(world.text(), /reloaded from the lobby database/);
 });
