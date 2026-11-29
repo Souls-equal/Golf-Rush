@@ -620,3 +620,74 @@ test("export, reload, recompute and undo left the shop for the owner console", (
   world.callbacks.playerCommand("p1", "/gr reload");
   assert.match(world.text(), /reloaded from the lobby database/);
 });
+
+test("a course is published under its own name, and only then is it everyone's", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+  /* Un second joueur : il ne doit voir la map qu'une fois publiée. */
+  world.addPlayer("p2", "Bob", [3.5, 21, 3.5]);
+  world.callbacks.onPlayerJoin("p2");
+  world.tick(2);
+
+  world.callbacks.playerCommand("p1", "/gr new links");
+
+  /* Une map sans trou ne se joue pas : pas de bouton pour la publier. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "create.publish").hidden, true);
+
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 10.5, 21, 20.5);
+  world.buy("p1", "create.hole");
+  world.buy("p1", "create.add", "3");
+
+  /* Un trou ajouté : le bouton apparaît, avec une saisie de nom au clavier. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const publish = world.shopItem("p1", "create.publish");
+  assert.equal(publish.hidden, undefined);
+  assert.equal(publish.buyButtonText, "Publish");
+  assert.equal(publish.userInput.type, "text");
+  assert.equal(publish.userInput.initialValue, "");
+  assert.match(publish.description, /links/);
+
+  /* Brouillon : son auteur le voit dans Play (il peut l'essayer), les autres
+   * non — ni dans la liste, ni en marchant sur son départ. */
+  assert.ok(
+    Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join(",").indexOf("links") >= 0,
+    "the author must see their own draft in Play",
+  );
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  assert.equal(world.shopItem("p2", "play.map").canBuy, false, "a draft is not playable by others");
+  assert.equal(world.shopItem("p2", "play.map").userInput, undefined);
+  world.callbacks.onBlockStandStart("p2", 2, 20, 2);
+  world.tick(3);
+  assert.equal(world.ballOf("p2"), null, "a draft must not start for somebody else");
+
+  /* Publier : le nom choisi est enregistré, et il est annoncé à tous. */
+  world.buy("p1", "create.publish", "Sunset Links");
+  assert.match(world.text(), /Published Sunset Links/);
+  assert.match(world.text(), /New course: Sunset Links/);
+
+  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const links = saved.filter((entry) => entry.id === "links")[0];
+  assert.equal(links.name, "Sunset Links");
+  assert.equal(links.published, true);
+  assert.equal(links.owner, "db-p1");
+
+  /* Elle entre dans la liste de tout le monde, tout de suite. */
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  const shared = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join(",");
+  assert.equal(shared, "links · Sunset Links");
+  world.callbacks.onBlockStandStart("p2", 2, 20, 2);
+  world.tick(3);
+  assert.ok(world.ballOf("p2"), "a published course must start when somebody walks on its tee");
+
+  /* Republiée : le bouton devient un renommage, avec le nom actuel dedans. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const rename = world.shopItem("p1", "create.publish");
+  assert.equal(rename.buyButtonText, "Rename");
+  assert.equal(rename.userInput.initialValue, "Sunset Links");
+  world.buy("p1", "create.publish", "Sunset Links II");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "create.publish").userInput.initialValue, "Sunset Links II");
+});

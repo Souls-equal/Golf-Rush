@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { firstAirCell, randomBallSpawn } from "../src/game/course.js";
 import { BALL, COURSES, GEN } from "../src/config.js";
 import { spotForSeed } from "../src/core/gen.js";
-import { createWorld } from "./support/harness.js";
+import { createWorld, flatten } from "./support/harness.js";
 
 test("the bundle loads and defines every expected callback", () => {
   const world = createWorld();
@@ -325,8 +325,18 @@ test("the wind pushes the ball in the air, never on the ground", () => {
   const ball = world.ballOf("p1");
   const rest = world.api.getPosition(ball.id);
 
-  /* `Math.random = 0.5` → 180°, i.e. a wind blowing toward -X (west). */
-  assert.match(world.text(), /Wind: toward the west/);
+  /* `Math.random = 0.5` → 180°, i.e. a wind blowing toward -X (west). Le vent
+   * vit dans le panneau de droite (`RightInfoText`), pas dans le chat : il y
+   * reste lisible pendant toute la partie, et rien ne vient couper les coups. */
+  const sidebar = () => {
+    let value = null;
+    for (const [id, option, text] of world.state.clientOptions) {
+      if (id === "p1" && option === "RightInfoText") value = text;
+    }
+    return flatten(value);
+  };
+  assert.match(sidebar(), /Wind west · [\d.]+ b\/s/);
+  assert.ok(world.text().indexOf("Wind:") < 0, "the wind must not be announced in the chat: " + world.text());
 
   /* On the ground: no push at all. */
   world.api.setVelocity(ball.id, 5, 0, 0);
@@ -350,8 +360,10 @@ test("the wind pushes the ball in the air, never on the ground", () => {
   assert.ok(burst.dir1[0] < 0, "the particles must follow the wind");
   assert.equal(Array.from(burst.colorGradients[0].minColor).slice(0, 3).join(","), "255,255,255");
 
-  /* `/gr wind off` stops both the push and the particles. */
+  /* `/gr wind off` stops the push and the particles, and the panel says so
+   * straight away — sans une ligne de plus dans le chat. */
   world.callbacks.playerCommand("p1", "/gr wind off");
+  assert.match(sidebar(), /Wind off/);
   const before = world.state.particles.length;
   world.tick(10);
   assert.equal(world.state.particles.length, before, "particles must stop when the wind is off");

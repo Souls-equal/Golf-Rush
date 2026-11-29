@@ -5,11 +5,16 @@
  *   Play     les 14 trous du parcours principal, la pratique sur place et les
  *            maps des joueurs (une liste déroulante) ;
  *   Create   le seed, la génération d'une zone, le départ et le trou marqués en
- *            marchant, puis les outils (supprimer, recalculer, exporter).
+ *            marchant, la publication de la map sous son nom, puis les outils
+ *            (choisir, supprimer).
  *
  * Une map n'a pas de bouton « New map » : générer une zone CRÉE la map, et y
  * téléporte le joueur. Le seed est le premier bouton de Create parce que c'est
  * lui qui définit le terrain.
+ *
+ * Une map naît en BROUILLON : son auteur seul la voit dans Play (il peut
+ * essayer son parcours). « Publish the map » lui donne son nom et l'ouvre à
+ * tout le monde ; le geste se répète pour la renommer.
  *
  * Un seul article vit hors de nos deux catégories : « Bring my ball », dans la
  * catégorie **par défaut** de Bloxd `classicGame:utilities` (on ne la configure
@@ -51,8 +56,8 @@
  * même façon, et c'est leur variété qui rend la lecture possible :
  *
  *   laine blanche = la balle · herbe = terrain · beacon = jouer · boussole =
- *   choisir · livre = lire · hache = club · clé = régler · bedrock = supprimer
- *   · bâton = le seed.
+ *   choisir · livre = publier · hache = club · clé = régler · bedrock =
+ *   supprimer · bâton = le seed.
  *
  * `tests/shop.test.js` vérifie que chaque image existe vraiment dans ces listes.
  */
@@ -164,13 +169,20 @@ export function editableCourses() {
   return actions.editableCourses();
 }
 
-/** Les maps jouables : celles qui ont au moins un trou. */
-export function playerCourses() {
-  return store.allCourses().filter(function (entry) {
-    return entry && entry.id !== MAIN_ID && entry.holes && entry.holes.length > 0;
+/**
+ * Les maps jouables : celles qui ont au moins un trou, publiées — plus les
+ * brouillons du joueur, pour qu'il puisse essayer son parcours avant de le
+ * montrer. Sans joueur (article global), seules les maps publiées comptent.
+ */
+export function playerCourses(playerId) {
+  return store.playableCourses(playerId).filter(function (entry) {
+    return entry && entry.id !== MAIN_ID;
   });
 }
 
+/** Le libellé d'une option de liste : `id · nom`. `courseIdFromOption` ne lit
+ * que ce qui précède le premier « · », donc un nom qui en contient un ne casse
+ * rien. */
 function optionLabel(entry) {
   return entry.id + " · " + entry.name;
 }
@@ -340,10 +352,14 @@ function buildPlay() {
  * @param {object|null} editing la map éditée (pour rédiger la description)
  * @param {object|null} draft le brouillon du joueur (tee / trou en attente)
  */
-function createItems(list, currentId, draft, seed) {
+function createItems(list, currentId, editing, draft, seed) {
   const maps = mapInput(list, currentId);
   const none = list.length === 0;
   const ready = Boolean(draft && draft.tee && draft.hole);
+  /* Une map est terminée quand elle a un trou : c'est le seul moment où la
+   * publier a un sens (une map sans trou ne se joue pas). */
+  const built = Boolean(editing && editing.holes && editing.holes.length > 0);
+  const live = built && store.isPublished(editing);
   return {
     "create.seed": {
       image: "Stick",
@@ -397,6 +413,22 @@ function createItems(list, currentId, draft, seed) {
       canBuy: ready,
       userInput: { type: "number", placeholderText: "shots", initialValue: "3" },
     },
+    "create.publish": {
+      image: "Book",
+      title: live ? "Rename the map" : "Publish the map",
+      description: live
+        ? "Renames " + editing.id + " in Play."
+        : "Publishes " + (editing ? editing.id : "the map") + " under the name you type.",
+      buy: live ? "Rename" : "Publish",
+      priority: 580,
+      canBuy: built,
+      hidden: !built,
+      userInput: {
+        type: "text",
+        placeholderText: "course name",
+        initialValue: live ? String(editing.name) : "",
+      },
+    },
     "create.remove": {
       image: "Bedrock",
       title: "Delete a map",
@@ -419,7 +451,7 @@ function writeCreate(playerId, owner) {
   const editing = draft && draft.courseId ? store.findCourse(draft.courseId) : null;
   const currentId = editing ? editing.id : list.length ? list[0].id : null;
   const seed = playerId ? actions.mapSeed(playerId) : actions.freeSeed();
-  const specs = createItems(list, currentId, draft, seed);
+  const specs = createItems(list, currentId, editing, draft, seed);
   for (const key in specs) {
     const spec = owner ? specs[key] : hiddenCopy();
     if (playerId) putFor(playerId, CREATE, key, spec);
@@ -465,7 +497,7 @@ export function refresh(playerId) {
   if (typeof api.createShopItemForPlayer !== "function") return;
   if (!playerId) return;
 
-  const maps = playerCourses();
+  const maps = playerCourses(playerId);
   const draft = actions.draftOf(playerId);
   const owner = store.isOwner(playerId);
   const inRound = playing(playerId);
@@ -610,6 +642,15 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
         break;
       }
       actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
+      break;
+    }
+    case "create.publish": {
+      if (!ownerOnly(playerId)) break;
+      actions.publishCourse(playerId, input);
+      /* La map entre (ou change) dans la liste publique de Play : elle doit
+       * apparaître tout de suite pour tout le monde, pas au prochain
+       * redémarrage. */
+      rebuild();
       break;
     }
     case "create.remove": {

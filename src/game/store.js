@@ -5,7 +5,9 @@
  *   - les RÉGLAGES ajustés en jeu (`/gr set`), dans la base du lobby, pour
  *     pouvoir régler un tir sans recoller le World Code ;
  *   - les MAPS construites en jeu (`/gr new`, `/gr tee`, `/gr add`), pour la
- *     même raison : on bâtit en marchant, pas en éditant du JSON ;
+ *     même raison : on bâtit en marchant, pas en éditant du JSON. Une map
+ *     naît en BROUILLON (invisible dans Play) et devient jouable de tous le
+ *     jour où son auteur la publie avec son nom ;
  *   - les RECORDS personnels, dans la base du joueur.
  *
  * Tout est lu avec un `try` : une valeur absente ou corrompue ne doit jamais
@@ -56,6 +58,11 @@ function cloneCourses(list) {
      * premier rechargement (et les marques changeraient de forme). */
     if (Number.isFinite(Number(course.seed)) && Number(course.seed) >= 1) entry.seed = Math.round(Number(course.seed));
     if (Number.isFinite(Number(course.size)) && Number(course.size) >= 1) entry.size = Math.round(Number(course.size));
+    /* Un brouillon n'est jouable que par son auteur. Les maps écrites avant
+     * cette version n'ont pas le drapeau : elles étaient déjà jouables, elles
+     * le restent (voir `isPublished`). */
+    if (course.published === false) entry.published = false;
+    if (course.owner) entry.owner = String(course.owner);
     out.push(entry);
   }
   return out;
@@ -120,6 +127,72 @@ export function isOwner(playerId) {
   } catch (_) {
     return true;
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Publiée / brouillon
+ * ------------------------------------------------------------------ */
+
+/** La clé d'auteur d'un joueur (l'id de base, stable entre deux sessions). */
+export function ownerKey(playerId) {
+  if (!playerId) return "";
+  try {
+    const id = api.getPlayerDbId(playerId);
+    return id ? String(id) : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+/**
+ * Une map est publiée quand tout le monde peut la jouer. Les maps écrites à la
+ * main dans `config.js`, et celles d'avant les brouillons, n'ont pas le
+ * drapeau : elles sont publiées (sinon un monde existant perdrait ses maps au
+ * premier redémarrage).
+ */
+export function isPublished(course) {
+  return !!course && course.published !== false;
+}
+
+/**
+ * Le joueur peut-il lancer cette map ? Oui si elle est publiée, ou s'il en est
+ * l'auteur : on teste son parcours avant de le publier, sinon on le publierait
+ * à l'aveugle.
+ */
+export function canPlay(course, playerId) {
+  if (!course) return false;
+  if (isPublished(course)) return true;
+  if (!playerId) return false;
+  const key = ownerKey(playerId);
+  return !!key && course.owner === key;
+}
+
+/** Les maps jouables par ce joueur (publiées, plus ses propres brouillons). */
+export function playableCourses(playerId) {
+  const out = [];
+  for (let i = 0; i < courses.length; i++) {
+    const course = courses[i];
+    if (!course.holes || !course.holes.length) continue;
+    if (canPlay(course, playerId)) out.push(course);
+  }
+  return out;
+}
+
+/**
+ * Publie une map sous un nom : c'est le geste qui la rend jouable par tous.
+ * Republiable — publier une map déjà publiée la renomme.
+ *
+ * @param {object} course
+ * @param {string} name déjà nettoyé par l'appelant
+ */
+export function publishCourse(course, name) {
+  if (!course) return false;
+  const clean = String(name || "").trim();
+  if (!clean) return false;
+  course.name = clean;
+  course.published = true;
+  saveCourses();
+  return true;
 }
 
 /** Relit la base du lobby (après une modification faite ailleurs). */
@@ -214,6 +287,10 @@ export function addCourse(id, name, extra) {
   if (extra && typeof extra === "object") {
     if (Number.isFinite(Number(extra.seed)) && Number(extra.seed) >= 1) course.seed = Math.round(Number(extra.seed));
     if (Number.isFinite(Number(extra.size)) && Number(extra.size) >= 1) course.size = Math.round(Number(extra.size));
+    if (extra.owner) course.owner = String(extra.owner);
+    /* Une map neuve est un brouillon : elle n'entre dans Play qu'une fois
+     * publiée (`publishCourse`). */
+    if (extra.published === false) course.published = false;
   }
   courses.push(course);
   saveCourses();
@@ -260,10 +337,8 @@ export function saveCourses() {
  * Renvoie la même map s'il n'y en a qu'une (on rejoue), null s'il n'y a
  * aucune map jouable. Sert à la flèche de fin de parcours.
  */
-export function nextCourseAfter(courseId) {
-  const playable = courses.filter(function (course) {
-    return course && Array.isArray(course.holes) && course.holes.length > 0;
-  });
+export function nextCourseAfter(courseId, playerId) {
+  const playable = playableCourses(playerId);
   if (!playable.length) return null;
   for (let i = 0; i < playable.length; i++) {
     if (playable[i].id === courseId) return playable[(i + 1) % playable.length];
@@ -276,7 +351,7 @@ export function nextCourseAfter(courseId) {
  * C'est ce qui permet de lancer une partie en montant sur la plaque de départ,
  * sans commande.
  */
-export function courseStartingAt(x, y, z) {
+export function courseStartingAt(x, y, z, playerId) {
   if (!teeIndex) {
     teeIndex = new Map();
     for (let i = 0; i < courses.length; i++) {
@@ -285,7 +360,11 @@ export function courseStartingAt(x, y, z) {
       teeIndex.set(teeKey(first.tee[0], first.tee[1], first.tee[2]), courses[i]);
     }
   }
-  return teeIndex.get(teeKey(x, y, z)) || null;
+  const found = teeIndex.get(teeKey(x, y, z)) || null;
+  /* Marcher sur le départ d'un brouillon qui n'est pas le sien ne lance rien :
+   * une map non publiée n'existe pas encore pour les autres. */
+  if (found && !canPlay(found, playerId)) return null;
+  return found;
 }
 
 /** Table des maps au format du fichier de config, pour `/gr dump`. */
@@ -301,6 +380,8 @@ export function coursesAsCode() {
       lines.push("    seed: " + course.seed + ",");
     }
     if (course.size) lines.push("    size: " + course.size + ",");
+    /* Un brouillon ne se publie pas tout seul en passant par la table. */
+    if (!isPublished(course)) lines.push("    published: false,");
     lines.push("    holes: [");
     for (let j = 0; j < course.holes.length; j++) {
       const hole = course.holes[j];
