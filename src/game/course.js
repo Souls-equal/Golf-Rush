@@ -184,6 +184,62 @@ export function groundUnder(pos) {
   return blockName(pos[0], pos[1] - 0.4, pos[2]);
 }
 
+/* Les blocs d'un arbre : troncs et feuilles des trois essences. */
+const TREE_BLOCKS = {};
+for (let i = 0; i < GEN.trees.species.length; i++) {
+  TREE_BLOCKS[GEN.trees.species[i].log] = true;
+  TREE_BLOCKS[GEN.trees.species[i].leaves] = true;
+}
+
+/**
+ * La balle est-elle dans un arbre ? Vrai si elle est DANS un tronc ou des
+ * feuilles, ou posée SUR une cime (le bloc sous elle est un bloc d'arbre).
+ */
+export function inTree(pos) {
+  if (!pos) return false;
+  const here = blockName(pos[0], pos[1], pos[2]);
+  if (here && TREE_BLOCKS[here]) return true;
+  const under = blockName(pos[0], pos[1] - 0.4, pos[2]);
+  return !!under && !!TREE_BLOCKS[under];
+}
+
+/**
+ * Une case libre près d'un point, pour reposer une balle coincée dans un arbre :
+ * la colonne du point d'abord, puis les huit voisines, puis les deux suivantes.
+ * Une case convient quand elle est vide, que la case au-dessus l'est aussi et
+ * qu'il y a un sol solide juste dessous.
+ *
+ * @returns {number[]|null} `[x, y, z]` du centre de la case, ou null
+ */
+export function freeBallSpot(pos) {
+  if (!pos) return null;
+  const base = [Math.floor(pos[0]), Math.floor(pos[1]), Math.floor(pos[2])];
+  const rings = [
+    [0, 0],
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [1, 1], [-1, 1], [1, -1], [-1, -1],
+    [2, 0], [-2, 0], [0, 2], [0, -2],
+  ];
+  const free = function (name) {
+    return name === "Air" || name === null;
+  };
+  for (let r = 0; r < rings.length; r++) {
+    const x = base[0] + rings[r][0];
+    const z = base[2] + rings[r][1];
+    /* On descend jusqu'au sol : la balle est peut-être dans la cime, à dix
+     * blocs au-dessus de la terre. */
+    for (let y = base[1] + 3; y >= base[1] - 6; y--) {
+      if (!free(blockName(x, y, z)) || !free(blockName(x, y + 1, z))) continue;
+      const floor = blockName(x, y - 1, z);
+      /* Un sol d'arbre ne compte pas : sinon la balle se reposerait sur la même
+       * cime, un bloc plus loin. */
+      if (floor === null || floor === "Air" || TREE_BLOCKS[floor]) continue;
+      return [x + 0.5, y + 0.2, z + 0.5];
+    }
+  }
+  return null;
+}
+
 /** Distance horizontale d'une position au trou, en blocs. */
 export function distanceToHole(pos, hole) {
   const centre = holeCentre(hole);

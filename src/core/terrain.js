@@ -45,9 +45,11 @@ export function dragOf(entry, tuning) {
  * @param {object} entry entrée de `TERRAIN`
  * @param {object} tuning réglages (pour `sandDrag`, `iceGlide`, `bounceImpulse`)
  * @param {number|null} cruise vitesse horizontale de croisière (glace)
+ * @param {{impact?:boolean}} [options] `impact` : le tick où la balle touche le
+ *   sol après un vol (c'est là que `slow` s'applique)
  * @returns {{vx:number, vy:number, vz:number, cruise:number, hazard:string|null, changed:boolean}}
  */
-export function reactToTerrain(velocity, entry, tuning, cruise) {
+export function reactToTerrain(velocity, entry, tuning, cruise, options) {
   const vx0 = Number(velocity.vx) || 0;
   const vy0 = Number(velocity.vy) || 0;
   const vz0 = Number(velocity.vz) || 0;
@@ -62,6 +64,17 @@ export function reactToTerrain(velocity, entry, tuning, cruise) {
   let speedH = Math.sqrt(vx * vx + vz * vz);
   let nextCruise = Number.isFinite(cruise) ? cruise : speedH;
   let changed = false;
+
+  /* Le fairway freine à l'ATTERRISSAGE : `slow` divise la vitesse horizontale
+   * une seule fois (2.5 → la balle garde 40 %). Appliqué à chaque tick, il
+   * arrêterait net une balle qui roule — ce n'est pas la même chose. */
+  if (entry && Number(entry.slow) > 1 && options && options.impact) {
+    const factor = 1 / Number(entry.slow);
+    vx *= factor;
+    vz *= factor;
+    speedH *= factor;
+    changed = true;
+  }
 
   if (entry && entry.glide) {
     /* Glace : si le moteur a ralenti la balle, on lui rend sa vitesse de

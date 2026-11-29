@@ -82,3 +82,26 @@ test("le gazon ne touche à rien", () => {
   assert.equal(after.vz, -4);
   assert.equal(after.changed, false);
 });
+
+test("le fairway divise la puissance de la balle par deux et demi, à l'atterrissage", () => {
+  const entry = materialOf("Overgrown Pine Grass Block");
+  assert.equal(entry.label, "fairway");
+  assert.equal(entry.slow, 2.5);
+  assert.equal(materialOf("Overgrown Grass Block").slow, 2.5, "le chemin tondu du fairway aussi");
+
+  /* Une balle qui atterrit : 25 b/s → 10 b/s. */
+  const landed = reactToTerrain({ vx: 25, vy: -3, vz: 0 }, entry, TUNING, 0, { impact: true });
+  assert.equal(landed.vx, 10);
+  assert.equal(landed.vy, -3, "the vertical speed is not the fairway's business");
+  assert.equal(landed.changed, true);
+
+  /* Une balle qui ROULE sur le fairway garde sa vitesse : le freinage n'a lieu
+   * qu'au contact, sinon elle s'arrêterait net. */
+  const rolling = reactToTerrain({ vx: 25, vy: 0, vz: 0 }, entry, TUNING, 25, { impact: false });
+  assert.equal(rolling.vx, 25);
+  assert.equal(rolling.changed, false);
+
+  /* Sur le green, rien ne change. */
+  const green = reactToTerrain({ vx: 25, vy: 0, vz: 0 }, materialOf("Overgrown Jungle Grass Block"), TUNING, 0, { impact: true });
+  assert.equal(green.vx, 25);
+});

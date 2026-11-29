@@ -101,7 +101,16 @@ Aucune trace de `api` dans `swing.js` : la trajectoire se teste sans monde.
      jamais ;
    - **slime** : impulsion verticale, une seule fois (pas de rebond infini) ;
    - **eau / lave** : `hazard`, traité comme une pénalité ;
+   - **fairway** (`slow: 2.5`) : à l'**atterrissage** seulement — le tick où la
+     balle touche le sol après un vol (`session.airborne` retombe à faux) — la
+     vitesse horizontale est divisée par 2.5. Pendant un roulé, rien : sinon la
+     balle s'arrêterait net, ce qui n'est pas la même règle ;
 4. `setVelocity` seulement si la réaction a changé quelque chose.
+
+Et **une balle arrêtée dans un arbre** (tronc, feuilles, ou posée sur une cime)
+en est sortie au moment où elle s'arrête : `course.inTree` la repère,
+`course.freeBallSpot` cherche la colonne libre la plus proche (jamais un sol
+d'arbre, sinon elle se reposerait sur la même cime) et `onRest` l'y pose.
 
 **Pourquoi corriger la vitesse nous-mêmes** : le moteur applique la même
 friction à tous les blocs. Un bunker et une plaque de glace n'existent donc que
@@ -434,14 +443,22 @@ de `pathStyle(mixSeeds(seed, départ, trou))`, parmi trois — `straight`, `curv
 Avec un mode (`PATH_MODES` dans `src/core/gen.js`), c'est le mode qui décide de
 la forme **et** de la largeur, trou après trou :
 
+**Treize modes** = six formes × trois largeurs (la largeur `narrow` n'existe
+que pour la ligne ; les autres formes ont normal et large) :
+
 | `id` | Forme | Largeur |
 | --- | --- | --- |
+| `narrow-line` | `line` | `pathHalfWidthNarrow` (2) |
 | `normal-line` | `line` | `pathHalfWidth` (4) |
-| `normal-slalom` | `slalom` (trois virages, `sin 3πt`) | 4 |
-| `normal-whirl` | `whirl` (un tour complet) | 4 |
 | `large-line` | `line` | `pathHalfWidthLarge` (8) |
-| `large-slalom` | `slalom` | 8 |
-| `large-whirl` | `whirl` | 8 |
+| `normal-curve` / `large-curve` | `curve` (un arc, `0.2 × usable`) | 4 / 8 |
+| `normal-s` / `large-s` | `s` (une sinusoïde, `0.16 × usable`) | 4 / 8 |
+| `normal-slalom` / `large-slalom` | `slalom` (trois virages, `sin 3πt`) | 4 / 8 |
+| `normal-zigzag` / `large-zigzag` | `zigzag` (cinq diagonales, onde triangulaire) | 4 / 8 |
+| `normal-whirl` / `large-whirl` | `whirl` (un tour complet) | 4 / 8 |
+
+Le mode se choisit **avant** de marquer (`applyPathMode` le retient sans rien
+peindre) ; sur une map qui a déjà des trous, il les refait tous.
 
 Le `whirl` n'est pas une vague de plus en plus large (la bande balayée ne serait
 qu'une tache) : le chemin entre par la tangente, décrit un cercle complet de
@@ -691,8 +708,10 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   arbre (tronc, 5×2×5, 3×1×3, croix du sommet, les deux passes feuilles/tronc),
   et **aucun `Math.random`** dans les quatre fichiers de génération (test sur
   les sources).
-- `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
-  `scheduler.test.js` : logique pure, sans `api` — dont `parsFromStrokes`, le
+- `tests/swing.test.js`, `terrain.test.js` (10 cas), `round.test.js`,
+  `scheduler.test.js` : logique pure, sans `api` — dont le fairway qui divise la
+  vitesse par 2.5 à l'atterrissage et pas pendant un roulé, et
+  `parsFromStrokes`, le
   par d'une map tiré de sa manche de validation (total joué − 1, réparti au
   prorata des trous).
 - `tests/maps.test.js` (3 cas) : une map créée est sauvegardée dans la base de
@@ -745,13 +764,15 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
   génère rien et désactive les boutons qui demandent une map.
-- `tests/pathmode.test.js` (4 cas) : les six modes du parcours — la forme et la
-  largeur de `pathCells` (une ligne reste dans sa largeur, le slalom et le
-  tourbillon en sortent, « large » est bien plus large), l'application d'un mode
+- `tests/pathmode.test.js` (4 cas) : les **treize** modes du parcours — la forme
+  et la largeur de `pathCells` (une ligne reste dans sa largeur, slalom, zigzag,
+  courbe, S et tourbillon en sortent, « large » est bien plus large), le mode
+  **choisi avant de construire** (retenu sans rien redessiner, et c'est lui qui
+  trace le premier trou), l'application d'un mode
   qui **efface** l'ancien chemin (ses colonnes redeviennent du fairway avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/world.test.js` (21 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (23 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
   **n'écrit aucun bloc**, joue un trou complet (construction en
@@ -769,7 +790,9 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   procédurale est posée loin (fairway et végétation seulement, sans trou), que
   `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
   l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté
-  devient jouable, que rien ne pousse tout seul (tous les mobs sont refusés sauf
+  devient jouable, qu'une balle qui atterrit sur le fairway **garde 40 % de sa
+  vitesse** et qu'une balle arrêtée dans un arbre **retombe sur le sol**, que
+  rien ne pousse tout seul (tous les mobs sont refusés sauf
   la balle, un `NPC`), que **publier une map la fait jouer** (manche de
   validation : son par devient le total joué − 1), et qu'aucune erreur interne
   n'est journalisée. C'est le test qui

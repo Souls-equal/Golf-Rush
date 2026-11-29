@@ -572,11 +572,12 @@ function modeFrom(token) {
 }
 
 /**
- * Choisir la forme du parcours : le tracé de TOUS les trous est refait.
+ * Choisir la forme et la largeur du parcours.
  *
- * Un mode, c'est une forme (ligne, slalom, tourbillon) et une largeur (normale,
- * large). L'ancien tracé est effacé avant que le nouveau soit peint — sinon la
- * map garderait les deux (voir `src/game/pathmode.js`).
+ * C'est un choix d'AVANT : pris avant de marquer, il décide du tracé du premier
+ * trou et de tous les suivants. Pris sur une map qui a déjà des trous, il les
+ * refait tous — l'ancien tracé est effacé avant que le nouveau soit peint,
+ * sinon la map garderait les deux (voir `src/game/pathmode.js`).
  *
  * @param {string} playerId
  * @param {string} token le libellé choisi dans la liste du Shop
@@ -592,10 +593,17 @@ export function applyPathMode(playerId, token) {
     hud.shopError(playerId, [text("Pick a mode.", hud.COLOURS.bad)]);
     return false;
   }
+
+  /* Aucun trou encore : le mode est retenu pour la construction qui commence.
+   * Il n'y a rien à redessiner, donc rien à attendre. */
   if (!target.holes || !target.holes.length) {
-    hud.shopError(playerId, [text("Add a hole first.", hud.COLOURS.bad)]);
-    return false;
+    target.mode = mode.id;
+    store.saveCourses();
+    store.saveOwnMaps(playerId);
+    hud.overShop(playerId, text("Path mode · " + mode.label, hud.COLOURS.info));
+    return true;
   }
+
   if (paint.isRunning()) {
     hud.shopError(playerId, [text("Painting — try again in a moment.", hud.COLOURS.bad)]);
     return false;

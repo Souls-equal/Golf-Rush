@@ -664,6 +664,65 @@ test("publishing a map plays it, and its par is the round minus one", () => {
   assert.match(world.shopItem("p1", "play.map").description, /1 map/);
 });
 
+test("a ball that lands on the fairway keeps 40 % of its speed", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, GEN.blocks.fairway);
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(10);
+  const ball = world.ballOf("p1");
+  assert.ok(ball);
+
+  /* En vol : rien ne freine. */
+  world.api.setPosition(ball.id, 0.5, 26, 0.5);
+  world.api.setVelocity(ball.id, 20, -2, 0);
+  world.tick(1);
+  /* Le vent pousse un peu (la balle est en l'air) : on tolère. */
+  assert.ok(Math.abs(world.api.getVelocity(ball.id)[0] - 20) < 0.1, "the air slowed the ball down");
+
+  /* Elle touche le fairway : la vitesse horizontale est divisée par 2.5. */
+  world.api.setPosition(ball.id, 0.5, 21, 0.5);
+  world.api.setVelocity(ball.id, 20, 0, 0);
+  world.tick(1);
+  const landed = world.api.getVelocity(ball.id)[0];
+  assert.ok(Math.abs(landed - 8) < 0.4, "the fairway did not take the power: " + landed);
+
+  /* Elle roule : elle garde ce qui lui reste. */
+  world.tick(1);
+  assert.ok(Math.abs(world.api.getVelocity(ball.id)[0] - 8) < 0.4, "the roll was slowed down again");
+});
+
+test("a ball resting in a tree is dropped on the ground", () => {
+  const world = createWorld();
+  world.addFloor(-10, 10, -10, 10, 20, "Grass");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(10);
+  const ball = world.ballOf("p1");
+  assert.ok(ball);
+
+  /* Un arbre : deux troncs, une cime de feuilles. */
+  const species = GEN.trees.species[0];
+  world.setBlock(3, 21, 3, species.log);
+  world.setBlock(3, 22, 3, species.log);
+  world.setBlock(3, 23, 3, species.leaves);
+
+  /* La balle vole, puis s'arrête DANS les feuilles. */
+  world.api.setVelocity(ball.id, 5, 0, 0);
+  world.tick(1);
+  world.api.setPosition(ball.id, 3.5, 23.5, 3.5);
+  world.api.setVelocity(ball.id, 0, 0, 0);
+  world.tick(30);
+
+  const pos = world.api.getPosition(ball.id);
+  assert.ok(pos[1] < 23, "the ball is still in the tree: " + pos.join(","));
+  assert.match(world.chat(), /Ball dropped out of the tree\./);
+  const under = world.api.getBlock(Math.floor(pos[0]), Math.floor(pos[1]) - 1, Math.floor(pos[2]));
+  assert.equal(under, "Grass", "the ball did not land on the ground: " + under);
+});
+
 test("the ball spawn point is random, in a circle, and always in air", () => {
   const hole = { tee: [0, 20, 0], hole: [20, 20, 20], par: 3 };
   /* A column of stone up to y=22, then air: the ball must climb to 23. */

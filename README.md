@@ -42,7 +42,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de six modes, puis `Apply` : le parcours est entièrement retracé) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
@@ -256,6 +256,11 @@ le vérifie (`tests/gen.test.js`).
 - **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
   (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
   ni couloir, ni green : la forme du parcours vient après.
+- **Le fairway freine à l'atterrissage** : la balle qui touche le fairway (ou le
+  chemin tondu) **perd sa puissance divisée par 2.5** — elle garde 40 % de sa
+  vitesse horizontale, une fois, au contact. Elle ne dévale donc plus les
+  collines pendant trente blocs ; une balle qui *roule* ensuite n'est plus
+  freinée. Le green et le gazon simple ne changent rien.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
   900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
 - **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
@@ -293,6 +298,12 @@ Et **chaque nouvelle marque rafraîchit la forêt**, dans cet ordre :
              débités (seuls les blocs de leur essence, ton herbe ne craint rien)
 2. replacer  les arbres prévus qui manquent repoussent
 ```
+
+**Une balle qui s'arrête dans un arbre en ressort** : tronc ou feuilles, ou
+posée sur une cime — elle est reposée sur le sol libre le plus proche (un
+message : `Ball dropped out of the tree.`). Personne ne peut jouer un coup
+depuis l'intérieur d'une cime, et la balle y resterait coincée jusqu'à la fin du
+trou.
 
 `Mark the tee` ne fait que la première étape (l'herbe n'est pas finie) ;
 `Mark the hole` fait les deux. Une zone se construit donc trou après trou sans
@@ -428,17 +439,31 @@ joueur.
 
 ### Le mode du parcours : la forme et la largeur
 
-Une fois les trous marqués, **Create → Path mode** propose six modes, et
-`Apply` **refait le parcours de tous les trous d'un coup** :
+**Le mode se choisit AVANT de construire** : *Create → Path mode*, une liste de
+**treize modes**, puis `Apply`. Il est retenu dans la map (« Path mode · Large
+Zigzag ») et c'est lui qui trace le premier trou — et tous les suivants. Appliqué
+sur une map qui a déjà des trous, il les **refait tous d'un coup**.
 
-| Mode | Largeur de la bande | Tracé |
-| --- | --- | --- |
-| **Normal Line** | 9 blocs | tout droit du départ au green |
-| **Normal Slalom** | 9 blocs | trois virages alternés |
-| **Normal Whirl** | 9 blocs | un tour complet, la boucle au milieu du trou |
-| **Large Line** | 17 blocs | tout droit |
-| **Large Slalom** | 17 blocs | trois virages alternés |
-| **Large Whirl** | 17 blocs | un tour complet, en large |
+Six formes, deux largeurs pour la plupart :
+
+| Forme | Tracé |
+| --- | --- |
+| **Line** | tout droit du départ au green |
+| **Curve** | un arc qui bombe d'un côté |
+| **S** | une sinusoïde douce |
+| **Slalom** | trois virages alternés |
+| **Zigzag** | cinq diagonales, angles francs |
+| **Whirl** | un tour complet, la boucle au milieu du trou |
+
+| Largeur | Bande |
+| --- | --- |
+| **Narrow** | 5 blocs |
+| **Normal** | 9 blocs |
+| **Large** | 17 blocs |
+
+Soit `Narrow Line`, `Normal Line`, `Large Line`, `Normal/Large Curve`,
+`Normal/Large S`, `Normal/Large Slalom`, `Normal/Large Zigzag` et
+`Normal/Large Whirl`.
 
 Appliquer un mode **efface l'ancien tracé** avant de dessiner le nouveau : les
 colonnes de l'ancien chemin redeviennent du fairway, l'herbe repousse dessus,
@@ -453,7 +478,7 @@ survit à la sauvegarde, au rechargement et à la reconstruction du terrain.
 publie : aucun bouton de Create n'est réservé au propriétaire du monde.
 
 **Un seul chantier à la fois, et c'est le dernier.** Generate crée la map *et*
-la met en chantier : les boutons suivants (tee, trou, Add, Path mode, Publish,
+la met en chantier : les boutons suivants (tee, trou, Path mode, Publish,
 Delete) tombent dessus sans rien choisir — il n'y a plus de liste de maps dans
 Create. Générer une autre zone change de chantier toute seule. Ce que la
 publication partage, c'est le droit de *jouer* une map, pas celui de la

@@ -185,6 +185,12 @@ export const TERRAIN = {
   default: { label: "grass", drag: 1 },
   "Grass": { label: "grass", drag: 1 },
   "Grass Block": { label: "grass", drag: 1 },
+  /* Le fairway d'une zone procédurale, et la bande tondue qui mène au trou :
+   * la balle y perd sa puissance d'un coup en atterrissant (`slow` divise sa
+   * vitesse horizontale par 2.5, elle garde 40 %). C'est ce qui l'empêche de
+   * dévaler les collines pendant trente blocs. */
+  "Overgrown Pine Grass Block": { label: "fairway", drag: 1, slow: 2.5 },
+  "Overgrown Grass Block": { label: "fairway", drag: 1, slow: 2.5 },
   "Dirt": { label: "dirt", drag: 0.995 },
   "Stone": { label: "stone", drag: 0.99 },
   "Cobblestone": { label: "stone", drag: 0.99 },
@@ -271,6 +277,7 @@ export const GEN = {
      * the finish it stops (it joins the grass ring, not the green). `Large`
      * path modes double it: a wide motorway instead of a trail. */
     pathHalfWidth: 4,
+    pathHalfWidthNarrow: 2,
     pathHalfWidthLarge: 8,
   },
 
