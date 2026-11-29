@@ -29,6 +29,7 @@ import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as identity from "./identity.js";
+import * as rebuild from "./rebuild.js";
 import * as store from "./store.js";
 import * as wind from "./wind.js";
 
@@ -741,6 +742,10 @@ function finish(session) {
    * same one when there is only one), pointed at by a HUD arrow. Walking back
    * is the player's job — the game never teleports them after a shot. */
   const next = store.nextCourseAfter(session.course.id, session.playerId);
+  /* La map suivante vient peut-être d'un autre serveur : son terrain n'existe
+   * pas encore ici. On le refait pendant que le joueur marche vers elle —
+   * sinon la flèche pointerait sur du vide. */
+  if (next && rebuild.missing(next)) rebuild.ensure(next, { playerId: session.playerId });
   const nextHole = next && next.holes && next.holes[0];
   const tee = nextHole ? course.teeSpawn(nextHole) : null;
   if (tee) {

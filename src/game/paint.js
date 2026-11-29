@@ -145,8 +145,12 @@ function normalize(operations) {
  * est posé** : c'est ainsi que la forêt sait que l'herbe du parcours est
  * terminée (`src/game/forest.js`).
  *
+ * `options.quiet` ne compte pas les blocs : aucune ligne n'est annoncée à la
+ * fin (une reconstruction repeint des trous déjà connus, il n'y a rien à
+ * apprendre au joueur).
+ *
  * @param {Array<object>} operations
- * @param {{playerId?:string, label?:string, then?:Function}} [options]
+ * @param {{playerId?:string, label?:string, then?:Function, quiet?:boolean}} [options]
  */
 export function enqueue(operations, options) {
   if (!Array.isArray(operations) || !operations.length) return { ok: false, reason: "nothing to paint" };
@@ -154,9 +158,11 @@ export function enqueue(operations, options) {
   const label = (options && options.label) || "Mark";
   const playerId = (options && options.playerId) || null;
   const ops = normalize(operations);
+  const quiet = !!(options && options.quiet);
   for (let i = 0; i < ops.length; i++) {
     ops[i].label = label;
     ops[i].playerId = playerId;
+    ops[i].quiet = quiet;
   }
   const then = options && typeof options.then === "function" ? options.then : null;
   if (then) ops[ops.length - 1].then = then;
@@ -237,7 +243,7 @@ function step() {
       setBlock(op.x, op.y, op.z, op.block);
       job.painted++;
       painted++;
-      countFor(op.label, op.playerId).count++;
+      if (!op.quiet) countFor(op.label, op.playerId).count++;
       job.index++;
       done(op);
       continue;
@@ -256,7 +262,7 @@ function step() {
       else if (result === "painted") {
         job.painted++;
         painted++;
-        countFor(op.label, op.playerId).count++;
+        if (!op.quiet) countFor(op.label, op.playerId).count++;
       }
     }
 

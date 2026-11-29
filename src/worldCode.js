@@ -14,6 +14,7 @@
 import { BALL } from "./config.js";
 import * as balls from "./game/ball.js";
 import * as charge from "./game/charge.js";
+import * as actions from "./game/actions.js";
 import * as commands from "./game/commands.js";
 import * as hud from "./game/hud.js";
 import * as identity from "./game/identity.js";
@@ -109,6 +110,10 @@ onPlayerJoin = (playerId) => {
   try {
     bootstrap();
     session.stop(playerId);
+    /* Ses maps le suivent : celles qu'il a créées sur un autre serveur
+     * reviennent dans ce monde, donc dans Play pour tout le monde. Leur
+     * terrain se refera à la première partie (`src/game/rebuild.js`). */
+    actions.restoreMaps(playerId);
     charge.cancel(playerId);
     hud.welcome(playerId);
     /* Le vent vit dans le panneau de droite, pas dans le chat : le joueur

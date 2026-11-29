@@ -1,0 +1,193 @@
+/* Reconstruire une map qui n'existe pas encore dans ce monde.
+ *
+ * Une map n'est pas ses blocs : c'est un **seed**, une **taille** et des
+ * **trous**. Le terrain se refait donc à partir du seed (`src/core/gen.js`),
+ * l'herbe des trous à partir du seed et des positions marquées
+ * (`src/game/marks.js`), la forêt par-dessus (`src/game/forest.js`). C'est ce
+ * qui permet de jouer la map d'un joueur arrivé d'un autre serveur, ou de
+ * rejouer sa propre map après un redémarrage du monde.
+ *
+ * Trois étapes, dans cet ordre, et jamais deux à la fois :
+ *
+ *   1. le SOL     — `generator.start(...)` sans téléportation (la partie
+ *                   emmènera le joueur à son départ, pas au milieu de la zone) ;
+ *   2. l'HERBE    — les opérations de chaque trou, telles que le joueur les
+ *                   avait posées (tablier, chemin, anneau, green, marques) ;
+ *   3. la FORÊT   — `forest.refresh`, qui contourne l'herbe fraîche.
+ *
+ * Le tout est mis en attente : `ensure(map, { onDone })` rappelle `onDone` quand
+ * la map est prête à être jouée, quel que soit le nombre de ticks que ça prend.
+ * Une reconstruction n'a lieu qu'une fois par monde : `zones` retient ce qui
+ * existe déjà (voir `src/game/zones.js`).
+ *
+ * Les arbres ne sont pas forcément identiques à ceux de la session d'origine —
+ * c'est sans importance : ils poussent autour de l'herbe, comme la première
+ * fois, mais le nombre de places prises par le parcours peut varier de quelques
+ * arbres. Le terrain, lui, est au bloc près.
+ */
+
+import { planForSeed } from "../core/gen.js";
+import { afterTicks } from "../utils/scheduler.js";
+import { bold, text } from "../utils/text.js";
+import * as forest from "./forest.js";
+import * as generator from "./generator.js";
+import * as hud from "./hud.js";
+import * as marks from "./marks.js";
+import * as paint from "./paint.js";
+import * as zones from "./zones.js";
+
+const MAX_STALLS = 400;
+
+/* Les demandes en attente, dans l'ordre : on ne reconstruit qu'une map à la
+ * fois (deux générations concurrentes casseraient le sol). */
+let waiters = [];
+
+/**
+ * Ce qui manque pour jouer cette map, ou `null` si tout est là.
+ *
+ * @returns {"ground"|"grass"|null} « ground » = le terrain n'existe pas ;
+ *   « grass » = le terrain est là mais les tabliers d'une autre map du même
+ *   seed, donc il faut repeindre les trous.
+ */
+export function missing(course) {
+  if (!course) return null;
+  const seed = Number(course.seed);
+  const size = Number(course.size);
+  /* Pas une zone (map écrite à la main dans `config.js`) : rien à refaire, son
+   * terrain est celui du monde. */
+  if (!(seed >= 1) || !(size >= 1)) return null;
+  if (!zones.hasGround(seed)) return "ground";
+  if (!zones.isDressed(course.id)) return "grass";
+  return null;
+}
+
+export function isRunning() {
+  return waiters.length > 0;
+}
+
+/**
+ * S'assurer que la map est jouable, puis appeler `onDone`.
+ *
+ * @param {object} course
+ * @param {{playerId?:string, onDone?:Function}} [options]
+ * @returns {{ok:boolean, rebuilt:boolean}}
+ */
+export function ensure(course, options) {
+  const done = (options && typeof options.onDone === "function" ? options.onDone : null) || function () {};
+  const playerId = (options && options.playerId) || null;
+  const what = missing(course);
+  if (!what) {
+    done();
+    return { ok: true, rebuilt: false };
+  }
+
+  waiters.push({ course, playerId, done, stalls: 0 });
+  hud.overShop(playerId, [
+    text("Rebuilding ", hud.COLOURS.info),
+    bold(course.name, hud.COLOURS.title),
+    text(" from its seed — the ground comes back, then you play.", hud.COLOURS.info),
+  ]);
+  afterTicks(step, 1);
+  return { ok: true, rebuilt: true };
+}
+
+function next() {
+  waiters.shift();
+  afterTicks(step, 1);
+}
+
+function step() {
+  if (!waiters.length) return;
+  const current = waiters[0];
+  const course = current.course;
+
+  const what = missing(course);
+  if (!what) {
+    waiters.shift();
+    try {
+      current.done();
+    } catch (_) {}
+    if (waiters.length) afterTicks(step, 1);
+    return;
+  }
+
+  /* Un autre travail écrit déjà dans le monde : on repasse. */
+  if (generator.isRunning() || paint.isRunning()) {
+    afterTicks(step, 2);
+    return;
+  }
+
+  if (what === "ground") {
+    const started = generator.start(current.playerId, {
+      seed: course.seed,
+      size: course.size,
+      course: course,
+      teleport: false,
+      label: "Rebuilding " + course.name,
+      onCourse: function () {
+        afterTicks(step, 1);
+      },
+    });
+    if (started.ok) return;
+  } else {
+    const painted = dress(course, current.playerId);
+    if (painted || paint.isRunning()) return;
+    /* Rien à peindre : on repasse, la map est prête. */
+    afterTicks(step, 1);
+    return;
+  }
+
+  /* Rien n'a pu démarrer : on laisse passer quelques ticks, et on abandonne si
+   * le monde refuse obstinément. */
+  current.stalls++;
+  if (current.stalls > MAX_STALLS) {
+    hud.shopError(current.playerId, [
+      text("\"" + course.name + "\" could not be rebuilt in this world — the ground never loaded.", hud.COLOURS.bad),
+    ]);
+    next();
+    return;
+  }
+  afterTicks(step, 4);
+}
+
+/**
+ * Peindre l'herbe de tous les trous de la map, puis laisser la forêt se
+ * replanter. Les marques reviennent en dernier, comme quand le joueur les a
+ * posées.
+ */
+function dress(course, playerId) {
+  const seed = Number(course.seed);
+  const ops = [];
+  const holes = Array.isArray(course.holes) ? course.holes : [];
+  for (let i = 0; i < holes.length; i++) {
+    const hole = holes[i];
+    if (!hole || !hole.tee || !hole.hole) continue;
+    const list = marks.holeOperations(seed, hole.tee, hole.hole);
+    for (let j = 0; j < list.length; j++) ops.push(list[j]);
+  }
+
+  if (!ops.length) {
+    /* Aucun trou à peindre : la map est prête telle quelle. */
+    zones.markDressed(course.id);
+    return false;
+  }
+
+  paint.enqueue(ops, {
+    playerId: playerId,
+    label: "Rebuild",
+    /* Des trous déjà connus : pas de compte de blocs dans le message. */
+    quiet: true,
+    then: function () {
+      zones.markDressed(course.id);
+      const plan = planForSeed(seed, Number(course.size) || 128);
+      forest.refresh(plan, { playerId: playerId, plant: true });
+      afterTicks(step, 1);
+    },
+  });
+  return true;
+}
+
+/** Remise à zéro (tests). */
+export function reset() {
+  waiters = [];
+}

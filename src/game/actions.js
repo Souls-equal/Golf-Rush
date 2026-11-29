@@ -15,7 +15,7 @@
  */
 
 import { GEN } from "../config.js";
-import { mixSeeds, normalizeSeed, pathCells, pathStyle, planForSeed, seedFromText } from "../core/gen.js";
+import { normalizeSeed, planForSeed, seedFromText } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
@@ -24,11 +24,14 @@ import * as course from "./course.js";
 import * as forest from "./forest.js";
 import * as generator from "./generator.js";
 import * as hud from "./hud.js";
+import * as marks from "./marks.js";
 import * as paint from "./paint.js";
+import * as rebuild from "./rebuild.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
 import * as tutorial from "./tutorial.js";
 import * as wind from "./wind.js";
+import * as zones from "./zones.js";
 
 /* Brouillon de construction, joueur par joueur : le dernier départ et le
  * dernier trou marqués, en attendant « Add hole ». */
@@ -185,7 +188,28 @@ export function startCourse(playerId, courseId, options) {
     hud.shopError(playerId, [text("No map yet — build one in Create.", hud.COLOURS.bad)]);
     return { ok: false };
   }
-  const result = session.start(playerId, target, Date.now(), { holeIndex: options && options.holeIndex });
+  /* La map vient peut-être d'un autre monde — un serveur où ses blocs
+   * n'existent pas (arrivée d'un joueur, redémarrage). Le terrain se refait à
+   * partir du seed, l'herbe des trous à partir des marques, et la partie
+   * démarre seulement quand c'est prêt. */
+  const holeIndex = options && options.holeIndex;
+  if (!Array.isArray(target.holes) || !target.holes.length) {
+    hud.shopError(playerId, [
+      text("\"" + target.name + "\" has no hole yet — mark the tee and the hole, then Add the hole.", hud.COLOURS.bad),
+    ]);
+    return { ok: false };
+  }
+  if (rebuild.missing(target)) {
+    rebuild.ensure(target, {
+      playerId: playerId,
+      onDone: function () {
+        startCourse(playerId, target.id, { holeIndex: holeIndex });
+      },
+    });
+    return { ok: true, pending: true };
+  }
+
+  const result = session.start(playerId, target, Date.now(), { holeIndex: holeIndex });
   if (!result.ok) {
     hud.shopError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
     return result;
@@ -194,6 +218,28 @@ export function startCourse(playerId, courseId, options) {
 }
 
 /** Pratique sur place : rien n'est construit, rien n'est compté. */
+/**
+ * À l'arrivée d'un joueur : ses maps, sauvegardées dans sa propre base
+ * (`store.restoreOwnMaps`), reviennent dans le monde — donc dans Play pour tout
+ * le monde. Leur terrain n'est pas reconstruit ici : il le sera à la première
+ * partie (`rebuild.js`), pour ne pas faire attendre tout le monde à l'entrée.
+ *
+ * @returns {Array<object>} les maps restaurées
+ */
+export function restoreMaps(playerId) {
+  const restored = store.restoreOwnMaps(playerId);
+  if (!restored.length) return [];
+  const names = restored.map(function (entry) {
+    return entry.name;
+  });
+  hud.info(playerId, [
+    text("Your maps are back: ", hud.COLOURS.good),
+    bold(names.join(", "), hud.COLOURS.title),
+    text(" · everyone can play them; the ground is rebuilt when a round starts.", hud.COLOURS.info),
+  ]);
+  return restored;
+}
+
 export function practice(playerId) {
   const result = tutorial.start(playerId, Date.now());
   if (!result.ok) {
@@ -349,70 +395,6 @@ export function createCourse(playerId, id, name) {
 }
 
 /**
- * La bande qui relie le départ au green. L'allure (droite, arc ou S) vient du
- * seed de la map MÉLANGÉ aux deux positions (`GEN.blocks.path`,
- * `GEN.pads.pathHalfWidth`) : le même trou donne toujours le même tracé, un
- * autre trou un autre tracé. Elle s'arrête avant le green pour ne pas le
- * recouvrir.
- *
- * @param {number[]} from le départ `[x, y, z]`
- * @param {number[]} to le trou `[x, y, z]`
- * @param {number} courseSeed le seed de la map
- * @returns {Array<object>} une opération de peinture, ou rien si les deux
- *   marques sont trop proches
- */
-function linkOperations(from, to, courseSeed) {
-  if (!from || !to) return [];
-  /* Toujours (départ, trou) dans cet ordre : marquer le trou en premier puis
-   * le départ donne exactement le même chemin. */
-  const seed = mixSeeds(courseSeed, from[0], from[2], to[0], to[2], 23);
-  const trimEnd = Math.max(1, Math.round(Number(GEN.pads.greenRadius) || 6) + 1);
-  const cells = pathCells([from[0], from[2]], [to[0], to[2]], {
-    seed,
-    halfWidth: GEN.pads.pathHalfWidth,
-    trimEnd,
-  });
-  if (!cells.length) return [];
-  /* La bande naît SUR le départ : sans ce filtre, elle repeint la colonne du
-   * bloc d'or en herbe de chemin et la marque disparaît (le « Block of Gold
-   * écrasé par le reste »). Le tablier d'herbe autour, lui, peut être recouvert
-   * : c'est de l'herbe sur de l'herbe. */
-  const startX = Math.floor(from[0]);
-  const startZ = Math.floor(from[2]);
-  const kept = cells.filter(function (cell) {
-    return !(cell[0] === startX && cell[1] === startZ);
-  });
-  if (!kept.length) return [];
-  return [
-    {
-      kind: "cells",
-      cells: kept,
-      block: GEN.blocks.path,
-      centreY: Math.round((from[1] + to[1]) / 2),
-      style: pathStyle(seed),
-    },
-  ];
-}
-
-/**
- * Une marque (un bloc seul) à reposer après une peinture. `null` quand la
- * position n'est pas connue : `Array.filter(Boolean)` s'en débarrasse.
- *
- * @param {number[]|null} position `[x, y, z]`
- * @param {string} block
- */
-function markerOf(position, block) {
-  if (!position) return null;
-  return {
-    kind: "marker",
-    x: Math.floor(position[0]),
-    y: Math.floor(position[1]),
-    z: Math.floor(position[2]),
-    block: block,
-  };
-}
-
-/**
  * Le plan d'une map : c'est lui qui porte la forêt (`planForSeed`), et la même
  * map redonne toujours la même. `null` pour une map sans zone (`/gr new`) :
  * aucune forêt à planter dans le vide.
@@ -424,11 +406,7 @@ function planOf(target) {
   return planForSeed(seed, size);
 }
 
-function styleName(style) {
-  if (style === "curve") return "curved";
-  if (style === "s") return "S-shaped";
-  return "straight";
-}
+
 
 export function markTee(playerId) {
   const standing = course.standingSurface(playerId);
@@ -449,24 +427,16 @@ export function markTee(playerId) {
    * d'or : dans l'autre ordre, l'herbe recouvrirait la marque. Rien ne bouge en
    * Y : on échange des surfaces. Tous les rayons organiques viennent du seed de
    * la map et de la position : rien n'est tiré au sort. */
-  const link = linkOperations(standing, state.hole, seed);
+  const link = marks.linkOperations(standing, state.hole, seed);
   paint.enqueue(
-    link.concat([
-      {
-        kind: "disc",
-        x: standing[0],
-        z: standing[2],
-        radius: GEN.pads.teeRadius,
-        wobble: GEN.pads.teeWobble,
-        seed: mixSeeds(seed, standing[0], standing[2], GEN.pads.teeRadius, 11),
-        block: GEN.blocks.grass,
-        centreY: standing[1],
-      },
-      /* Les marques passent EN DERNIER, toujours : une marque déjà posée est
-       * reposée si le tablier ou la bande pouvait la recouvrir. */
-      markerOf(state.hole, GEN.blocks.finish),
-      markerOf(standing, GEN.blocks.tee),
-    ].filter(Boolean)),
+    link
+      .concat(marks.teePad(seed, standing))
+      .concat([
+        /* Les marques passent EN DERNIER, toujours : une marque déjà posée est
+         * reposée si le tablier ou la bande pouvait la recouvrir. */
+        marks.markerOf(state.hole, GEN.blocks.finish),
+        marks.markerOf(standing, GEN.blocks.tee),
+      ].filter(Boolean)),
     {
       playerId,
       label: "Tee",
@@ -483,7 +453,7 @@ export function markTee(playerId) {
     text("Tee marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
-    text(link.length ? " · " + styleName(link[0].style) + " path to the finish" : "", hud.COLOURS.good),
+    text(link.length ? " · " + marks.styleName(link[0].style) + " path to the finish" : "", hud.COLOURS.good),
     text(" · " + target.name + " · seed " + seed + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
   ]);
   return true;
@@ -507,32 +477,11 @@ export function markHole(playerId) {
   /* Le chemin, puis le grand tablier d'herbe, puis le green plus petit, puis
    * la marque : chaque étape recouvre la précédente, la marque recouvre tout.
    * Même seed + mêmes positions = mêmes blocs, au bloc près. */
-  const link = linkOperations(state.tee, standing, seed);
+  const link = marks.linkOperations(state.tee, standing, seed);
   paint.enqueue(
-    link.concat([
-      {
-        kind: "disc",
-        x: standing[0],
-        z: standing[2],
-        radius: GEN.pads.finishRadius,
-        wobble: GEN.pads.finishWobble,
-        seed: mixSeeds(seed, standing[0], standing[2], GEN.pads.finishRadius, 31),
-        block: GEN.blocks.grass,
-        centreY: standing[1],
-      },
-      {
-        kind: "disc",
-        x: standing[0],
-        z: standing[2],
-        radius: GEN.pads.greenRadius,
-        wobble: GEN.pads.greenWobble,
-        seed: mixSeeds(seed, standing[0], standing[2], GEN.pads.greenRadius, 37),
-        block: GEN.blocks.green,
-        centreY: standing[1],
-      },
-      markerOf(state.tee, GEN.blocks.tee),
-      markerOf(standing, GEN.blocks.finish),
-    ].filter(Boolean)),
+    link
+      .concat(marks.finishPads(seed, standing))
+      .concat([marks.markerOf(state.tee, GEN.blocks.tee), marks.markerOf(standing, GEN.blocks.finish)].filter(Boolean)),
     {
       playerId,
       label: "Finish",
@@ -551,7 +500,7 @@ export function markHole(playerId) {
     text("Finish marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.finish + " · grass ring r" + GEN.pads.finishRadius + " · green r" + GEN.pads.greenRadius, hud.COLOURS.info),
-    text(link.length ? " · " + styleName(link[0].style) + " path from the tee" : "", hud.COLOURS.good),
+    text(link.length ? " · " + marks.styleName(link[0].style) + " path from the tee" : "", hud.COLOURS.good),
     text(" · seed " + seed + " · buy Add the hole to keep it.", hud.COLOURS.info),
   ]);
   return true;
@@ -574,6 +523,10 @@ export function addHole(playerId, parToken) {
   }
   const par = Math.max(1, Math.round(Number(parToken) || 3));
   const hole = store.addHole(target, state.tee, state.hole, par);
+  /* Ses tabliers, son chemin et ses marques sont posés : la map est habillée
+   * pour ce monde-ci (voir `rebuild.js`). */
+  zones.markDressed(target.id);
+  store.saveOwnMaps(playerId);
   hud.overShop(playerId, [
     text("Hole " + target.holes.length + " added to ", hud.COLOURS.good),
     bold(target.name, hud.COLOURS.stroke),
@@ -629,6 +582,9 @@ export function publishCourse(playerId, nameToken) {
     hud.shopError(playerId, [text("Could not save the course.", hud.COLOURS.bad)]);
     return false;
   }
+  /* La sauvegarde personnelle suit : c'est elle qui ramènera la map dans un
+   * autre serveur (voir `store.saveOwnMaps`). */
+  store.saveOwnMaps(playerId);
   const holes = target.holes.length;
   hud.overShop(playerId, [
     text(first ? "Published " : "Renamed to ", hud.COLOURS.good),
@@ -653,12 +609,15 @@ export function removeLastHole(playerId) {
 }
 
 export function deleteCourse(playerId, courseId) {
+  const doomed = courseId ? store.findCourse(courseId) : null;
+  const name = doomed ? doomed.name : courseId;
   if (!courseId || !store.removeCourse(courseId)) {
     hud.shopError(playerId, [text("Unknown map: " + (courseId || "?"), hud.COLOURS.bad)]);
     return false;
   }
   if (draftOf(playerId).courseId === courseId) draftOf(playerId).courseId = null;
-  hud.overShop(playerId, text("Map \"" + courseId + "\" removed.", hud.COLOURS.info));
+  store.saveOwnMaps(playerId);
+  hud.overShop(playerId, text((name ? "\"" + name + "\"" : "Map") + " removed.", hud.COLOURS.info));
   return true;
 }
 
@@ -675,6 +634,9 @@ export function generateZone(playerId, size) {
     onCourse(courseRef) {
       state.courseId = courseRef.id;
       if (Number(courseRef.seed) === seed) state.seed = seed + 1;
+      /* La map naît dans la base du lobby ET dans la sauvegarde de son auteur :
+       * elle pourra être rejouée ailleurs (voir `store.saveOwnMaps`). */
+      store.saveOwnMaps(playerId);
     },
   });
   if (!result.ok) hud.shopError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
