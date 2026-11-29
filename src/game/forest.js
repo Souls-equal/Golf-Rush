@@ -2,17 +2,26 @@
  *
  * Pas pendant la génération : la zone sort de terre nue, le joueur peint son
  * herbe (tablier du départ, chemin, anneau du trou, green), et **seulement
- * là** la forêt se plante. C'est `actions.markHole` qui donne le signal, via le
- * `then` de `paint.enqueue` : le dernier bloc du dernier tablier posé.
+ * là** la forêt se plante. C'est `actions.markTee` / `actions.markHole` qui
+ * donnent le signal, via le `then` de `paint.enqueue` : le dernier bloc du
+ * dernier tablier posé.
  *
  * L'intérêt de l'ordre : à ce moment-là, une colonne peinte n'est plus du
  * fairway (c'est de l'herbe, du chemin, du green ou le bloc d'or), et l'arbre
- * qui tomberait dessus **passe son tour**. La forêt contourne donc le parcours
- * au lieu de le recouvrir — sans jamais avoir à arracher un arbre.
+ * qui tomberait dessus **passe son tour**.
  *
- * Deux passes : toutes les feuilles d'abord, tous les troncs ensuite. Dans une
- * forêt serrée (`GEN.trees`) les houppiers de 5 × 5 se recouvrent, et un tronc
- * planté en même temps que sa propre couronne finirait sous celle du voisin.
+ * Et parce qu'une map se construit trou après trou, chaque nouvelle marque
+ * relance un **rafraîchissement** :
+ *
+ *   1. RETIRER : les arbres déjà debout dont le tronc se retrouve dans l'herbe
+ *      fraîche sont débités (seuls les blocs de CETTE essence sont retirés, on
+ *      ne touche pas à ce que le joueur a posé) ;
+ *   2. REPLACER : les arbres prévus qui manquent — parce qu'ils avaient été
+ *      écartés, ou parce qu'une marque précédente les avait pris — poussent.
+ *
+ * `Mark the tee` ne fait que l'étape 1 (l'herbe n'est pas finie) ; `Mark the
+ * hole` fait les deux. L'état « planté » est gardé par zone, donc une nouvelle
+ * marque ne replante que ce qui change : quelques arbres, jamais 37 000 blocs.
  *
  * Comme partout ailleurs : un chunk chargé avant d'écrire (une écriture dans un
  * chunk non chargé serait perdue SANS erreur), `treesPerTick` arbres par tick,
@@ -28,11 +37,15 @@ import * as hud from "./hud.js";
 
 const MAX_STALL_TICKS = 400;
 
-/* La plantation en cours, ou null. */
+/* La forêt de chaque zone, retenue en mémoire : les arbres prévus, et lesquels
+ * sont debout (`1`) ou non (`0`). C'est ce qui permet de ne traiter que le
+ * changement quand une marque arrive. */
+const zones = {};
+
+/* Le travail en cours, ou null. */
 let job = null;
-/* Les zones déjà plantées : marquer le trou deux fois ne replante pas 40 000
- * blocs. La clé vient du plan (même seed = même forêt = même clé). */
-const planted = {};
+/* Une demande arrivée pendant qu'un travail tourne : elle attend son tour. */
+let pending = null;
 let lastError = "";
 
 function report(error) {
@@ -52,11 +65,30 @@ function keyOf(plan) {
   return [plan.minX, plan.minZ, plan.maxX - plan.minX].join(":");
 }
 
+function stateFor(plan) {
+  const key = keyOf(plan);
+  if (!zones[key]) {
+    const trees = treesInPlan(plan);
+    zones[key] = { trees, planted: new Uint8Array(trees.length) };
+  }
+  return zones[key];
+}
+
 function blockAt(x, y, z) {
   try {
     return api.getBlock(Math.floor(x), Math.floor(y), Math.floor(z));
   } catch (_) {
     return null;
+  }
+}
+
+function setBlock(x, y, z, name) {
+  try {
+    api.setBlock(Math.floor(x), Math.floor(y), Math.floor(z), name);
+    return true;
+  } catch (error) {
+    report(error);
+    return false;
   }
 }
 
@@ -87,14 +119,11 @@ function placeRect(rect) {
 }
 
 /**
- * La place est-elle libre ? Les quatre coins du houppier doivent être dans des
- * chunks chargés (5 blocs de large, ça chevauche deux chunks en X comme en Z),
- * et le sol sous le tronc doit être resté du fairway : dès que le joueur a posé
- * de l'herbe dessus, ce n'est plus à la forêt de s'y mettre.
- *
- * @returns {"ok"|"skip"|"wait"}
+ * Les quatre coins du houppier dans des chunks chargés ? Un arbre fait 5 blocs
+ * de large : il peut chevaucher deux chunks en X comme en Z, et une écriture
+ * (ou une lecture) hors chunk ne donnerait rien.
  */
-function roomFor(loader, tree) {
+function loaded(loader, tree) {
   const low = tree.y + 1;
   const high = treeTop(tree);
   const corners = [
@@ -108,11 +137,44 @@ function roomFor(loader, tree) {
     if (!loader.ensure(tree.x + corners[i][0], low, tree.z + corners[i][1])) ready = false;
     if (!loader.ensure(tree.x + corners[i][0], high, tree.z + corners[i][1])) ready = false;
   }
-  if (!ready) return "wait";
+  return ready;
+}
 
+/**
+ * La place est-elle libre pour cet arbre ?
+ *
+ * @returns {"ok"|"skip"|"wait"} « skip » quand le joueur a posé de l'herbe :
+ *   ce n'est plus à la forêt de s'y mettre.
+ */
+function roomFor(loader, tree) {
+  if (!loaded(loader, tree)) return "wait";
   const ground = blockAt(tree.x, tree.y, tree.z);
   if (ground === null || ground === "Unloaded") return "wait";
   return ground === GEN.blocks.fairway ? "ok" : "skip";
+}
+
+/**
+ * Débiter un arbre : chaque bloc de CETTE essence est remis à l'air. On relit
+ * avant d'écrire, donc un houppier de voisin (autre essence) reste intact, et
+ * l'herbe du joueur — qui n'est ni un tronc ni une feuille — ne craint rien.
+ *
+ * @returns {number} blocs retirés, ou -1 si les chunks ne sont pas prêts
+ */
+function stripTree(tree) {
+  let removed = 0;
+  const rects = treeRects(tree);
+  for (let i = 0; i < rects.length; i++) {
+    const rect = rects[i];
+    for (let x = rect.p1[0]; x <= rect.p2[0]; x++) {
+      for (let y = rect.p1[1]; y <= rect.p2[1]; y++) {
+        for (let z = rect.p1[2]; z <= rect.p2[2]; z++) {
+          if (blockAt(x, y, z) !== rect.block) continue;
+          if (setBlock(x, y, z, "Air")) removed++;
+        }
+      }
+    }
+  }
+  return removed;
 }
 
 function schedule() {
@@ -120,56 +182,85 @@ function schedule() {
 }
 
 /**
- * Plante la forêt d'un plan (une map). Sans effet si cette zone est déjà
- * plantée, ou si une plantation tourne déjà : deux `setBlockRect` concurrents
- * sur la même forêt, et ce sont les arbres qui partent en morceaux.
+ * Mettre la forêt d'une zone en accord avec son herbe : retirer les arbres qui
+ * se retrouvent sous une marque, puis replacer ceux qui manquent.
  *
  * @param {object} plan `planForSeed(seed, size)`
- * @param {{playerId?:string}} [options]
+ * @param {{playerId?:string, plant?:boolean}} [options] `plant:false` = retirer
+ *   seulement (le joueur n'a pas fini de peindre son herbe)
  */
-export function plant(plan, options) {
+export function refresh(plan, options) {
   if (!plan) return { ok: false, reason: "no plan" };
-  if (job) return { ok: false, reason: "already planting" };
-  const key = keyOf(plan);
-  if (planted[key]) return { ok: false, reason: "already planted" };
-
-  const trees = treesInPlan(plan);
-  if (!trees.length) {
-    planted[key] = true;
-    return { ok: false, reason: "no trees" };
-  }
-
-  job = {
-    key,
+  const request = {
+    plan,
     playerId: (options && options.playerId) || null,
-    trees,
+    plant: !(options && options.plant === false),
+  };
+  if (job) {
+    /* Une marque arrive pendant qu'une autre finit de pousser : on ne perd pas
+     * la demande, on la met à la queue. */
+    pending = request;
+    return { ok: true, queued: true };
+  }
+  start(request);
+  return { ok: true };
+}
+
+/** Compatibilité : planter, c'est rafraîchir en plantant. */
+export function plant(plan, options) {
+  return refresh(plan, Object.assign({}, options, { plant: true }));
+}
+
+function start(request) {
+  const zone = stateFor(request.plan);
+  job = {
+    key: keyOf(request.plan),
+    playerId: request.playerId,
+    trees: zone.trees,
+    planted: zone.planted,
+    plant: request.plant,
+    /* clear → (leaves → trunks si `plant`) → done */
+    phase: "clear",
     index: 0,
-    /* false : on plante les feuilles ; true : les troncs. */
-    trunks: false,
-    /* Ce que la forêt a réellement planté, et ce que le joueur lui a pris. */
-    placed: 0,
-    leftToPlayer: 0,
-    blocks: 0,
-    rects: 0,
-    loader: chunks.createLoader(),
+    cleared: 0,
+    added: 0,
+    keptClear: 0,
     stalls: 0,
+    loader: chunks.createLoader(),
   };
   schedule();
-  return { ok: true, trees: trees.length };
 }
 
 function finish() {
   const current = job;
   job = null;
-  if (!current) return;
-  planted[current.key] = true;
-  if (!current.playerId) return;
-  hud.info(current.playerId, [
-    text("Forest planted", hud.COLOURS.good),
-    text(" · " + current.placed + " trees", hud.COLOURS.info),
-    text(" · " + current.leftToPlayer + " skipped where you painted", hud.COLOURS.info),
-    text(" · " + current.blocks + " blocks", hud.COLOURS.info),
-  ]);
+  if (current && current.playerId && (current.cleared || current.added)) {
+    const parts = [text(current.cleared ? "Forest refreshed" : "Forest planted", hud.COLOURS.good)];
+    if (current.added) parts.push(text(" · " + current.added + " trees", hud.COLOURS.info));
+    if (current.cleared) parts.push(text(" · " + current.cleared + " cleared from your grass", hud.COLOURS.info));
+    if (current.plant) parts.push(text(" · " + current.keptClear + " spots kept clear", hud.COLOURS.info));
+    hud.info(current.playerId, parts);
+  }
+  if (pending) {
+    const next = pending;
+    pending = null;
+    start(next);
+  }
+}
+
+function giveUp() {
+  const current = job;
+  job = null;
+  if (current && current.playerId) {
+    hud.plainError(current.playerId, [
+      text("The world refused to load the chunks of this zone — the forest was left as it is.", hud.COLOURS.bad),
+    ]);
+  }
+  if (pending) {
+    const next = pending;
+    pending = null;
+    start(next);
+  }
 }
 
 function step() {
@@ -178,53 +269,85 @@ function step() {
   job.loader.beginTick();
 
   let handled = 0;
-  while (handled < budget && job.index < job.trees.length) {
+  while (handled < budget) {
+    if (job.index >= job.trees.length) {
+      if (job.phase === "clear") {
+        job.index = 0;
+        if (!job.plant) {
+          finish();
+          return;
+        }
+        job.phase = "leaves";
+        continue;
+      }
+      if (job.phase === "leaves") {
+        job.index = 0;
+        job.phase = "trunks";
+        continue;
+      }
+      finish();
+      return;
+    }
+
     const tree = job.trees[job.index];
-    const room = roomFor(job.loader, tree);
-    if (room === "wait") break;
-    if (room === "skip") {
-      /* L'herbe du joueur est là : l'arbre passe son tour. (Compté une fois :
-       * la passe des troncs écarte les mêmes arbres.) */
-      if (!job.trunks) job.leftToPlayer++;
+    const index = job.index;
+
+    /* 1. On retire ce qui se retrouve sous une marque. */
+    if (job.phase === "clear") {
+      if (!job.planted[index]) {
+        job.index++;
+        continue;
+      }
+      const room = roomFor(job.loader, tree);
+      if (room === "wait") break;
+      if (room === "ok") {
+        /* Toujours du fairway : l'arbre reste où il est. */
+        job.index++;
+        continue;
+      }
+      const removed = stripTree(tree);
+      if (removed > 0) {
+        job.planted[index] = 0;
+        job.cleared++;
+      }
       job.index++;
       handled++;
       continue;
     }
 
-    const rects = treeRects(tree, { only: job.trunks ? "trunk" : "leaves" });
-    for (let i = 0; i < rects.length; i++) {
-      job.blocks += placeRect(rects[i]);
-      job.rects++;
+    /* 2. On replace ce qui manque (feuilles d'abord, troncs ensuite). */
+    const trunks = job.phase === "trunks";
+    if (job.planted[index]) {
+      /* Déjà debout : rien à refaire. */
+      job.index++;
+      continue;
     }
-    if (!job.trunks) job.placed++;
+    const room = roomFor(job.loader, tree);
+    if (room === "wait") break;
+    if (room === "skip") {
+      /* L'herbe du joueur est là : l'arbre passe son tour. (Compté une fois :
+       * la passe des troncs écarte les mêmes arbres.) */
+      if (!trunks) job.keptClear++;
+      job.index++;
+      continue;
+    }
+
+    const rects = treeRects(tree, { only: trunks ? "trunk" : "leaves" });
+    for (let i = 0; i < rects.length; i++) {
+      placeRect(rects[i]);
+    }
+    if (trunks) {
+      job.planted[index] = 1;
+      job.added++;
+    }
     job.index++;
     handled++;
-  }
-
-  if (job.index >= job.trees.length) {
-    if (job.trunks) {
-      finish();
-      return;
-    }
-    /* Toutes les feuilles sont posées : on repasse pour les troncs, sur la
-     * même liste — les arbres écartés le sont une fois pour toutes. */
-    job.trunks = true;
-    job.index = 0;
-    schedule();
-    return;
   }
 
   if (handled === 0) {
     job.stalls++;
     if (job.stalls > MAX_STALL_TICKS) {
-      const current = job;
-      job = null;
-      planted[current.key] = true;
-      if (current.playerId) {
-        hud.plainError(current.playerId, [
-          text("The world refused to load the chunks of this zone — the forest was skipped.", hud.COLOURS.bad),
-        ]);
-      }
+      giveUp();
       return;
     }
   } else {
@@ -236,5 +359,6 @@ function step() {
 /** Remise à zéro (tests). */
 export function reset() {
   job = null;
-  for (const key in planted) delete planted[key];
+  pending = null;
+  for (const key in zones) delete zones[key];
 }

@@ -277,14 +277,31 @@ relues par tick.
 ### Les arbres
 
 `src/game/forest.js`. La forêt ne pousse **pas** avec la zone : elle attend que
-le joueur ait posé son herbe. `actions.markHole` peint le dernier tablier, le
-chemin et le green, et passe un `then` à `paint.enqueue` ; paint l'appelle quand
-le **dernier bloc de la marque** est posé. C'est le signal.
+le joueur ait posé son herbe. `actions.markTee` / `actions.markHole` passent un
+`then` à `paint.enqueue` ; paint l'appelle quand le **dernier bloc de la marque**
+est posé. C'est le signal.
 
-L'ordre sert à quelque chose : à cet instant, une colonne peinte n'est plus du
-fairway (c'est de l'herbe, du chemin, du green ou le bloc d'or), et `roomFor`
-écarte l'arbre dont le tronc tomberait dessus. **La forêt contourne le
-parcours** — sans jamais avoir à arracher un arbre.
+Chaque marque relance un **rafraîchissement** (`forest.refresh`), en trois
+phases sur la même liste d'arbres :
+
+```
+clear    un arbre debout dont le tronc n'est plus sur du fairway (le joueur a
+         peint dessus) est débité bloc par bloc — on relit avant d'écrire, donc
+         seuls les blocs de SON essence partent, et l'herbe ne craint rien
+leaves   les arbres prévus qui manquent poussent, houppier d'abord
+trunks   puis leur tronc
+```
+
+`Mark the tee` = `plant:false` (retirer seulement : l'herbe n'est pas finie) ;
+`Mark the hole` = les trois phases. Une map se construit donc trou après trou
+sans jamais laisser un tronc dans un green : déplacer une marque retire les
+arbres de la nouvelle herbe et replace ceux qui manquent.
+
+L'état de chaque zone (`zones`, une liste de drapeaux « debout ») est gardé en
+mémoire : une nouvelle marque ne traite **que le changement** — quelques arbres,
+jamais les 37 000 blocs de la forêt. Deux marques coup sur coup : la seconde
+attend son tour (`pending`), et le `clear` de la dernière couvre de toute façon
+tout ce qui a été peint.
 
 `treesInPlan(plan)` place un arbre par case d'une grille de `GEN.trees.spacing`
 (5) blocs, **décalé dans sa case** par le hash du seed (sinon on verrait un
@@ -304,17 +321,16 @@ sommet           la croix  010
                            010
 ```
 
-Deux passes : **toutes les feuilles d'abord, tous les troncs ensuite**. Dans une
-forêt serrée, un tronc planté en même temps que sa couronne finirait sous celle
-du voisin. Le générateur demande les **quatre coins** du houppier
-(`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux chunks en
-X comme en Z, et une écriture dans un chunk non chargé serait perdue sans
-erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128 en
-compte ~590, dont ~30 s'écartent devant le parcours, pour ~3 s de pose.
+Deux passes à la plantation : **toutes les feuilles d'abord, tous les troncs
+ensuite**. Dans une forêt serrée, un tronc planté en même temps que sa couronne
+finirait sous celle du voisin. Le générateur demande les **quatre coins** du
+houppier (`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux
+chunks en X comme en Z, et une écriture dans un chunk non chargé serait perdue
+sans erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128
+en compte ~590, dont ~30 s'écartent devant le parcours, pour ~3 s de pose.
 
-Une zone n'est plantée qu'une fois (`planted`) : marquer le trou deux fois ne
-replante pas 37 000 blocs. Même seed, même forêt ; le chat annonce
-`Forest planted · N trees · M skipped where you painted`.
+Même seed, même forêt ; le chat annonce `Forest planted · N trees · M spots kept
+clear`, et `Forest refreshed · K cleared from your grass` quand une marque bouge.
 
 ## 9 bis 2. Les marques du parcours
 
@@ -536,7 +552,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   moteur : le test exige zéro écriture perdue), qu'une zone sort **nue** (pas
   un arbre avant l'herbe) et que la forêt ne pousse qu'après le trou, en
   contournant les colonnes peintes (aucun tronc sur le bloc d'or, le chemin ou
-  le green), et que chaque `image` du Shop
+  le green), qu'une marque déplacée **retire puis replace** les arbres (un
+  tronc débité, la forêt qui reste debout), et que chaque `image` du Shop
   est un vrai nom de bloc ou d'item. Trois cas couvrent les **saisies** : chaque
   bouton qui agit sur une map porte sa liste avec l'`initialValue` dedans (et
   aucun article n'a d'`autoSubmit`), deux cas couvrent les **seeds** (le même
@@ -598,12 +615,10 @@ README.
 
 ## 11. Limites connues
 
-- **La forêt ne se replante pas** : une zone est plantée une fois, au premier
-  `Mark the hole`. Re-marquer un trou décale l'herbe (le chemin, l'anneau, le
-  green) mais laisse les arbres déjà debout : un tronc peut donc se retrouver
-  dans le nouveau green, et les trous suivants d'une même zone poussent après
-  la forêt. Décaler la plantation après `Add the hole` reviendrait à attendre
-  que le joueur ait fini tous ses trous — c'est le compromis retenu.
+- **La forêt suit les marques, pas l'inverse** : elle retire ses arbres de la
+  nouvelle herbe et replace ceux qui manquent, mais elle ne *repeint* jamais le
+  sol. Une zone garde donc l'herbe de ses anciennes marques (l'ancien tablier,
+  l'ancien green) : c'est de l'herbe, et les arbres continuent de l'éviter.
 - **Mobs par lobby** : une balle par joueur. Un lobby plein peut refuser un
   spawn ; `spawnBall` réessaie 4 fois puis prévient le joueur.
 - **Le vent est global et sans relief** : un seul état pour le monde, et la

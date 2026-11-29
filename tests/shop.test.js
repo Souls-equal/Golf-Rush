@@ -371,6 +371,61 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.tick(10);
   assert.match(world.text(), /Hole 1\/1/);
   assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
+
+  /* ------------------------------------------------------------------ *
+   * Et quand les marques changent, les arbres suivent.
+   * ------------------------------------------------------------------ */
+
+  /* Un arbre bien debout, loin de l'herbe déjà posée. */
+  const forest = treesInPlan(planForSeed(1, 48)).filter(
+    (tree) =>
+      world.api.getBlock(tree.x, tree.y + 1, tree.z) === tree.log &&
+      world.api.getBlock(tree.x, tree.y, tree.z) === GEN.blocks.fairway,
+  );
+  assert.ok(forest.length > 20, "not enough trees to move the hole into");
+  /* Les lectures ci-dessus ont demandé les chunks : un tick les charge. */
+  world.tick(2);
+  const logs = new Set(GEN.trees.species.map((kind) => kind.log));
+
+  /* Le joueur se tient à quatre blocs, sur la terre ferme et à l'air libre : le
+   * green (r6) passe sur le tronc, pas sur lui. */
+  let victim = null;
+  let standX = 0;
+  let standY = null;
+  for (let i = forest.length - 1; i >= 0 && !victim; i--) {
+    const tree = forest[i];
+    for (const dx of [4, -4, 5, -5]) {
+      const x = tree.x + dx;
+      const y = topAt(world, x, tree.z, Math.floor(pos[1]) + 4);
+      if (y === null) continue;
+      if (logs.has(world.api.getBlock(x, y + 1, tree.z)) || logs.has(world.api.getBlock(x, y + 2, tree.z))) continue;
+      victim = tree;
+      standX = x;
+      standY = y;
+      break;
+    }
+  }
+  assert.ok(victim, "nowhere to stand next to a tree");
+  world.api.setPosition("p1", standX + 0.5, standY + 1.05, victim.z + 0.5);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.hole");
+  world.tick(400);
+
+  assert.match(world.text(), /Forest refreshed/);
+  assert.equal(world.state.lostWrites, 0, "the forest wrote into an unloaded chunk");
+  /* Le tronc et son houppier ont été débités par la marque. */
+  assert.notEqual(world.api.getBlock(victim.x, victim.y + 1, victim.z), victim.log, "a trunk left in the new green");
+  assert.notEqual(
+    world.api.getBlock(victim.x, victim.y + victim.height + 1, victim.z),
+    victim.leaves,
+    "a canopy left in the new green",
+  );
+  /* Et le reste de la forêt est toujours là : on a retiré quelques arbres, pas
+   * la forêt. */
+  world.tick(2);
+  const standing2 = forest.filter((tree) => world.api.getBlock(tree.x, tree.y + 1, tree.z) === tree.log);
+  assert.ok(standing2.length > 20, "the forest was wiped instead of refreshed");
+  assert.ok(standing2.length < forest.length, "nothing was cleared");
 });
 
 test("every selection button carries its own list and its own buy button", () => {

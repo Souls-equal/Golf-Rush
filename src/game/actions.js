@@ -412,6 +412,18 @@ function markerOf(position, block) {
   };
 }
 
+/**
+ * Le plan d'une map : c'est lui qui porte la forêt (`planForSeed`), et la même
+ * map redonne toujours la même. `null` pour une map sans zone (`/gr new`) :
+ * aucune forêt à planter dans le vide.
+ */
+function planOf(target) {
+  const size = Math.round(Number(target.size) || 0);
+  const seed = Number(target.seed);
+  if (!(size > 0) || !(seed >= 1)) return null;
+  return planForSeed(seed, size);
+}
+
 function styleName(style) {
   if (style === "curve") return "curved";
   if (style === "s") return "S-shaped";
@@ -455,7 +467,16 @@ export function markTee(playerId) {
       markerOf(state.hole, GEN.blocks.finish),
       markerOf(standing, GEN.blocks.tee),
     ].filter(Boolean)),
-    { playerId, label: "Tee" },
+    {
+      playerId,
+      label: "Tee",
+      /* Le tablier est posé : les arbres qui s'y trouvaient sont débités. On ne
+       * replante PAS encore, l'herbe n'est pas finie (ce sera `Mark the hole`). */
+      then: function () {
+        const plan = planOf(target);
+        if (plan) forest.refresh(plan, { playerId, plant: false });
+      },
+    },
   );
 
   hud.info(playerId, [
@@ -519,8 +540,9 @@ export function markHole(playerId) {
        * pousse, et elle contourne tout ce que le joueur vient de peindre
        * (tablier, chemin, anneau, green). Voir `src/game/forest.js`. */
       then: function () {
-        const size = Math.round(Number(target.size) || Number(GEN.size) || 128);
-        forest.plant(planForSeed(seed, size), { playerId });
+        /* Retirer sous la nouvelle herbe, puis replacer les arbres manquants. */
+        const plan = planOf(target);
+        if (plan) forest.refresh(plan, { playerId, plant: true });
       },
     },
   );
