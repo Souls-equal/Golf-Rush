@@ -457,6 +457,10 @@ function finish() {
      * (Create → Publish the map). */
     owner: store.ownerKey(current.playerId),
     published: false,
+    /* Le parcours d'une zone neuve : une ligne droite de largeur normale. Le
+     * joueur choisit ensuite (Create → Path mode), et le parcours entier est
+     * retracé. */
+    mode: "normal-line",
   };
   let courseRef = current.course || null;
   if (!courseRef) {

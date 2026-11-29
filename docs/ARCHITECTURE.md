@@ -419,9 +419,27 @@ Publish the map ─► store.publishCourse(map, nom) — la map s'ouvre à tout 
 ```
 
 Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
-la bande qui les relie : l'allure sort de `pathStyle(mixSeeds(seed, départ,
-trou))`, parmi trois — `straight`, `curve` (un arc qui bombe d'un côté) et `s`
-(une sinusoïde). Même map + mêmes positions = même tracé, dans un sens comme
+la bande qui les relie. Sans mode (map d'une version précédente), l'allure sort
+de `pathStyle(mixSeeds(seed, départ, trou))`, parmi trois — `straight`, `curve`
+(un arc qui bombe d'un côté) et `s` (une sinusoïde).
+
+Avec un mode (`PATH_MODES` dans `src/core/gen.js`), c'est le mode qui décide de
+la forme **et** de la largeur, trou après trou :
+
+| `id` | Forme | Largeur |
+| --- | --- | --- |
+| `normal-line` | `line` | `pathHalfWidth` (4) |
+| `normal-slalom` | `slalom` (trois virages, `sin 3πt`) | 4 |
+| `normal-whirl` | `whirl` (un tour complet) | 4 |
+| `large-line` | `line` | `pathHalfWidthLarge` (8) |
+| `large-slalom` | `slalom` | 8 |
+| `large-whirl` | `whirl` | 8 |
+
+Le `whirl` n'est pas une vague de plus en plus large (la bande balayée ne serait
+qu'une tache) : le chemin entre par la tangente, décrit un cercle complet de
+rayon `min(0.46 × usable, 2.9 × halfWidth)` au milieu du trou, et ressort au
+même point. Le rayon suit la largeur pour que l'intérieur de la boucle reste
+vide. Même map + mêmes positions = même tracé, dans un sens comme
 dans l'autre (le seed est toujours calculé (départ, trou) dans cet ordre). La bande fait
 `2 × pathHalfWidth + 1` blocs de large, part du tablier du départ et s'arrête
 `greenRadius + 1` blocs avant le centre du green, pour rejoindre l'anneau
@@ -447,6 +465,33 @@ Elles s'appliquent à **toutes** les maps marquées en jeu (pas au parcours
 principal, qui vient de `src/config.js` : `editingCourse` ne retombe jamais
 dessus, sinon un `Mark the tee` peindrait un bloc d'or sur un trou construit
 exprès).
+
+### Changer le mode du parcours : effacer, puis redessiner
+
+`src/game/pathmode.js` refait le parcours entier, et l'ordre **est** la règle :
+
+```
+1. effacer    les colonnes de l'ancien chemin (recalculées avec l'ancien mode)
+              redeviennent GEN.blocks.fairway ;
+2. repousser  une opération `plants` remet la végétation au-dessus de ces
+              colonnes — sinon l'ancien tracé resterait une bande pelée ;
+3. redessiner marks.holeOperations(seed, tee, hole, mode) pour CHAQUE trou :
+              tablier, chemin neuf, anneau, green, puis les deux marques ;
+4. les arbres forest.refresh(plan, {plant: true}) retire ceux qui se retrouvent
+              sur le nouveau chemin et replante là où l'ancien est effacé.
+```
+
+Sans l'étape 1 les deux tracés se superposeraient et la seconde application
+d'un mode ne redonnerait pas exactement le premier tracé. Un seul travail à la
+fois : `actions.applyPathMode` refuse un `Apply` pendant qu'une peinture tourne
+(`paint.isRunning()`), et tout passe par la file de `paint.enqueue` — donc la
+cadence reste `GEN.budget.paintPerTick` et une colonne n'est écrite que dans un
+chunk chargé.
+
+Le mode est un champ de la map (`store.cloneCourses` / `store.addCourse`), donc
+il traverse la sauvegarde, la base du joueur, le rechargement et
+`rebuild.dress` : une map reconstruite garde sa forme. Une zone neuve part en
+`normal-line` (`generator.js`).
 
 ### Chunks : demander, attendre, écrire
 

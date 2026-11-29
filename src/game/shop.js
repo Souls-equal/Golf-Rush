@@ -70,6 +70,7 @@ import * as balls from "./ball.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
+import { PATH_MODES, pathMode } from "../core/gen.js";
 import * as store from "./store.js";
 
 export const PLAY = "golf.play";
@@ -439,6 +440,22 @@ function createItems(list, currentId, editing, draft, seed) {
       canBuy: ready,
       userInput: { type: "number", placeholderText: "shots", initialValue: "3" },
     },
+    "create.mode": {
+      image: "Iron Spade",
+      title: "Path mode",
+      description: "Redraws every hole: line, slalom or whirl, normal or large.",
+      buy: "Apply",
+      priority: 590,
+      canBuy: built,
+      hidden: !built,
+      userInput: {
+        type: "dropdown",
+        dropdownOptions: PATH_MODES.map(function (mode) {
+          return mode.label;
+        }),
+        initialValue: pathMode(editing && editing.mode) ? pathMode(editing.mode).label : PATH_MODES[0].label,
+      },
+    },
     "create.publish": {
       image: "Book",
       title: live ? "Rename the map" : "Publish the map",
@@ -658,6 +675,11 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
         break;
       }
       actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
+      break;
+    }
+    case "create.mode": {
+      if (!ownerOnly(playerId)) break;
+      actions.applyPathMode(playerId, input);
       break;
     }
     case "create.publish": {

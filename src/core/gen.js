@@ -359,6 +359,53 @@ export function discCells(x0, z0, radius, wobble, seed) {
  * Le chemin qui relie le départ au green
  * ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ *
+ * Les modes du parcours
+ * ------------------------------------------------------------------ */
+
+/**
+ * Les six modes que le joueur peut appliquer à une map : trois formes
+ * (ligne, slalom, tourbillon) × deux largeurs (normale, large).
+ *
+ * La forme est le tracé de la bande qui relie le départ au green, la largeur
+ * son épaisseur (`GEN.pads.pathHalfWidth` ou `pathHalfWidthLarge`). Un mode
+ * remplace TOUT le parcours : chaque trou est retracé, l'ancien effacé.
+ */
+export const PATH_MODES = [
+  { id: "normal-line", label: "Normal Line", shape: "line", width: "normal" },
+  { id: "normal-slalom", label: "Normal Slalom", shape: "slalom", width: "normal" },
+  { id: "large-line", label: "Large Line", shape: "line", width: "large" },
+  { id: "large-slalom", label: "Large Slalom", shape: "slalom", width: "large" },
+  { id: "normal-whirl", label: "Normal Whirl", shape: "whirl", width: "normal" },
+  { id: "large-whirl", label: "Large Whirl", shape: "whirl", width: "large" },
+];
+
+/** Le mode qui porte cet identifiant, ou null. */
+export function pathMode(id) {
+  const key = String(id || "");
+  for (let i = 0; i < PATH_MODES.length; i++) {
+    if (PATH_MODES[i].id === key) return PATH_MODES[i];
+  }
+  return null;
+}
+
+/** Une largeur en blocs : « large » double la largeur normale. */
+export function pathHalfWidthOf(width) {
+  const normal = Math.max(1, Math.round(Number(GEN.pads.pathHalfWidth) || 4));
+  if (width !== "large") return normal;
+  return Math.max(normal + 1, Math.round(Number(GEN.pads.pathHalfWidthLarge) || normal * 2));
+}
+
+/** Le libellé d'un mode (ou d'une ancienne allure, pour les messages). */
+export function pathLabel(id) {
+  const mode = pathMode(id);
+  if (mode) return mode.label;
+  if (id === "curve") return "curved";
+  if (id === "s") return "S-shaped";
+  if (id === "straight") return "straight";
+  return "auto";
+}
+
 /** Les trois allures possibles du chemin. */
 export const PATH_STYLES = ["straight", "curve", "s"];
 
@@ -375,9 +422,20 @@ export function pathStyle(seed) {
  * trou, et elle dépend uniquement des deux positions choisies par le joueur.
  * Trois allures, tirées au sort :
  *
+ * Trois allures historiques, tirées du seed quand aucun mode n'est choisi :
+ *
  *   straight  la ligne droite ;
  *   curve     un arc qui bombe d'un côté (côté et amplitude tirés au sort) ;
  *   s         une sinusoïde : le chemin serpente deux fois.
+ *
+ * Et trois formes de mode (`PATH_MODES`), choisies par le joueur :
+ *
+ *   line      la ligne droite, large ou non ;
+ *   slalom    trois virages alternés, comme un slalom ;
+ *   whirl     un tourbillon : le chemin décrit une boucle complète autour de
+ *             l'axe départ → green (rayon tiré du seed, nombre de tours déduit
+ *             de la largeur), et non une vague de plus en plus large — sans
+ *             quoi la bande balayée ne serait qu'une tache.
  *
  * Le chemin est une bande de `2 × halfWidth + 1` blocs de large, avec des
  * extrémités arrondies, qui s'arrête `trimEnd` blocs avant l'arrivée pour
@@ -385,14 +443,21 @@ export function pathStyle(seed) {
  *
  * @param {number[]} from `[x, z]`
  * @param {number[]} to `[x, z]`
- * @param {{seed?:number, halfWidth?:number, trimEnd?:number}} [options]
+ * @param {{seed?:number, halfWidth?:number, trimEnd?:number, mode?:string}} [options]
+ *   `mode` = l'identifiant d'un `PATH_MODES` ; sans mode, l'allure vient du seed
  * @returns {number[][]} liste de `[x, z]`
  */
 export function pathCells(from, to, options) {
   const start = Array.isArray(from) ? from : [0, 0];
   const end = Array.isArray(to) ? to : [0, 0];
   const seed = Math.round(Number(options && options.seed) || 1);
-  const halfWidth = Math.max(1, Math.round(Number(options && options.halfWidth) || 3));
+  const mode = pathMode(options && options.mode);
+  const halfWidth = Math.max(
+    1,
+    Math.round(
+      Number(options && options.halfWidth) || (mode ? pathHalfWidthOf(mode.width) : GEN.pads.pathHalfWidth) || 3,
+    ),
+  );
   const trimEnd = Math.max(0, Number(options && options.trimEnd) || 0);
 
   const dx = end[0] - start[0];
@@ -407,10 +472,19 @@ export function pathCells(from, to, options) {
   const nx = -uz;
   const nz = ux;
 
-  const style = pathStyle(seed);
+  const style = mode ? mode.shape : pathStyle(seed);
   const spread = hash2D(seed, 11, 99);
   const sign = hash2D(seed, 13, 77) < 0.5 ? -1 : 1;
-  const amp = style === "straight" ? 0 : (0.12 + spread * 0.22) * usable;
+  let amp = 0;
+  if (style === "curve" || style === "s") amp = (0.12 + spread * 0.22) * usable;
+  else if (style === "slalom") amp = (0.14 + spread * 0.16) * usable;
+  /* Le tourbillon : un tour complet sur lui-même, comme une boucle de
+   * montagnes russes. La boucle est un cercle de rayon `whirlRadius` tangent à
+   * l'axe au milieu du trou ; son intérieur (rayon `r - halfWidth`) doit rester
+   * vide, sinon la boucle n'est qu'une tache. */
+  const whirlRadius = Math.max(halfWidth + 4, Math.min(0.46 * usable, halfWidth * 2.9));
+  /* Part du trajet passée dans la boucle : le reste est de la ligne droite. */
+  const whirlSpan = 0.44;
 
   const cells = [];
   const seen = new Set();
@@ -419,11 +493,31 @@ export function pathCells(from, to, options) {
     const t = i / steps;
     const along = t * usable;
     let lateral = 0;
+    let axial = 0;
     if (style === "curve") lateral = sign * amp * Math.sin(Math.PI * t);
     else if (style === "s") lateral = sign * amp * Math.sin(2 * Math.PI * t);
+    /* Le slalom : trois virages alternés (droite, gauche, droite). */
+    else if (style === "slalom") lateral = sign * amp * Math.sin(3 * Math.PI * t);
+    else if (style === "whirl") {
+      /* Départ et arrivée en ligne droite, boucle d'un tour au milieu : le
+       * chemin entre dans la boucle par la tangente, en fait le tour, et en
+       * ressort au même point. */
+      const mid = usable / 2;
+      const edge = (1 - whirlSpan) / 2;
+      if (t < edge) {
+        axial = (t / edge) * mid - along;
+      } else if (t > 1 - edge) {
+        axial = mid + ((t - (1 - edge)) / edge) * (usable - mid) - along;
+      } else {
+        const spin = ((t - edge) / whirlSpan) * 2 * Math.PI * sign;
+        axial = mid + whirlRadius * Math.sin(spin) - along;
+        lateral = whirlRadius * (1 - Math.cos(spin));
+      }
+    }
 
-    const cx = start[0] + ux * along + nx * lateral;
-    const cz = start[1] + uz * along + nz * lateral;
+    const reach = along + axial;
+    const cx = start[0] + ux * reach + nx * lateral;
+    const cz = start[1] + uz * reach + nz * lateral;
 
     /* Un disque de rayon `halfWidth` à chaque pas : les disques se recouvrent
      * et donnent une bande continue, avec des bouts arrondis. */

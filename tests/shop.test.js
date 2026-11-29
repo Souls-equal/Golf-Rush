@@ -32,6 +32,7 @@ const VALID_IMAGES = [
   "Overgrown Jungle Grass Block",
   "Iron Hoe",
   "Iron Hammer",
+  "Iron Spade",
   "Wrench",
   "Homing Beacon",
   "Compass",
@@ -309,7 +310,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.buy("p1", "create.hole");
   world.tick(120);
   assert.match(world.text(), /Finish painted/);
-  assert.match(world.text(), /(straight|curved|S-shaped) path from the tee/);
+  assert.match(world.text(), /Normal Line parkour from the tee/);
   assert.match(world.text(), /seed 1/);
   assert.equal(world.api.getBlock(cx, north, cz + 20), GEN.blocks.finish, "no Finish Block");
   const blocks = Array.from(world.state.blocks.values());
@@ -551,7 +552,7 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
     world.buy("p1", "create.hole");
     world.tick(300);
 
-    const style = (world.text().match(/(straight|curved|S-shaped) path from the tee/) || [])[1];
+    const style = (world.text().match(/(Normal Line) parkour from the tee/) || [])[1];
     return {
       style,
       blocks: JSON.stringify(Array.from(world.state.blocks.entries()).sort()),

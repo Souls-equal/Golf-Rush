@@ -42,7 +42,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (pour la refaire) |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) → **Path mode** (une liste de six modes, puis `Apply` : le parcours est entièrement retracé) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (pour la refaire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
@@ -413,6 +413,29 @@ Create → Publish the map,
 
 Pas de bouton « New map » : générer une zone **crée** la map et y téléporte le
 joueur.
+
+### Le mode du parcours : la forme et la largeur
+
+Une fois les trous marqués, **Create → Path mode** propose six modes, et
+`Apply` **refait le parcours de tous les trous d'un coup** :
+
+| Mode | Largeur de la bande | Tracé |
+| --- | --- | --- |
+| **Normal Line** | 9 blocs | tout droit du départ au green |
+| **Normal Slalom** | 9 blocs | trois virages alternés |
+| **Normal Whirl** | 9 blocs | un tour complet, la boucle au milieu du trou |
+| **Large Line** | 17 blocs | tout droit |
+| **Large Slalom** | 17 blocs | trois virages alternés |
+| **Large Whirl** | 17 blocs | un tour complet, en large |
+
+Appliquer un mode **efface l'ancien tracé** avant de dessiner le nouveau : les
+colonnes de l'ancien chemin redeviennent du fairway, l'herbe repousse dessus,
+puis le nouveau tracé part du départ, passe par les mêmes tabliers, le même
+anneau et le même green. Rien ne se superpose, et les arbres suivent (ceux du
+nouveau chemin s'en vont, ceux de l'ancien reviennent). Une zone neuve part en
+**Normal Line** ; une map d'une version précédente garde son tracé tiré du seed
+tant qu'aucun mode ne lui est appliqué. Le mode est enregistré avec la map : il
+survit à la sauvegarde, au rechargement et à la reconstruction du terrain.
 
 **Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
 map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**

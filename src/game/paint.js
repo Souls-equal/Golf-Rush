@@ -9,8 +9,13 @@
  *                    d'herbe normale de forme organique autour ;
  *   Mark the hole  → un `Finish Block`, un grand tablier d'herbe normale, et
  *                    dedans un green plus petit en herbe de jungle ;
- *   les deux      → une bande qui relie le départ au green (droite, courbe ou
- *                    en S, tirée au sort) : c'est le parcours.
+ *   les deux      → une bande qui relie le départ au green (ligne, slalom ou
+ *                    tourbillon, selon le mode de la map) : c'est le parcours.
+ *
+ * Une opération `plants` fait le contraire d'une peinture de surface : elle
+ * remet la végétation AU-DESSUS du sol. C'est ce qu'il faut pour effacer un
+ * ancien parcours — la colonne redevient du fairway, puis l'herbe repousse
+ * dessus.
  *
  * Comme pour la génération, tout est découpé en paquets : `paintPerTick`
  * COLONNES par tick (`GEN.budget`), et une colonne n'est peinte que si son
@@ -105,6 +110,20 @@ function paintCell(x, z, centreY, block) {
   return "painted";
 }
 
+/** Remet la végétation au-dessus du sol d'une colonne (effacement d'un chemin). */
+function plantCell(x, z, centreY, block) {
+  const found = surfaceAt(x, z, centreY);
+  if (!found.ready) return "retry";
+  if (found.y === undefined || found.y === null) return "skip";
+  const above = blockAt(x, found.y + 1, z);
+  if (above === "Unloaded" || above === null) return "retry";
+  /* Quelque chose occupe déjà la place (un tronc, une marque) : on n'y touche
+   * pas. */
+  if (above !== "Air") return "skip";
+  setBlock(x, found.y + 1, z, block);
+  return "painted";
+}
+
 function normalize(operations) {
   const list = [];
   for (let i = 0; i < operations.length; i++) {
@@ -122,6 +141,17 @@ function normalize(operations) {
       /* Une bande déjà calculée (le chemin du départ au green). */
       list.push({
         kind: "disc",
+        cells: Array.isArray(op.cells) ? op.cells : [],
+        retry: [],
+        index: 0,
+        block: op.block,
+        centreY: op.centreY,
+      });
+    } else if (op.kind === "plants") {
+      /* La végétation au-dessus d'une bande : effacer un ancien parcours. */
+      list.push({
+        kind: "disc",
+        plants: true,
         cells: Array.isArray(op.cells) ? op.cells : [],
         retry: [],
         index: 0,
@@ -257,7 +287,7 @@ function step() {
         op.retry.push(cell);
         continue;
       }
-      const result = paintCell(cell[0], cell[1], op.centreY, op.block);
+      const result = op.plants ? plantCell(cell[0], cell[1], op.centreY, op.block) : paintCell(cell[0], cell[1], op.centreY, op.block);
       if (result === "retry") op.retry.push(cell);
       else if (result === "painted") {
         job.painted++;

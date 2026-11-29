@@ -162,7 +162,7 @@ function dress(course, playerId) {
   for (let i = 0; i < holes.length; i++) {
     const hole = holes[i];
     if (!hole || !hole.tee || !hole.hole) continue;
-    const list = marks.holeOperations(seed, hole.tee, hole.hole);
+    const list = marks.holeOperations(seed, hole.tee, hole.hole, course.mode);
     for (let j = 0; j < list.length; j++) ops.push(list[j]);
   }
 
