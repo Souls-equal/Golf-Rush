@@ -63,6 +63,7 @@ export function isRunning() {
  *   retrouver un terrain : c'est lui, et lui seul, qui décide de tout.
  *   `course` = la map à réutiliser (reconstruction, voir `rebuild.js`) ;
  *   `teleport:false` = ne pas déplacer le joueur (c'est la partie qui le fera) ;
+ *   `spot` = l'endroit où poser la zone (l'emplacement retenu par le lobby) ;
  *   `label` = le début du message (« Rebuilding Sunset Links »).
  * @returns {{ok:boolean, reason?:string, plan?:object}}
  */
@@ -76,7 +77,10 @@ export function start(playerId, options) {
    * générations du même seed donnent le même monde, bloc pour bloc — pas de
    * `Math.random` nulle part dans la génération. */
   const seed = normalizeSeed(options && options.seed);
-  const plan = planForSeed(seed, size);
+  /* L'emplacement vient du lobby quand il le connaît (voir `store.courseSpot`) :
+   * une map retrouvée se reconstruit là où ce lobby l'avait posée, pas
+   * ailleurs. Sinon, le seed décide seul. */
+  const plan = planForSeed(seed, size, options && options.spot);
   const spot = plan.centre;
 
   job = {
@@ -432,15 +436,19 @@ function finish() {
      * joueur choisit ensuite (Create → Path mode), et le parcours entier est
      * retracé. */
     mode: "normal-line",
+    /* L'emplacement retenu par le lobby : c'est lui qui se relit au
+     * redémarrage (voir `store.courseSpot`). */
+    spot: [plan.centre[0], plan.centre[1], plan.centre[2]],
   };
   let courseRef = current.course || null;
   if (!courseRef) {
     courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter, meta);
     if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter, meta);
   }
-  /* Le sol de ce seed existe maintenant dans ce monde : une autre map du même
-   * seed n'aura pas à le refaire (voir `src/game/zones.js`). */
-  zones.markGround(current.seed);
+  /* Le sol de cette zone existe maintenant dans ce monde : c'est l'EMPLACEMENT
+   * qu'on retient, pas le seed — deux lobbies posent la même map ailleurs, et
+   * ce sont deux terrains (voir `src/game/zones.js`). */
+  zones.markGround(plan.centre);
   if (courseRef && current.onCourse) {
     try {
       current.onCourse(courseRef);

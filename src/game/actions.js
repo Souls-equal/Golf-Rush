@@ -454,7 +454,7 @@ function planOf(target) {
   const size = Math.round(Number(target.size) || 0);
   const seed = Number(target.seed);
   if (!(size > 0) || !(seed >= 1)) return null;
-  return planForSeed(seed, size);
+  return planForSeed(seed, size, store.courseSpot(target));
 }
 
 
@@ -654,7 +654,7 @@ function placeDraftHole(playerId, par) {
   const hole = store.addHole(target, state.tee, state.hole, par);
   /* Ses tabliers, son chemin et ses marques sont posés : la map est habillée
    * pour ce monde-ci (voir `rebuild.js`). */
-  zones.markDressed(target.id);
+  zones.markDressed(target);
   store.saveOwnMaps(playerId);
   state.tee = null;
   state.hole = null;
@@ -849,6 +849,9 @@ export function dumpCourses(playerId) {
 
 export function reloadStore(playerId) {
   store.reload();
+  /* Ce qui existe dans le monde est relu sur place (voir `zones.groundAt`) :
+   * on repart de zéro plutôt que de croire l'ancienne table. */
+  zones.reset();
   hud.info(playerId, text("Maps and tuning reloaded from the lobby database.", hud.COLOURS.info));
   return true;
 }

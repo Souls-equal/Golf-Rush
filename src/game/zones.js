@@ -4,36 +4,106 @@
  * seed et de ses marques. Une map jouée sur un monde neuf — un serveur qui
  * vient de redémarrer, ou un autre serveur que celui de sa création — n'a donc
  * aucun bloc, mais elle a tout ce qu'il faut pour les refaire : seed, taille,
- * trous. Ce module retient, pour la durée du monde, ce qui a déjà été construit :
+ * trous, et l'endroit où le lobby l'a posée (`store.courseSpot`).
  *
- *   - `ground`  : les seeds dont le sol existe (généré à l'instant, ou retrouvé
- *     parce qu'une autre map du même seed l'a déjà posé) ;
+ * Ce module retient, pour la durée du monde, ce qui a déjà été construit :
+ *
+ *   - `ground`  : les EMPLACEMENTS dont le sol existe (un emplacement, pas un
+ *     seed : la même map posée dans deux lobbies est deux terrains) ;
  *   - `dressed` : les maps dont les tabliers, le chemin et les marques sont
- *     posés (peints en marquant, ou reconstruits).
+ *     posés à cet emplacement (peints en marquant, ou reconstruits).
  *
  * Les deux tables sont vides au démarrage : la première fois que quelqu'un joue
  * une map inconnue, elle se reconstruit (`src/game/rebuild.js`), et une fois
- * pour toutes — pas à chaque partie.
+ * pour toutes — pas à chaque partie. Le sol, lui, survit au redémarrage : il est
+ * dans le monde, et `groundAt` va le voir sur place plutôt que de le refaire.
  */
+
+import { heightAt, planForSeed } from "../core/gen.js";
+import * as chunks from "./chunks.js";
 
 const ground = {};
 const dressed = {};
 
-export function markGround(seed) {
-  const key = Number(seed);
-  if (key >= 1) ground[key] = true;
+function spotKey(spot) {
+  if (!Array.isArray(spot) || spot.length < 3) return "";
+  return Math.round(spot[0]) + "," + Math.round(spot[1]) + "," + Math.round(spot[2]);
 }
 
-export function hasGround(seed) {
-  return !!ground[Number(seed)];
+/* Une map habillée se reconnaît par son identifiant ET son emplacement : la
+ * même map reconstruite ailleurs doit être re-peinte là-bas. */
+function dressKey(course) {
+  if (!course || !course.id) return "";
+  return String(course.id) + "@" + spotKey(course.spot);
 }
 
-export function markDressed(courseId) {
-  if (courseId) dressed[String(courseId)] = true;
+export function markGround(spot) {
+  const key = spotKey(spot);
+  if (key) ground[key] = true;
 }
 
-export function isDressed(courseId) {
-  return !!courseId && !!dressed[String(courseId)];
+export function hasGround(spot) {
+  const key = spotKey(spot);
+  return !!key && !!ground[key];
+}
+
+export function markDressed(course) {
+  const key = dressKey(course);
+  if (key) dressed[key] = true;
+}
+
+export function isDressed(course) {
+  const key = dressKey(course);
+  return !!key && !!dressed[key];
+}
+
+/**
+ * Le sol d'une zone est-il déjà dans le monde ? On lit les blocs plutôt que de
+ * croire la mémoire du monde : le lobby peut avoir redémarré, ses collines sont
+ * toujours là, et il ne faut pas les refaire.
+ *
+ * On sonde cinq colonnes (le centre et les quatre coins) à la hauteur que le
+ * plan prévoit : le sol d'une zone est une seule couche, celle du relief. Un
+ * bloc solide sous au moins trois d'entre elles = le terrain est là.
+ *
+ * @param {number} seed
+ * @param {number[]} spot l'emplacement enregistré par le lobby
+ * @param {number} size
+ * @returns {"yes"|"no"|"unknown"} « unknown » = le chunk n'est pas encore
+ *   chargé (on vient de le demander), il faut repasser
+ */
+export function groundAt(seed, spot, size) {
+  if (!Array.isArray(spot) || spot.length < 3) return "no";
+  const plan = planForSeed(seed, size, spot);
+  const samples = [
+    [plan.centre[0], plan.centre[2]],
+    [plan.minX + 2, plan.minZ + 2],
+    [plan.maxX - 2, plan.maxZ - 2],
+    [plan.minX + 2, plan.maxZ - 2],
+    [plan.maxX - 2, plan.minZ + 2],
+  ];
+  let solid = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i][0];
+    const z = samples[i][1];
+    const y = heightAt(plan, x, z);
+    if (!chunks.isLoaded(x, y, z)) {
+      chunks.touch(x, y, z);
+      return "unknown";
+    }
+    let block = null;
+    try {
+      block = api.getBlock(x, y, z);
+    } catch (_) {
+      return "unknown";
+    }
+    if (block === "Unloaded") {
+      chunks.touch(x, y, z);
+      return "unknown";
+    }
+    if (block && block !== "Air") solid++;
+  }
+  return solid >= 3 ? "yes" : "no";
 }
 
 /** Remise à zéro (tests, ou `/gr reload`). */

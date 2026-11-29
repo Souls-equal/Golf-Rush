@@ -169,6 +169,11 @@ export const DEFAULTS = {
    * this to the hole, in blocks: without it, walking to the flag and pressing
    * the button is a free teleport next to the hole. */
   bringMinHoleDistance: 2,
+  /* Maps qu'un lobby garde en mémoire, une fois qu'il les connaît. Chaque
+   * joueur qui passe y laisse les siennes : au-delà de ce nombre, le lobby
+   * oublie les maps qu'il a vues il y a le plus longtemps (leurs collines,
+   * elles, restent). Les maps créées sur place, elles, ne partent jamais. */
+  maxLobbyMaps: 32,
   /* Stop players from breaking/placing blocks and dropping items. */
   protectBlocks: true,
 };
@@ -239,6 +244,10 @@ export const GEN = {
   size: 128,
   minSize: 48,
   maxSize: 192,
+  /* Marge entre deux zones d'un même lobby, en blocs : une map qui arrive dans
+   * un lobby où elle n'a jamais été construite se pose au large des autres
+   * (voir `core/gen.js: spotForMap`). */
+  spotGap: 32,
 
   blocks: {
     /* A zone is fairway, and only fairway: that is the whole ground. */

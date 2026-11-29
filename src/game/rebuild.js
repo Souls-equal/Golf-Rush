@@ -34,6 +34,7 @@ import * as generator from "./generator.js";
 import * as hud from "./hud.js";
 import * as marks from "./marks.js";
 import * as paint from "./paint.js";
+import * as store from "./store.js";
 import * as zones from "./zones.js";
 
 const MAX_STALLS = 400;
@@ -45,9 +46,15 @@ let waiters = [];
 /**
  * Ce qui manque pour jouer cette map, ou `null` si tout est là.
  *
- * @returns {"ground"|"grass"|null} « ground » = le terrain n'existe pas ;
- *   « grass » = le terrain est là mais les tabliers d'une autre map du même
- *   seed, donc il faut repeindre les trous.
+ * Le sol se cherche à l'EMPLACEMENT que le lobby a retenu (voir
+ * `store.courseSpot`), pas au seed : la même map posée dans deux lobbies est
+ * deux terrains. Et quand la mémoire du monde ne sait rien — elle est vide au
+ * démarrage — on va voir les blocs sur place : les collines d'un lobby d'hier
+ * sont toujours là, inutile de les refaire.
+ *
+ * @returns {"ground"|"grass"|"wait"|null} « ground » = le terrain n'existe pas
+ *   ici ; « grass » = le terrain est là mais les tabliers sont à repeindre ;
+ *   « wait » = le chunk du sol est en cours de chargement, il faut repasser.
  */
 export function missing(course) {
   if (!course) return null;
@@ -56,8 +63,15 @@ export function missing(course) {
   /* Pas une zone (map écrite à la main dans `config.js`) : rien à refaire, son
    * terrain est celui du monde. */
   if (!(seed >= 1) || !(size >= 1)) return null;
-  if (!zones.hasGround(seed)) return "ground";
-  if (!zones.isDressed(course.id)) return "grass";
+  const spot = store.courseSpot(course);
+  if (!spot) return "ground";
+  if (!zones.hasGround(spot)) {
+    const found = zones.groundAt(seed, spot, size);
+    if (found === "unknown") return "wait";
+    if (found !== "yes") return "ground";
+    zones.markGround(spot);
+  }
+  if (!zones.isDressed(course)) return "grass";
   return null;
 }
 
@@ -75,6 +89,12 @@ export function isRunning() {
 export function ensure(course, options) {
   const done = (options && typeof options.onDone === "function" ? options.onDone : null) || function () {};
   const playerId = (options && options.playerId) || null;
+  /* Une map d'avant les emplacements : on note le sien dès la première partie,
+   * pour que le lobby s'en souvienne au redémarrage. */
+  if (course && !Array.isArray(course.spot)) {
+    const spot = store.courseSpot(course);
+    if (spot) store.rememberSpot(course, spot);
+  }
   const what = missing(course);
   if (!what) {
     done();
@@ -107,6 +127,13 @@ function step() {
     return;
   }
 
+  /* Le sol est là mais son chunk n'est pas encore chargé : on a demandé, on
+   * repasse. Ce n'est pas un échec, ça ne compte pas comme un blocage. */
+  if (what === "wait") {
+    afterTicks(step, 2);
+    return;
+  }
+
   /* Un autre travail écrit déjà dans le monde : on repasse. */
   if (generator.isRunning() || paint.isRunning()) {
     afterTicks(step, 2);
@@ -118,6 +145,9 @@ function step() {
       seed: course.seed,
       size: course.size,
       course: course,
+      /* L'emplacement du lobby : c'est là que la zone se reconstruit, et c'est
+       * ce que ses trous attendent. */
+      spot: store.courseSpot(course),
       teleport: false,
       label: "Rebuilding " + course.name,
       onCourse: function () {
@@ -164,7 +194,7 @@ function dress(course, playerId) {
 
   if (!ops.length) {
     /* Aucun trou à peindre : la map est prête telle quelle. */
-    zones.markDressed(course.id);
+    zones.markDressed(course);
     return false;
   }
 
@@ -174,8 +204,8 @@ function dress(course, playerId) {
     /* Des trous déjà connus : pas de compte de blocs dans le message. */
     quiet: true,
     then: function () {
-      zones.markDressed(course.id);
-      const plan = planForSeed(seed, Number(course.size) || 128);
+      zones.markDressed(course);
+      const plan = planForSeed(seed, Number(course.size) || 128, store.courseSpot(course));
       forest.refresh(plan, { playerId: playerId, plant: true });
       afterTicks(step, 1);
     },
