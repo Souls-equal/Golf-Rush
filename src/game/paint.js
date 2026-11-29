@@ -175,25 +175,18 @@ function normalize(operations) {
  * est posé** : c'est ainsi que la forêt sait que l'herbe du parcours est
  * terminée (`src/game/forest.js`).
  *
- * `options.quiet` ne compte pas les blocs : aucune ligne n'est annoncée à la
- * fin (une reconstruction repeint des trous déjà connus, il n'y a rien à
- * apprendre au joueur).
+ * Rien n'est annoncé à la fin : la marque était déjà confirmée au clic, et
+ * compter les blocs peints n'apprend rien au joueur.
  *
  * @param {Array<object>} operations
- * @param {{playerId?:string, label?:string, then?:Function, quiet?:boolean}} [options]
+ * @param {{playerId?:string, then?:Function}} [options]
  */
 export function enqueue(operations, options) {
   if (!Array.isArray(operations) || !operations.length) return { ok: false, reason: "nothing to paint" };
 
-  const label = (options && options.label) || "Mark";
   const playerId = (options && options.playerId) || null;
   const ops = normalize(operations);
-  const quiet = !!(options && options.quiet);
-  for (let i = 0; i < ops.length; i++) {
-    ops[i].label = label;
-    ops[i].playerId = playerId;
-    ops[i].quiet = quiet;
-  }
+  for (let i = 0; i < ops.length; i++) ops[i].playerId = playerId;
   const then = options && typeof options.then === "function" ? options.then : null;
   if (then) ops[ops.length - 1].then = then;
 
@@ -202,10 +195,7 @@ export function enqueue(operations, options) {
       ops: [],
       index: 0,
       loader: chunks.createLoader(),
-      painted: 0,
       stalls: 0,
-      /* Un compteur par marque : chacun reçoit son message à la fin. */
-      counts: [],
     };
   }
   for (let i = 0; i < ops.length; i++) job.ops.push(ops[i]);
@@ -217,29 +207,10 @@ function schedule() {
   afterTicks(step, 1);
 }
 
-function countFor(label, playerId) {
-  for (let i = 0; i < job.counts.length; i++) {
-    const entry = job.counts[i];
-    if (entry.label === label && entry.playerId === playerId) return entry;
-  }
-  const created = { label, playerId, count: 0 };
-  job.counts.push(created);
-  return created;
-}
-
 function finish() {
-  const current = job;
+  /* La marque était annoncée quand le joueur a cliqué : compter les blocs
+   * peints ne lui apprend rien. */
   job = null;
-  if (!current) return;
-  for (let i = 0; i < current.counts.length; i++) {
-    const entry = current.counts[i];
-    if (!entry.playerId || entry.count <= 0) continue;
-    hud.overShop(entry.playerId, [
-      text(entry.label + " painted ", hud.COLOURS.info),
-      text(String(entry.count), hud.COLOURS.stroke),
-      text(" surface block(s) — the relief was not touched.", hud.COLOURS.info),
-    ]);
-  }
 }
 
 /* Le dernier bloc d'une marque est posé : la marque existe. */
@@ -271,9 +242,7 @@ function step() {
         setBlock(op.x, y, op.z, "Air");
       }
       setBlock(op.x, op.y, op.z, op.block);
-      job.painted++;
       painted++;
-      if (!op.quiet) countFor(op.label, op.playerId).count++;
       job.index++;
       done(op);
       continue;
@@ -290,9 +259,7 @@ function step() {
       const result = op.plants ? plantCell(cell[0], cell[1], op.centreY, op.block) : paintCell(cell[0], cell[1], op.centreY, op.block);
       if (result === "retry") op.retry.push(cell);
       else if (result === "painted") {
-        job.painted++;
         painted++;
-        if (!op.quiet) countFor(op.label, op.playerId).count++;
       }
     }
 
@@ -313,15 +280,13 @@ function step() {
   if (painted === 0) {
     job.stalls++;
     if (job.stalls > MAX_STALL_TICKS) {
-      const current = job;
+      const who = {};
+      for (let i = 0; i < job.ops.length; i++) {
+        if (job.ops[i].playerId) who[job.ops[i].playerId] = true;
+      }
       job = null;
-      if (current.counts.length) {
-        for (let i = 0; i < current.counts.length; i++) {
-          if (!current.counts[i].playerId) continue;
-          hud.shopError(current.counts[i].playerId, [
-            text("The world refused to load the chunks of this mark — nothing was painted.", hud.COLOURS.bad),
-          ]);
-        }
+      for (const id in who) {
+        hud.shopError(id, [text("Could not load the chunks here — nothing was painted.", hud.COLOURS.bad)]);
       }
       return;
     }

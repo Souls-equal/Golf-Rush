@@ -54,6 +54,15 @@ export function sayAll(parts) {
   }
 }
 
+/** Le texte d'un message, sans style : c'est ce qu'on envoie au Shop. */
+export function plain(parts) {
+  if (parts === null || parts === undefined) return "";
+  if (typeof parts === "string") return parts;
+  if (Array.isArray(parts)) return parts.map(plain).join("");
+  if (typeof parts === "object") return String(parts.str === undefined ? "" : parts.str);
+  return String(parts);
+}
+
 /** Normalise en tableau de morceaux : un morceau seul est accepté, une
  * chaîne aussi. Sans ça, `info(playerId, text("…"))` affichait
  * « [object Object] » — un objet `{str, style}` n'est pas une chaîne. */

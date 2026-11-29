@@ -29,7 +29,6 @@ import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as identity from "./identity.js";
-import * as rebuild from "./rebuild.js";
 import * as store from "./store.js";
 import * as wind from "./wind.js";
 
@@ -134,7 +133,7 @@ export function stop(playerId) {
   /* Hors partie, pas de clubs : l'inventaire redevient celui du constructeur. */
   clubs.removeAll(playerId);
   hud.clearGroundArrow(playerId);
-  hud.clearDirectionArrow(playerId, hud.NEXT_ARROW_ID);
+  hud.clearDirectionArrow(playerId, hud.HOLE_ARROW_ID);
   return true;
 }
 
@@ -168,9 +167,10 @@ function placeOnHole(session, nowMs) {
   }
 
   session.round.holeStartedMs = nowMs;
-  /* The end-of-course arrow persists on the client until cleared: a player
-   * who starts again must not keep a chevron pointing at the old tee. */
-  hud.clearDirectionArrow(session.playerId, hud.NEXT_ARROW_ID);
+  /* The HUD chevron persists on the client until cleared: a player who starts
+   * another hole must not keep the previous one. It points at the HOLE of the
+   * hole being played — the end of this parkour, never the next one. */
+  hud.clearDirectionArrow(session.playerId, hud.HOLE_ARROW_ID);
   session.restTicks = 0;
   session.cruise = 0;
   session.moving = false;
@@ -192,6 +192,11 @@ function placeOnHole(session, nowMs) {
   } catch (_) {}
 
   spawnBall(session);
+  /* Hors pratique : une flèche vers le trou qu'on joue. C'est la seule chose
+   * que la flèche indique — la fin de CE parcours. */
+  if (!session.tutorial) {
+    hud.directionArrow(session.playerId, hud.HOLE_ARROW_ID, course.holeCentre(hole), "Hole", identity.colourOf(session.playerId), false);
+  }
   if (session.tutorial) {
     hud.tutorialStart(session.playerId);
     return;
@@ -738,24 +743,10 @@ function finish(session) {
   hud.finished(session.playerId, session.round, session.course, sum, best);
   hud.finishAnnounce(name, session.course.name, sum, best, identity.colourOf(session.playerId));
 
-  /* Where to go now that the round is over: the next course in the list (the
-   * same one when there is only one), pointed at by a HUD arrow. Walking back
-   * is the player's job — the game never teleports them after a shot. */
-  const next = store.nextCourseAfter(session.course.id, session.playerId);
-  /* La map suivante vient peut-être d'un autre serveur : son terrain n'existe
-   * pas encore ici. On le refait pendant que le joueur marche vers elle —
-   * sinon la flèche pointerait sur du vide. */
-  if (next && rebuild.missing(next)) rebuild.ensure(next, { playerId: session.playerId });
-  const nextHole = next && next.holes && next.holes[0];
-  const tee = nextHole ? course.teeSpawn(nextHole) : null;
-  if (tee) {
-    let playerPos = null;
-    try {
-      playerPos = api.getPosition(session.playerId);
-    } catch (_) {}
-    const away = playerPos ? distanceXZ(playerPos, tee) : 0;
-    hud.nextDestination(session.playerId, next, tee, away, identity.colourOf(session.playerId));
-  }
+  /* Le parcours est fini, et c'est tout : on ne pousse personne vers le
+   * parcours suivant. La flèche du trou qu'on vient de finir s'en va avec la
+   * dernière balle (voir plus haut). */
+  hud.clearDirectionArrow(session.playerId, hud.HOLE_ARROW_ID);
 }
 
 /* ------------------------------------------------------------------ *

@@ -291,7 +291,7 @@ function ballSpec(show) {
   const spec = {
     image: "White Wool",
     title: "Bring my ball",
-    description: "Bring your ball to your feet. Costs one stroke.",
+    description: "Costs one stroke.",
     buy: "Bring",
     priority: 100,
   };
@@ -340,7 +340,7 @@ function buildPlay() {
   put(PLAY, "play.main", {
     image: "Homing Beacon",
     title: "The main course",
-    description: holes.length + " holes · par " + par + " · start at hole 1 and play to the end.",
+    description: holes.length + " holes · par " + par + ".",
     buy: "Play",
     priority: 2000,
     canBuy: holes.length > 0,
@@ -348,7 +348,7 @@ function buildPlay() {
   put(PLAY, "play.practice", {
     image: "Pine Grass",
     title: "Practice here",
-    description: "A real ball at your feet. Nothing is built, nothing is scored.",
+    description: "Spawn a ball at your feet",
     buy: "Practice",
     priority: 500,
   });
@@ -408,7 +408,7 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.zone": {
       image: "Overgrown Grass Block",
       title: "Generate a zone",
-      description: "You are teleported into a zone of the chosen size: build your course there.",
+      description: "You are teleported into a zone of the chosen size.",
       buy: "Generate",
       priority: 890,
       userInput: numberInput(SIZES, GEN.size),
@@ -434,7 +434,7 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.add": {
       image: "Iron Hammer",
       title: "Add the hole",
-      description: "How many shots to finish this hole?",
+      description: "Shots to finish this hole.",
       buy: "Add",
       priority: 600,
       canBuy: ready,
@@ -443,7 +443,7 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.mode": {
       image: "Iron Spade",
       title: "Path mode",
-      description: "Redraws every hole: line, slalom or whirl, normal or large.",
+      description: "Redraws every hole.",
       buy: "Apply",
       priority: 590,
       canBuy: built,
@@ -460,8 +460,8 @@ function createItems(list, currentId, editing, draft, seed) {
       image: "Book",
       title: live ? "Rename the map" : "Publish the map",
       description: live
-        ? "Renames " + editing.name + " in Play."
-        : "Publishes " + (editing ? editing.name : "the map") + " · the map you last worked on.",
+        ? "Renames " + editing.name + "."
+        : "Publishes " + (editing ? editing.name : "the map") + ".",
       buy: live ? "Rename" : "Publish",
       priority: 580,
       canBuy: built,
@@ -475,7 +475,7 @@ function createItems(list, currentId, editing, draft, seed) {
     "create.remove": {
       image: "Bedrock",
       title: "Delete a map",
-      description: "Pick the map, then press Delete: no undo, its holes are dropped, its blocks stay.",
+      description: "Pick a map, then press Delete.",
       buy: "Delete",
       priority: 400,
       canBuy: !none,
@@ -554,7 +554,7 @@ export function refresh(playerId) {
   putFor(playerId, PLAY, "play.main", {
     image: "Homing Beacon",
     title: "The main course",
-    description: mainHoles.length + " holes · par " + mainPar + " · start at hole 1 and play to the end.",
+    description: mainHoles.length + " holes · par " + mainPar + ".",
     buy: "Play",
     priority: 2000,
     canBuy: mainHoles.length > 0,
@@ -629,7 +629,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     case "play.map": {
       const chosen = courseIdFromOption(input);
       if (!chosen) {
-        hud.overShop(playerId, [text("Pick a map from the list first.", hud.COLOURS.info)]);
+        hud.overShop(playerId, text("Pick a map first.", hud.COLOURS.info));
         break;
       }
       actions.startCourse(playerId, chosen);
@@ -649,7 +649,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       const size = Math.round(Number(input) || 0);
       if (!size) {
-        hud.overShop(playerId, [text("Pick a size in the list, then press Generate.", hud.COLOURS.info)]);
+        hud.overShop(playerId, text("Pick a size.", hud.COLOURS.info));
         break;
       }
       actions.generateZone(playerId, size);
@@ -671,7 +671,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       const shots = Math.round(Number(input) || 0);
       if (!shots) {
-        hud.overShop(playerId, [text("Type how many shots, then press Add.", hud.COLOURS.info)]);
+        hud.overShop(playerId, text("Type the number of shots.", hud.COLOURS.info));
         break;
       }
       actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
@@ -695,7 +695,7 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       if (!ownerOnly(playerId)) break;
       const doomed = courseIdFromOption(input);
       if (!doomed) {
-        hud.overShop(playerId, [text("Pick a map in the list, then press Delete.", hud.COLOURS.info)]);
+        hud.overShop(playerId, text("Pick a map first.", hud.COLOURS.info));
         break;
       }
       actions.deleteCourse(playerId, doomed);

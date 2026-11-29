@@ -13,7 +13,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
-import { GEN } from "../src/config.js";
+import { GEN, MESSAGES } from "../src/config.js";
 import { heightAt, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
@@ -201,12 +201,12 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   assert.match(world.text(), /Map links created/);
 
   world.buy("p1", "create.tee");
-  assert.match(world.text(), /Tee marked \[2, 20, 2\]/);
+  assert.match(world.text(), /Tee marked\./);
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
-  assert.match(world.text(), /Finish marked \[10, 20, 20\]/);
+  assert.match(world.text(), /Finish marked\./);
   world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added to links/);
+  assert.match(world.text(), /Hole 1 added · par \d/);
 
   /* La liste déroulante du bouton Play est à jour à l'ouverture du Shop. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
@@ -280,7 +280,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.doesNotMatch(world.text(), /trees/);
 
   /* Pas de trou : c'est au joueur de décider où la map commence et finit. */
-  assert.match(world.text(), /created with no hole yet/);
+  assert.match(world.text(), /mark the tee, then the hole/);
   const pos = world.api.getPosition("p1");
   const centre = spotForSeed(1);
   assert.equal(Math.floor(pos[0]), centre[0], "the zone is not where its seed says");
@@ -298,7 +298,6 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.api.setPosition("p1", cx + 0.5, south + 1.05, cz - 19.5);
   world.buy("p1", "create.tee");
   world.tick(60);
-  assert.match(world.text(), /Tee painted/);
   assert.equal(world.api.getBlock(cx, south, cz - 20), GEN.blocks.tee, "no Block of Gold under the tee");
   assert.ok(Array.from(world.state.blocks.values()).indexOf(GEN.blocks.grass) >= 0, "no grass apron");
 
@@ -309,9 +308,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.api.setPosition("p1", cx + 0.5, north + 1.05, cz + 20.5);
   world.buy("p1", "create.hole");
   world.tick(120);
-  assert.match(world.text(), /Finish painted/);
-  assert.match(world.text(), /Normal Line parkour from the tee/);
-  assert.match(world.text(), /seed 1/);
+  assert.match(world.text(), /Finish marked\./);
   assert.equal(world.api.getBlock(cx, north, cz + 20), GEN.blocks.finish, "no Finish Block");
   const blocks = Array.from(world.state.blocks.values());
   assert.ok(blocks.indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
@@ -319,7 +316,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
 
   /* C'est SEULEMENT maintenant que la forêt pousse : l'herbe est posée. */
   world.tick(400);
-  assert.match(world.text(), /Forest planted/);
+  assert.match(world.text(), /forest: [1-9]\d* planted/);
   const grown = Array.from(world.state.blocks.values());
   for (const kind of GEN.trees.species) {
     assert.ok(grown.indexOf(kind.log) >= 0, "no " + kind.log + " in the zone");
@@ -351,7 +348,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "create.hole");
   world.tick(200);
-  assert.equal((world.text().match(/Forest planted/g) || []).length, 1, "the forest was planted twice");
+  assert.equal((world.text().match(/forest: [1-9]\d* planted/g) || []).length, 1, "the forest was planted twice");
   assert.equal(world.state.lostWrites, 0, "the second mark wrote into an unloaded chunk");
 
   /* Au milieu, ni le tablier du départ (r6) ni l'anneau du green (r13) ne
@@ -366,7 +363,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
 
   /* Enfin le trou : la map devient jouable. */
   world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added to Procedural Zone 1/);
+  assert.match(world.text(), /Hole 1 added · par \d · Procedural Zone 1/);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "play.map", "Procedural Zone 1");
   world.tick(10);
@@ -412,7 +409,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.buy("p1", "create.hole");
   world.tick(400);
 
-  assert.match(world.text(), /Forest refreshed/);
+  assert.match(world.text(), /forest: \d+ planted, [1-9]\d* cleared/);
   assert.equal(world.state.lostWrites, 0, "the forest wrote into an unloaded chunk");
   /* Le tronc et son houppier ont été débités par la marque. */
   assert.notEqual(world.api.getBlock(victim.x, victim.y + 1, victim.z), victim.log, "a trunk left in the new green");
@@ -490,7 +487,7 @@ test("a building button acts on the map named in its own list", () => {
    * c'est alpha qui est marquée, et le bouton suit. */
   world.buy("p1", "create.tee", "alpha");
   world.tick(30);
-  assert.match(world.text(), /Tee marked .*· alpha · seed/);
+  assert.match(world.text(), /Tee marked\./);
   assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha");
   assert.equal(world.api.getBlock(2, 20, 2), GEN.blocks.tee, "no Block of Gold on alpha");
 
@@ -505,7 +502,7 @@ test("a button values nothing without its input", () => {
   join(world);
 
   world.buy("p1", "create.zone", "");
-  assert.match(world.text(), /Pick a size in the list, then press Generate/);
+  assert.match(world.text(), /Pick a size\./);
   assert.equal(world.state.rectCalls, 0, "a zone was generated without a size");
 
   /* Sans map, les boutons qui en demandent une sont désactivés au lieu de
@@ -520,7 +517,7 @@ test("a button values nothing without its input", () => {
   world.api.setPosition("p1", 5.5, 21, 5.5);
   world.buy("p1", "create.hole");
   world.buy("p1", "create.add", "");
-  assert.match(world.text(), /Type how many shots, then press Add/);
+  assert.match(world.text(), /Type the number of shots\./);
 });
 
 test("a zone and its marks are a pure function of the seed and the two spots", () => {
@@ -552,26 +549,27 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
     world.buy("p1", "create.hole");
     world.tick(300);
 
-    const style = (world.text().match(/(Normal Line) parkour from the tee/) || [])[1];
+    const blocks = Array.from(world.state.blocks.entries()).sort();
     return {
-      style,
-      blocks: JSON.stringify(Array.from(world.state.blocks.entries()).sort()),
+      /* Le chemin tracé relie les deux marques : sans lui, pas de parcours. */
+      path: blocks.filter((entry) => entry[1] === GEN.blocks.path).length,
+      blocks: JSON.stringify(blocks),
       seed: world.shopItem("p1", "create.seed").userInput.initialValue,
     };
   };
 
   const first = build(7, 0.1);
   const second = build(7, 0.9);
-  assert.ok(first.style, "no path was traced");
+  assert.ok(first.path > 200, "no path was traced: " + first.path);
   /* Même seed, mêmes positions : les mêmes blocs, au bloc près — alors que
    * `Math.random` a changé entre les deux mondes. */
   assert.equal(second.blocks, first.blocks, "the same seed must rebuild the same world");
-  assert.equal(second.style, first.style, "the path shape must not depend on luck");
+  assert.equal(second.path, first.path, "the path must not depend on luck");
 
   /* Un autre seed : un autre endroit, un autre relief. */
   const other = build(8, 0.5);
   assert.notEqual(other.blocks, first.blocks, "another seed must give another terrain");
-  assert.notEqual(other.style, undefined);
+  assert.ok(other.path > 200);
 
   /* Le seed reste celui de la map : le bouton propose le suivant, et la map
    * garde le sien. */
@@ -597,9 +595,9 @@ test("the seed button takes digits only, never a draw", () => {
 
   /* Des lettres ne passent pas : c'est un numéro, pas un mot. */
   world.buy("p1", "create.seed", "golf");
-  assert.match(world.text(), /Type a whole number for the seed/);
+  assert.match(world.text(), /Digits only\./);
   world.buy("p1", "create.seed", "");
-  assert.match(world.text(), /Type a whole number for the seed/);
+  assert.match(world.text(), /Digits only\./);
   assert.equal(world.shopItem("p1", "create.seed").userInput.initialValue, "42");
 });
 test("the exported map table carries the seed, so a zone can be replayed", () => {
@@ -640,8 +638,6 @@ test("the ground of a generated zone is complete: missing columns are rebuilt", 
 
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.droppedWrites >= 60, "the test did not lose any rect: " + world.state.droppedWrites);
-  assert.match(world.text(), /ground checked: \d+ columns/);
-  assert.match(world.text(), /blocks replaced/);
 
   /* Chaque colonne de la zone a du sol : pas un trou, pas une case d'air. */
   const plan = planForSeed(1, 48);
@@ -720,7 +716,7 @@ test("export, reload, recompute and undo left the shop for the owner console", (
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
   world.buy("p1", "create.add", "3");
-  assert.match(world.text(), /Hole 1 added to links/);
+  assert.match(world.text(), /Hole 1 added · par \d/);
 
   world.callbacks.playerCommand("p1", "/gr undo");
   assert.match(world.text(), /Hole 1 removed from links/);
@@ -863,13 +859,23 @@ test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.buy("p1", "create.tee");
   world.tick(30);
-  assert.match(world.shopText(), /Tee painted/);
+  assert.match(world.shopText(), /Tee marked\./);
   assert.equal(world.text().length > 0, true);
-  assert.equal(/Tee painted/.test(world.chat()), false, "the button feedback flooded the chat");
+  assert.equal(/Tee marked/.test(world.chat()), false, "the button feedback flooded the chat");
 
-  /* Un clic qui ne peut pas aboutir répond dans le Shop aussi. */
+  /* La ligne du Shop est courte et SOMBRE : le fond du Shop est vert lime, les
+   * couleurs du chat (jaune, bleu clair, vert fluo) s'y perdent. Une seule
+   * teinte par ligne, et le texte se lit sur ce fond. */
+  const okLine = world.state.shopRaw[world.state.shopRaw.length - 1][1];
+  assert.equal(Array.isArray(okLine) ? okLine.length : 1, 1, "the shop line must be one piece");
+  assert.equal((Array.isArray(okLine) ? okLine[0] : okLine).style.color, MESSAGES.shop.ok);
+  assert.ok((Array.isArray(okLine) ? okLine[0] : okLine).str.length <= 60, "the shop line is too long");
+
+  /* Un clic qui ne peut pas aboutir répond dans le Shop aussi, en rouge sombre. */
   world.buy("p1", "create.add", "3");
-  assert.match(world.shopText(), /Stand on the hole and buy Mark the hole first/);
+  assert.match(world.shopText(), /Mark the hole first\./);
+  const badLine = world.state.shopRaw[world.state.shopRaw.length - 1][1];
+  assert.equal((Array.isArray(badLine) ? badLine[0] : badLine).style.color, MESSAGES.shop.bad);
   assert.equal(/Stand on the hole/.test(world.chat()), false, "the refusal flooded the chat");
 
   /* Shop fermé : le message doit bien arriver quelque part, donc dans le
@@ -878,7 +884,7 @@ test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   world.callbacks.onPlayerToggledShopMenu("p1", false);
   world.buy("p1", "create.hole");
   world.tick(60);
-  assert.match(world.chat(), /Finish painted/);
+  assert.match(world.chat(), /Finish marked\./);
 
   /* Une partie qui commence reste dans le chat, même Shop ouvert : c'est la
    * partie, pas un bouton. */

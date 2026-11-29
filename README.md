@@ -79,12 +79,15 @@ et chaque libellé retrouve exactement sa map.
 
 **Le retour d'un bouton s'affiche dans le Shop, pas dans le chat.** Un clic te
 répond là où tu l'as fait — `api.sendOverShopInfo`, la même ligne que le message
-d'achat d'un article, deux secondes puis elle s'efface : `Tee painted 115 surface
-block(s)`, `Published Sunset Links`, `Forest planted · 559 trees`, ou en rouge le
-refus (`Stand on the ground, in a loaded chunk, then mark.`). Le chat reste pour
-la partie — un coup, un trou, un score — et les annonces à tout le monde. Si le
-Shop est fermé quand le message arrive (une génération qui se termine après),
-la ligne repart dans le chat pour ne pas être perdue.
+d'achat d'un article, deux secondes puis elle s'efface. La ligne est **courte et
+d'une seule teinte sombre** (`MESSAGES.shop` : vert foncé, rouge foncé pour un
+refus), parce qu'on lit par-dessus le fond vert lime du Shop : `Tee marked.`,
+`Hole 1 added · par 3 · My course`, `Path redrawn · Large Whirl`, `Published
+Sunset Links`, ou `✖ Mark the hole first.` Rien d'autre — ni décompte de blocs,
+ni couleur par mot. Le chat reste pour la partie — un coup, un trou, un score —
+et les annonces à tout le monde. Si le Shop est fermé quand le message arrive
+(une génération qui se termine après), la ligne repart dans le chat avec les
+couleurs du chat, pour ne pas être perdue.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
@@ -117,7 +120,7 @@ propriétaire, par la console (aucune aide affichée, aucune commande joueur) :
 | **Relâcher** | frappe la balle la plus proche, dans la direction de la caméra, avec le club tenu |
 | Viser vers le haut / le bas | change la hauteur de l'arc (vers le bas = putt à plat) |
 | Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
-| Finir le parcours | une flèche d'écran pointe vers le tee du parcours suivant |
+| Jouer un trou | une flèche d'écran pointe vers le trou à atteindre — la fin de ton parcours, jamais le suivant |
 
 ## Les clubs
 
@@ -207,9 +210,10 @@ sont dans `WIND` (`src/config.js`) : `minSpeed`/`maxSpeed`, `changeMs`,
 partie du jeu (un coup trop long se paie à la course). La flèche au sol reste
 braquée sur la balle et `/gr status` donne la distance.
 
-Quand le parcours est fini, une **flèche d'écran** (`setDirectionArrow`, avec le
-nom du parcours suivant et la distance) pointe vers le départ où aller — celui
-du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
+Pendant un trou, une **flèche d'écran** (`setDirectionArrow`) pointe vers le
+trou qu'on joue : la fin du parcours en cours. Elle ne propose jamais le
+parcours suivant — quand la partie se termine, elle s'en va, et la dernière
+ligne annonce seulement le score.
 
 ---
 
@@ -252,9 +256,9 @@ le vérifie (`tests/gen.test.js`).
 - **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
   génération **relit ses colonnes** — une sur quatre d'abord, puis **toutes** —
   et repose immédiatement toute colonne vide, avec ses huit voisines. Une zone
-  n'est jamais laissée trouée : le chat annonce `ground checked: N columns ·
-  nothing missing` (ou `· M blocks replaced`). `GEN.budget.verifyPerTick`
-  (900) règle le nombre de colonnes relues par tick.
+  n'est jamais laissée trouée, et le joueur reçoit une ligne :
+  `Zone ready · Procedural Zone 1 · mark the tee, then the hole.`
+  `GEN.budget.verifyPerTick` (900) règle le nombre de colonnes relues par tick.
 - **Pas un arbre à ce moment-là** : la forêt se plante après, quand ton herbe
   est posée (voir plus bas).
 - **Le joueur est téléporté au milieu de la zone à la fin**, pas pendant : il
@@ -321,8 +325,9 @@ Trois détails qui comptent :
   debout (par zone), donc une nouvelle marque déplace quelques arbres, jamais
   les 37 000 blocs de la forêt.
 
-Le chat confirme : `Forest planted · 559 trees · 31 spots kept clear`, puis
-`Forest refreshed · 20 cleared from your grass` quand tu bouges une marque.
+Rien n'est annoncé pour les arbres : c'est du décor, et une ligne de plus
+noyait le retour du bouton. Le journal (`api.log`) garde la trace de chaque
+passe (`forest: N planted, M cleared`) pour le diagnostic.
 
 ### Tes maps te suivent
 

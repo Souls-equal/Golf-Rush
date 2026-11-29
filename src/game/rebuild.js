@@ -28,7 +28,7 @@
 
 import { planForSeed } from "../core/gen.js";
 import { afterTicks } from "../utils/scheduler.js";
-import { bold, text } from "../utils/text.js";
+import { text } from "../utils/text.js";
 import * as forest from "./forest.js";
 import * as generator from "./generator.js";
 import * as hud from "./hud.js";
@@ -82,11 +82,7 @@ export function ensure(course, options) {
   }
 
   waiters.push({ course, playerId, done, stalls: 0 });
-  hud.overShop(playerId, [
-    text("Rebuilding ", hud.COLOURS.info),
-    bold(course.name, hud.COLOURS.title),
-    text(" from its seed — the ground comes back, then you play.", hud.COLOURS.info),
-  ]);
+  hud.overShop(playerId, text("Rebuilding " + course.name + "…", hud.COLOURS.info));
   afterTicks(step, 1);
   return { ok: true, rebuilt: true };
 }

@@ -50,15 +50,6 @@ function report(error) {
   } catch (_) {}
 }
 
-/** Une map déjà construite avec ce seed (donc le même terrain), ou null. */
-function sameSeedCourse(seed) {
-  const list = store.allCourses();
-  for (let i = 0; i < list.length; i++) {
-    if (list[i] && Number(list[i].seed) === Number(seed)) return list[i];
-  }
-  return null;
-}
-
 export function isRunning() {
   return !!job;
 }
@@ -104,7 +95,6 @@ export function start(playerId, options) {
     queue: [],
     rects: 0,
     blocks: 0,
-    startedMs: Date.now(),
     /* Un chunk n'est chargé qu'autour d'un joueur : sans ces appels, les
      * `setBlockRect` d'une zone à 60 000 blocs ne feraient RIEN, sans erreur. */
     loader: chunks.createLoader(),
@@ -122,28 +112,11 @@ export function start(playerId, options) {
   zoneCounter++;
 
   const rebuilding = !!job.course;
-  hud.overShop(playerId, [
-    text(rebuilding ? job.label + " · seed " : "Generating a " + size + "×" + size + " zone · seed ", hud.COLOURS.info),
-    text(String(seed), hud.COLOURS.stroke),
-    text(" at ", hud.COLOURS.info),
-    text("[" + spot.join(", ") + "]", hud.COLOURS.stroke),
-    text(
-      rebuilding
-        ? " — the ground is coming back, the round starts when it is done."
-        : " — the ground is being laid, you will be teleported when it is done.",
-      hud.COLOURS.info,
-    ),
-  ]);
-  /* Le même seed = le même terrain : le dire, plutôt que laisser croire à une
-   * nouvelle zone. (Pas pour une reconstruction : c'est la même map.) */
-  const twin = rebuilding ? null : sameSeedCourse(seed);
-  if (twin) {
-    hud.overShop(playerId, [
-      text("Seed " + seed + " is also ", hud.COLOURS.warn),
-      text(twin.name, hud.COLOURS.stroke),
-      text("'s terrain: same spot, same hills (that is what a seed is for).", hud.COLOURS.warn),
-    ]);
-  }
+  /* Une seule ligne : ce qui se passe, et le seed pour s'y retrouver. */
+  hud.overShop(
+    playerId,
+    text(rebuilding ? job.label + "…" : "Generating a " + size + "×" + size + " zone · seed " + seed + "…", hud.COLOURS.info),
+  );
   schedule();
   return { ok: true, plan };
 }
@@ -443,8 +416,6 @@ function finish() {
 
   job = null;
 
-  const seconds = Math.max(0, (Date.now() - current.startedMs) / 1000);
-
   /* La map est enregistrée VIDE : ni départ ni trou. Le joueur les marque.
    * Le seed (et la taille) sont enregistrés avec elle : c'est tout ce qu'il
    * faut pour retrouver ce terrain, et les marques s'en servent comme seed de
@@ -478,34 +449,13 @@ function finish() {
     }
   }
 
-  hud.overShop(current.playerId, [
-    text((current.label ? current.label + " ready" : "Zone ready") + " in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
-    text(" · seed " + current.seed, hud.COLOURS.good),
-    text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
-    text(
-      " · ground checked: " +
-        current.verifyReads +
-        " columns" +
-        (current.verifyRepaired ? " · " + current.verifyRepaired + " blocks replaced" : " · nothing missing"),
-      hud.COLOURS.info,
-    ),
-    text(current.teleport ? " · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]" : "", hud.COLOURS.stroke),
-  ]);
-  /* Une map toute neuve : personne ne sait où est le départ. Une map
-   * reconstruite a déjà ses trous, on n'a rien à lui apprendre. */
-  if (courseRef && !current.course) {
-    hud.overShop(current.playerId, [
-      text("Map ", hud.COLOURS.info),
-      text(courseRef.name, hud.COLOURS.stroke),
-      text(" created with no hole yet · walk to the spot you want to start from, then ", hud.COLOURS.info),
-      text("Create → Mark the tee", hud.COLOURS.stroke),
-      text(" (Block of Gold + grass apron), then ", hud.COLOURS.info),
-      text("Mark the hole", hud.COLOURS.stroke),
-      text(" (Finish Block + green) and ", hud.COLOURS.info),
-      text("Add the hole", hud.COLOURS.stroke),
-      text(".", hud.COLOURS.info),
-    ]);
-  }
+  /* Le strict nécessaire : la map est prête, et pour une map toute neuve,
+   * quoi faire ensuite. Une map reconstruite a déjà ses trous. */
+  const readyName = courseRef ? courseRef.name : current.label || "Zone";
+  hud.overShop(
+    current.playerId,
+    text("Zone ready · " + readyName + (courseRef && !current.course ? " · mark the tee, then the hole." : ""), hud.COLOURS.info),
+  );
 
   /* Le moteur peut refuser des blocs hors de sa hauteur maximale — et la plage
    * de Y demandée monte à 100 000. Mieux vaut un message clair qu'un joueur
