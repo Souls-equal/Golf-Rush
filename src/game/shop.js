@@ -16,6 +16,14 @@
  * pas, elle garde son titre et son icône). Il n'apparaît que si le joueur a
  * vraiment une balle en jeu.
  *
+ * Quatre gestes de maintenance ne sont plus dans le Shop et restent, en
+ * cachette, au propriétaire par la console (`src/game/commands.js`) :
+ *
+ *   /gr dump      exporter la table des maps (à coller dans config.js) ;
+ *   /gr reload    relire maps et réglages depuis la base du lobby ;
+ *   /gr autopar   recalculer les pars depuis les distances réelles ;
+ *   /gr undo      retirer le dernier trou de la map éditée.
+ *
  * Un article de shop est un bouton : `cost` n'est pas renseigné, donc rien
  * n'est débité, et `onPlayerBoughtShopItem` reçoit la clé de l'article. Ses
  * articles qui dépendent du joueur (brouillon en cours, map choisie, vent)
@@ -389,15 +397,6 @@ function createItems(list, currentId, draft, seed) {
       canBuy: ready,
       userInput: { type: "number", placeholderText: "shots", initialValue: "3" },
     },
-    "create.undo": {
-      image: "Wrench",
-      title: "Remove the last hole",
-      description: "Pick the map, then press Remove: its last hole is dropped, its blocks stay.",
-      buy: "Remove",
-      priority: 500,
-      canBuy: !none,
-      userInput: maps,
-    },
     "create.remove": {
       image: "Bedrock",
       title: "Delete a map",
@@ -406,29 +405,6 @@ function createItems(list, currentId, draft, seed) {
       priority: 400,
       canBuy: !none,
       userInput: maps,
-    },
-    "create.autopar": {
-      image: "Stick",
-      title: "Recompute the pars",
-      description: "Pick the map, then press Recompute: every par from the real tee-to-hole distance.",
-      buy: "Recompute",
-      priority: 300,
-      canBuy: !none,
-      userInput: maps,
-    },
-    "create.dump": {
-      image: "Book",
-      title: "Export the map table",
-      description: "Print the maps to paste into src/config.js.",
-      buy: "Print",
-      priority: 200,
-    },
-    "create.reload": {
-      image: "Compass",
-      title: "Reload from the database",
-      description: "Re-read the maps and the tuning saved in this lobby.",
-      buy: "Reload",
-      priority: 100,
     },
   };
 }
@@ -636,10 +612,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       actions.addHole(playerId, Math.min(MAX_SHOTS, Math.max(1, shots)));
       break;
     }
-    case "create.undo":
-      if (!ownerOnly(playerId)) break;
-      if (targetMap(playerId, input)) actions.removeLastHole(playerId);
-      break;
     case "create.remove": {
       if (!ownerOnly(playerId)) break;
       const doomed = courseIdFromOption(input);
@@ -650,20 +622,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       actions.deleteCourse(playerId, doomed);
       break;
     }
-    case "create.autopar":
-      if (!ownerOnly(playerId)) break;
-      if (targetMap(playerId, input)) actions.recomputePars(playerId);
-      break;
-    case "create.dump":
-      if (!ownerOnly(playerId)) break;
-      actions.dumpCourses(playerId);
-      break;
-    case "create.reload":
-      if (!ownerOnly(playerId)) break;
-      actions.reloadStore(playerId);
-      rebuild();
-      break;
-
     default:
       return false;
   }

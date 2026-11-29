@@ -42,7 +42,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) · puis les outils : **Edit a map**, **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) · puis **Edit a map** et **Delete a map** |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
@@ -68,6 +68,16 @@ Les boutons qui dépendent du joueur — partie en cours, map en cours d'éditio
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
 peut pas afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
 qu'en partie ; les boutons de construction n'apparaissent qu'au propriétaire.
+
+**Quatre gestes de maintenance ne sont plus des boutons** : ils restent au
+propriétaire, par la console (aucune aide affichée, aucune commande joueur) :
+
+```
+/gr dump      exporter la table des maps (à coller dans src/config.js)
+/gr reload    relire les maps et les réglages depuis la base du lobby
+/gr autopar   recalculer les pars depuis les distances réelles
+/gr undo      retirer le dernier trou de la map éditée
+```
 
 > Il reste une **console cachée** pour le propriétaire (réparation en jeu,
 > `/gr reload`, `/gr dump`, `/gr status`). Elle n'affiche aucune aide et ne
@@ -276,8 +286,8 @@ Create → Add the hole, 3          ← le nombre de coups se tape
 Pas de bouton « New map » : générer une zone **crée** la map (`gen-1`,
 `gen-2`, …) et y téléporte le joueur.
 
-Répète pour chaque trou, puis `Create → Export the map table` affiche la table
-prête à coller dans [`src/config.js`](src/config.js). Les maps sont aussi
+Répète pour chaque trou, puis `/gr dump` (console du propriétaire) affiche la
+table prête à coller dans [`src/config.js`](src/config.js). Les maps sont aussi
 sauvegardées dans la base du lobby : elles survivent à un redémarrage même sans
 rebuild. Le bouton **Editing …** affiche en permanence la map choisie et l'état
 du brouillon (`Tee ✓ · Hole — · 3 holes`).

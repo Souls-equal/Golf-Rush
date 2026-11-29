@@ -167,6 +167,10 @@ export function handle(playerId, raw) {
       return true;
     }
 
+    case "undo":
+      actions.removeLastHole(playerId);
+      return true;
+
     case "delmap":
       actions.deleteCourse(playerId, argument);
       return true;
