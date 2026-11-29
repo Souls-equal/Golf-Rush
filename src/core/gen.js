@@ -372,13 +372,23 @@ export function discCells(x0, z0, radius, wobble, seed) {
  * remplace TOUT le parcours : chaque trou est retracé, l'ancien effacé.
  */
 export const PATH_MODES = [
+  { id: "narrow-line", label: "Narrow Line", shape: "line", width: "narrow" },
   { id: "normal-line", label: "Normal Line", shape: "line", width: "normal" },
-  { id: "normal-slalom", label: "Normal Slalom", shape: "slalom", width: "normal" },
   { id: "large-line", label: "Large Line", shape: "line", width: "large" },
+  { id: "normal-curve", label: "Normal Curve", shape: "curve", width: "normal" },
+  { id: "large-curve", label: "Large Curve", shape: "curve", width: "large" },
+  { id: "normal-s", label: "Normal S", shape: "s", width: "normal" },
+  { id: "large-s", label: "Large S", shape: "s", width: "large" },
+  { id: "normal-slalom", label: "Normal Slalom", shape: "slalom", width: "normal" },
   { id: "large-slalom", label: "Large Slalom", shape: "slalom", width: "large" },
+  { id: "normal-zigzag", label: "Normal Zigzag", shape: "zigzag", width: "normal" },
+  { id: "large-zigzag", label: "Large Zigzag", shape: "zigzag", width: "large" },
   { id: "normal-whirl", label: "Normal Whirl", shape: "whirl", width: "normal" },
   { id: "large-whirl", label: "Large Whirl", shape: "whirl", width: "large" },
 ];
+
+/** Le mode par défaut d'une map neuve. */
+export const DEFAULT_PATH_MODE = "normal-line";
 
 /** Le mode qui porte cet identifiant, ou null. */
 export function pathMode(id) {
@@ -389,11 +399,19 @@ export function pathMode(id) {
   return null;
 }
 
-/** Une largeur en blocs : « large » double la largeur normale. */
+/**
+ * Une largeur en blocs : « narrow » est un sentier, « large » une autoroute.
+ * Toute autre valeur (ou aucune) donne la largeur normale.
+ */
 export function pathHalfWidthOf(width) {
   const normal = Math.max(1, Math.round(Number(GEN.pads.pathHalfWidth) || 4));
-  if (width !== "large") return normal;
-  return Math.max(normal + 1, Math.round(Number(GEN.pads.pathHalfWidthLarge) || normal * 2));
+  if (width === "narrow") {
+    return Math.max(1, Math.round(Number(GEN.pads.pathHalfWidthNarrow) || Math.max(1, normal - 2)));
+  }
+  if (width === "large") {
+    return Math.max(normal + 1, Math.round(Number(GEN.pads.pathHalfWidthLarge) || normal * 2));
+  }
+  return normal;
 }
 
 /** Le libellé d'un mode (ou d'une ancienne allure, pour les messages). */
@@ -475,9 +493,14 @@ export function pathCells(from, to, options) {
   const style = mode ? mode.shape : pathStyle(seed);
   const spread = hash2D(seed, 11, 99);
   const sign = hash2D(seed, 13, 77) < 0.5 ? -1 : 1;
+  /* L'amplitude de chaque forme : une ligne ne bouge pas, l'arc et le S
+   * s'écartent franchement, le slalom un peu, le zigzag reste serré (ses
+   * virages sont nombreux et courts). */
   let amp = 0;
-  if (style === "curve" || style === "s") amp = (0.12 + spread * 0.22) * usable;
+  if (style === "curve") amp = 0.2 * usable;
+  else if (style === "s") amp = 0.16 * usable;
   else if (style === "slalom") amp = (0.14 + spread * 0.16) * usable;
+  else if (style === "zigzag") amp = 0.14 * usable;
   /* Le tourbillon : un tour complet sur lui-même, comme une boucle de
    * montagnes russes. La boucle est un cercle de rayon `whirlRadius` tangent à
    * l'axe au milieu du trou ; son intérieur (rayon `r - halfWidth`) doit rester
@@ -498,6 +521,13 @@ export function pathCells(from, to, options) {
     else if (style === "s") lateral = sign * amp * Math.sin(2 * Math.PI * t);
     /* Le slalom : trois virages alternés (droite, gauche, droite). */
     else if (style === "slalom") lateral = sign * amp * Math.sin(3 * Math.PI * t);
+    /* Le zigzag : cinq diagonales et des angles francs (une onde triangulaire,
+     * pas une sinusoïde). Décalé d'un quart de période pour partir et arriver
+     * SUR l'axe du trou. */
+    else if (style === "zigzag") {
+      const phase = (t * 5 + 0.25) % 1;
+      lateral = sign * amp * (phase < 0.5 ? phase * 4 - 1 : 3 - phase * 4);
+    }
     else if (style === "whirl") {
       /* Départ et arrivée en ligne droite, boucle d'un tour au milieu : le
        * chemin entre dans la boucle par la tangente, en fait le tour, et en

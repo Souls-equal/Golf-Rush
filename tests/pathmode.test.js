@@ -166,18 +166,29 @@ test("le mode s'applique à tous les trous, et ne part pas d'une map vide", () =
   const wide = pathCellsIn(world);
   assert.ok(wide.size > 400, "two large paths should cover a lot: " + wide.size);
 
-  /* Une map sans trou : pas de bouton, et rien ne se retrace. */
+  /* Le mode se choisit AVANT de construire : sur une map sans trou, il est
+   * retenu sans rien redessiner — et c'est lui qui tracera le prochain trou. */
   world.callbacks.playerCommand("p1", "/gr new empty Empty field");
   world.tick(2);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   const empty = world.shopItem("p1", "create.mode");
   assert.ok(empty, "the item must exist in Create");
-  assert.equal(empty.hidden, true, "no Path mode before a hole exists");
-  assert.equal(empty.canBuy, false);
+  assert.equal(empty.hidden, undefined, "Path mode must be offered before a hole");
+  assert.notEqual(empty.canBuy, false, "Path mode is disabled before a hole");
   const before = world.shopText().length;
-  world.buy("p1", "create.mode", "Large Line");
+  world.buy("p1", "create.mode", "Large Zigzag");
   world.tick(5);
-  assert.doesNotMatch(world.shopText().slice(before), /Path redrawn/);
+  assert.match(world.shopText().slice(before), /Path mode · Large Zigzag/);
+
+  /* Le trou suivant est tracé dans ce mode, du premier coup. */
+  world.api.setPosition("p1", 4.5, 21, 4.5);
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 30.5, 21, 30.5);
+  world.buy("p1", "create.hole");
+  world.tick(200);
+  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((c) => c.name === "Empty field")[0];
+  assert.equal(saved.mode, "large-zigzag", "the mode was not kept for the first hole");
+  assert.equal(saved.holes.length, 1);
 });
 
 test("une zone neuve part en Normal Line", () => {

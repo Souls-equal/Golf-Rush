@@ -116,6 +116,8 @@ export function start(playerId, courseRef, nowMs, options) {
     tutorial: !!(options && options.tutorial),
     /* Manche de validation : elle fixe le par de la map en la jouant. */
     validation: !!(options && options.validation),
+    /* La balle est-elle en vol ? Sert à repérer l'atterrissage (fairway). */
+    airborne: true,
     startedAt: nowMs,
   };
   sessions.set(playerId, session);
@@ -536,6 +538,13 @@ function tickSession(session, nowMs) {
   const ground = course.groundUnder(pos);
   const material = materialOf(ground, TERRAIN);
 
+  /* Posée ou en vol ? `groundUnder` lit 0.4 bloc sous le centre de la balle :
+   * en l'air, c'est de l'air. Le premier tick posé après un vol est un
+   * ATTERRISSAGE — c'est le moment où le fairway prend sa vitesse. */
+  const grounded = !!ground && ground !== "Air" && ground !== "Unloaded";
+  const landed = grounded && session.airborne;
+  session.airborne = !grounded;
+
   /* Piège : eau ou lave sous la balle. */
   if (material && material.hazard) {
     penalise(session, material.hazard);
@@ -562,7 +571,13 @@ function tickSession(session, nowMs) {
   if (speed > Math.max(0.05, Number(config.restSpeed) || 0.6)) {
     session.moving = true;
     session.restTicks = 0;
-    const reaction = reactToTerrain({ vx: velocity[0], vy: velocity[1], vz: velocity[2] }, material, config, session.cruise);
+    const reaction = reactToTerrain(
+      { vx: velocity[0], vy: velocity[1], vz: velocity[2] },
+      material,
+      config,
+      session.cruise,
+      { impact: landed },
+    );
     session.cruise = reaction.cruise;
 
     /* Le vent ne pousse que la balle en l'air, et d'autant plus qu'elle est
@@ -595,6 +610,20 @@ function tickSession(session, nowMs) {
 }
 
 function onRest(session, pos, hole, nowMs) {
+  /* Une balle arrêtée DANS un arbre (feuilles ou tronc) est reposée sur le sol
+   * le plus proche : personne ne peut jouer depuis l'intérieur d'une cime, et
+   * la balle y resterait coincée jusqu'à la fin du trou. */
+  if (course.inTree(pos)) {
+    const spot = course.freeBallSpot(pos);
+    if (spot) {
+      try {
+        api.setVelocity(session.ballId, 0, 0, 0);
+        api.setPosition(session.ballId, spot[0], spot[1], spot[2]);
+      } catch (_) {}
+      pos = spot;
+      hud.info(session.playerId, chatText("Ball dropped out of the tree.", hud.COLOURS.info));
+    }
+  }
   session.lastSafe = [pos[0], pos[1], pos[2]];
   session.cruise = 0;
 

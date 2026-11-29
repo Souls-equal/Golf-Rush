@@ -1055,7 +1055,7 @@ test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   assert.ok((Array.isArray(okLine) ? okLine[0] : okLine).str.length <= 60, "the shop line is too long");
 
   /* Un clic qui ne peut pas aboutir répond dans le Shop aussi, en rouge sombre. */
-  world.buy("p1", "create.mode", "Normal Line");
+  world.buy("p1", "create.publish", "Sunset Links");
   assert.match(world.shopText(), /Add a hole first\./);
   const badLine = world.state.shopRaw[world.state.shopRaw.length - 1][1];
   assert.equal((Array.isArray(badLine) ? badLine[0] : badLine).style.color, MESSAGES.shop.bad);
