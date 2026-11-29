@@ -286,7 +286,7 @@ export function records(playerId) {
     if (!best) continue;
     found = true;
     rows.push([
-      text("  " + list[i].id + " ", hud.COLOURS.stroke),
+      text("  " + list[i].name + " ", hud.COLOURS.stroke),
       text(formatDuration(best.timeMs) + " · " + best.strokes + " strokes", hud.COLOURS.info),
     ]);
   }
@@ -306,8 +306,8 @@ export function listCourses(playerId) {
       return sum + (Number(hole.par) || 0);
     }, 0);
     rows.push([
-      text("  " + item.id, hud.COLOURS.stroke),
-      text("  " + item.name + " · " + item.holes.length + " hole(s) · par " + par, hud.COLOURS.info),
+      text("  " + item.name, hud.COLOURS.stroke),
+      text("  · " + item.holes.length + " hole(s) · par " + par, hud.COLOURS.info),
       text(state.courseId === item.id ? "  ← editing" : "", hud.COLOURS.good),
     ]);
   }
@@ -484,7 +484,7 @@ export function markTee(playerId) {
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
     text(link.length ? " · " + styleName(link[0].style) + " path to the finish" : "", hud.COLOURS.good),
-    text(" · map " + target.id + " · seed " + seed + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
+    text(" · " + target.name + " · seed " + seed + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
   ]);
   return true;
 }
@@ -576,7 +576,7 @@ export function addHole(playerId, parToken) {
   const hole = store.addHole(target, state.tee, state.hole, par);
   say(playerId, [
     text("Hole " + target.holes.length + " added to ", hud.COLOURS.good),
-    bold(target.id, hud.COLOURS.stroke),
+    bold(target.name, hud.COLOURS.stroke),
     text(" · " + target.holes.length + " hole(s) total · " + Math.round(course.holeDistance(hole)) + " blocks", hud.COLOURS.info),
   ]);
   say(playerId, [text("  " + course.pasteHole(hole.tee, hole.hole, hole.par), hud.COLOURS.stroke)]);
@@ -633,7 +633,7 @@ export function publishCourse(playerId, nameToken) {
   hud.info(playerId, [
     text(first ? "Published " : "Renamed to ", hud.COLOURS.good),
     bold(name, hud.COLOURS.title),
-    text(" · " + target.id + " · " + holes + " hole(s) · it is in Play → A player's map.", hud.COLOURS.info),
+    text(" · " + holes + " hole(s) · it is in Play → A player's map.", hud.COLOURS.info),
   ]);
   /* Tout le monde l'apprend : c'est le moment où la map devient publique. */
   hud.published(name, holes, session.playerName(playerId));
@@ -648,7 +648,7 @@ export function removeLastHole(playerId) {
   }
   const index = target.holes.length;
   store.removeHole(target, index - 1);
-  hud.info(playerId, text("Hole " + index + " removed from " + target.id + " · " + target.holes.length + " left.", hud.COLOURS.info));
+  hud.info(playerId, text("Hole " + index + " removed from " + target.name + " · " + target.holes.length + " left.", hud.COLOURS.info));
   return true;
 }
 
@@ -698,7 +698,7 @@ export function recomputePars(playerId) {
       total += par;
     }
     rows.push([
-      text("  " + item.id + " ", hud.COLOURS.stroke),
+      text("  " + item.name + " ", hud.COLOURS.stroke),
       text(item.holes.length + " holes · par " + total + " · " + changed + " changed", hud.COLOURS.info),
     ]);
   }

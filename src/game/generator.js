@@ -467,7 +467,7 @@ function finish() {
   if (courseRef) {
     hud.info(current.playerId, [
       text("Map ", hud.COLOURS.info),
-      text(courseRef.id, hud.COLOURS.stroke),
+      text(courseRef.name, hud.COLOURS.stroke),
       text(" created with no hole yet · walk to the spot you want to start from, then ", hud.COLOURS.info),
       text("Create → Mark the tee", hud.COLOURS.stroke),
       text(" (Block of Gold + grass apron), then ", hud.COLOURS.info),

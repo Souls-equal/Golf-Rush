@@ -58,7 +58,8 @@ La liste des maps est posée sur *tous* les boutons de Create qui agissent sur u
 map (**Mark the tee**, **Mark the hole**, **Delete a map**) : la map affichée est
 celle que le bouton va utiliser (`initialValue`), donc plus de sélection
 invisible à deviner. **Publish the map** n'en a pas besoin : il agit sur la map
-éditée et son texte la nomme (`Publishes gen-2 · the map you last worked on.`).
+éditée et son texte la nomme (`Publishes Sunset Links · the map you last worked
+on.`).
 Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche jamais
 l'action, on choisit **puis** on appuie sur le bouton de l'article
 (`buyButtonText` : *Generate*, *Mark*, *Add*, *Publish*, *Delete*, *Set*). Un
@@ -67,8 +68,14 @@ de laisser tourner en rond.
 
 Il n'y a **pas de bouton « Edit a map »** : la map sur laquelle on agit *devient*
 la map éditée (`shop.targetMap` → `actions.focusCourse`). Marquer un départ sur
-`gen-2` suffit à basculer dessus, et une map dont on ne veut plus se supprime
-pour être refaite.
+**Sunset Links** suffit à basculer dessus, et une map dont on ne veut plus se
+supprime pour être refaite.
+
+**Une map porte un nom, pas un identifiant.** Les listes du Shop et le chat
+n'affichent que le nom (`My course`, puis celui que tu tapes en publiant) :
+`gen-1`, `links` et compagnie restent internes. Deux maps du même nom sont
+numérotées dans la liste (`Sunset Links (2)`) pour qu'on puisse les distinguer,
+et chaque libellé retrouve exactement sa map.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
@@ -250,8 +257,10 @@ le vérifie (`tests/gen.test.js`).
   chunk chargé — sinon l'écriture serait perdue **sans erreur**. Voir
   `src/game/chunks.js`.
 
-La zone sort de terre **sans trou** (`gen-1`, `gen-2`, …) : c'est le joueur qui
-décide où elle commence et où elle finit, en marchant.
+La zone sort de terre **sans trou** : c'est le joueur qui décide où elle
+commence et où elle finit, en marchant. Elle porte un nom provisoire
+(**Procedural Zone 1**, **2**, …) que `Publish the map` remplace par celui que
+le joueur tape.
 
 ### Les arbres
 
@@ -372,8 +381,8 @@ Create → Publish the map,
          « Sunset Links »         ← le nom de la course se tape
 ```
 
-Pas de bouton « New map » : générer une zone **crée** la map (`gen-1`,
-`gen-2`, …) et y téléporte le joueur.
+Pas de bouton « New map » : générer une zone **crée** la map et y téléporte le
+joueur.
 
 **Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
 map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**
