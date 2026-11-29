@@ -202,6 +202,79 @@ export const TERRAIN = {
 };
 
 /* ------------------------------------------------------------------ *
+ * Procedural zones
+ * ------------------------------------------------------------------ *
+ * `/gr random` builds a whole golf zone from a seed, far away from every
+ * hand-built course, so a generated zone can never walk over an existing one.
+ *
+ * The zone is an island in the sky: a thick plate of ground, a fairway strip
+ * winding from the tee to the green, a green of organic shape around the hole,
+ * and rough ground everywhere else. It is built with `setBlockRect` a few
+ * hundred blocks per tick, so the server never freezes for a 128×128 area.
+ *
+ * Palette asked for by the course owner:
+ *   fairway    ground of the fairway
+ *   vegetation one block above the fairway (plants standing on the grass)
+ *   green      ground around the hole
+ *   rough      everything else
+ */
+export const GEN = {
+  /* Random location, far from the hand-built course: X/Z anywhere in
+   * ±100 000, Y between 1 000 and 100 000 — courses can never overlap. */
+  range: {
+    x: [-100000, 100000],
+    y: [1000, 100000],
+    z: [-100000, 100000],
+  },
+  size: 128,
+  minSize: 48,
+  maxSize: 192,
+
+  blocks: {
+    fairway: "Overgrown Pine Grass Block",
+    vegetation: "Pine Grass",
+    green: "Overgrown Jungle Grass Block",
+    rough: "Overgrown Grass Block",
+  },
+
+  /* Surface heights, relative to the random Y. */
+  heights: {
+    hole: 2,
+    tee: 3,
+    roughMin: 1,
+    roughMax: 6,
+    /* Rough next to the fairway is pulled to the fairway height ±1. */
+    shoulder: 8,
+  },
+
+  fairway: {
+    halfWidth: 9,
+    /* How far the strip winds from the straight tee → hole line. */
+    bend: 14,
+    /* No plants within this radius of the tee: the ball starts clean. */
+    teeClear: 5,
+  },
+
+  green: {
+    radius: 9,
+    /* Edge wobble: radius × (0.75 → 1.2) around the hole. */
+    wobble: 0.45,
+  },
+
+  /* Ground layers under the surface (the zone floats, so 2 is enough). */
+  thick: 2,
+
+  /* Building budget. Raise `blocksPerTick` to build faster, lower it if the
+   * server stutters. */
+  budget: {
+    rectsPerTick: 60,
+    blocksPerTick: 900,
+    buffer: 256,
+    maxRectBlocks: 360,
+  },
+};
+
+/* ------------------------------------------------------------------ *
  * Wind
  * ------------------------------------------------------------------ *
  * One wind for the whole world — it is a race, everyone must play the same

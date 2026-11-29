@@ -19,6 +19,7 @@ import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
 import * as clubs from "./clubs.js";
 import * as course from "./course.js";
+import * as generator from "./generator.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
@@ -75,6 +76,7 @@ function showHelp(playerId) {
     [t("/gr pos", c.stroke), t("  my position and the block under me", c.info)],
     [t("/gr tee", c.stroke), t("  mark the tee here", c.info), t("   ·  ", c.info), t("/gr holepos", c.stroke), t("  mark the hole here", c.info)],
     [t("/gr add [par]", c.stroke), t("  add the marked hole", c.info), t("   ·  ", c.info), t("/gr delhole <n>", c.stroke), t("  remove it", c.info)],
+    [t("/gr random [size]", c.stroke), t("  build a procedural zone far away and teleport there (owner)", c.info)],
     [t("/gr autopar", c.stroke), t("  recompute every par from the distances", c.info)],
     [t("/gr dump", c.stroke), t("  the table to paste into src/config.js", c.info)],
     [bold("Tuning", c.title), t("  /gr set <key> <value>", c.stroke), t("  (owner)", c.info), t("   ·  ", c.info), t("/gr settings", c.stroke), t("  current values", c.info)],
@@ -545,6 +547,15 @@ export function handle(playerId, raw) {
       }
       if (scratchFor(playerId).courseId === argument) scratchFor(playerId).courseId = null;
       hud.info(playerId, text("Course \"" + argument + "\" removed.", hud.COLOURS.info));
+      return true;
+    }
+
+    case "random":
+    case "gen":
+    case "generate": {
+      if (!ownerOnly(playerId)) return true;
+      const result = generator.start(playerId, { size: Number(argument) || undefined });
+      if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
       return true;
     }
 

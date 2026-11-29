@@ -18,7 +18,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { firstAirCell, randomBallSpawn } from "../src/game/course.js";
-import { BALL, COURSES } from "../src/config.js";
+import { BALL, COURSES, GEN } from "../src/config.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = path.join(ROOT, "world-code", "worldCode.js");
@@ -55,6 +55,7 @@ function createWorld() {
     particles: [],
     givenItems: [],
     removedItems: [],
+    rectCalls: 0,
     random: 0.5,
     spawnedWith: [],
   };
@@ -142,6 +143,20 @@ function createWorld() {
       if (!found) return null;
       const index = found.items.indexOf(itemName);
       return index < 0 ? null : index;
+    },
+    setBlockRect(p1, p2, blockName) {
+      state.rectCalls++;
+      const x1 = Math.min(p1[0], p2[0]);
+      const x2 = Math.max(p1[0], p2[0]);
+      const y1 = Math.min(p1[1], p2[1]);
+      const y2 = Math.max(p1[1], p2[1]);
+      const z1 = Math.min(p1[2], p2[2]);
+      const z2 = Math.max(p1[2], p2[2]);
+      for (let x = x1; x <= x2; x++) {
+        for (let y = y1; y <= y2; y++) {
+          for (let z = z1; z <= z2; z++) state.blocks.set(key(x, y, z), blockName);
+        }
+      }
     },
     giveItem(playerId, itemName, amount, attributes) {
       const found = state.players.get(playerId);
@@ -757,6 +772,39 @@ test("finishing points a HUD arrow at the next tee, cleared on the next round", 
   const cleared = world.state.directionCleared.length;
   world.callbacks.playerCommand("p1", "/gr leave");
   assert.ok(world.state.directionCleared.length > cleared);
+});
+
+test("a procedural zone is built far away and becomes a playable hole", () => {
+  const world = createWorld();
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+
+  world.callbacks.playerCommand("p1", "/gr random 48");
+  assert.match(world.text(), /Generating a 48×48 zone at/);
+  world.tick(120);
+  assert.match(world.text(), /Zone ready/);
+  assert.ok(world.state.rectCalls > 0, "no rect was placed");
+
+  /* Only the four blocks of the palette, and all four are actually used. */
+  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation, GEN.blocks.green, GEN.blocks.rough]);
+  const placed = [...world.state.blocks.values()];
+  assert.ok(placed.every((block) => palette.has(block)), "unexpected block in the zone: " + [...new Set(placed)].join(","));
+  for (const block of palette) assert.ok(placed.includes(block), "missing block: " + block);
+
+  /* `Math.random = 0.5` → [0, 50500, 0]; the player lands on the generated tee
+   * (size 48: tee at z = -16, surface at y = 50503). */
+  const pos = world.api.getPosition("p1");
+  assert.equal(pos.join(","), "0.5,50504.05,-15.5");
+
+  /* The zone is registered as a course... */
+  world.callbacks.playerCommand("p1", "/gr maps");
+  assert.match(world.text(), /gen-1/);
+
+  /* ...and is playable: stepping on its tee starts a round with a ball. */
+  world.callbacks.onBlockStandStart("p1", 0, 50503, -16, "Overgrown Pine Grass Block");
+  world.tick(5);
+  assert.match(world.text(), /Starting "Procedural Zone 1"/);
+  assert.ok(world.ballOf("p1"), "the generated hole must spawn a ball");
 });
 
 test("the ball spawn point is random, in a circle, and always in air", () => {
