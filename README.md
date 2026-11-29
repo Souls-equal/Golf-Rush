@@ -324,6 +324,27 @@ Trois détails qui comptent :
 Le chat confirme : `Forest planted · 559 trees · 31 spots kept clear`, puis
 `Forest refreshed · 20 cleared from your grass` quand tu bouges une marque.
 
+### Tes maps te suivent
+
+Une map n'est pas ses blocs : c'est un **seed**, une **taille** et des **trous**.
+C'est pour ça qu'elle voyage.
+
+- **À chaque changement** — un trou ajouté, un nom publié, une map supprimée — la
+  map est écrite deux fois : dans la base du lobby (tout le monde la voit tout de
+  suite) et dans **ta base de joueur** (`golfrush.maps.v1`). Cette seconde copie
+  te suit d'un serveur à l'autre.
+- **Quand tu arrives** sur un serveur, tes maps y reviennent : elles sont de
+  nouveau dans **Play** pour tout le monde, avec leurs noms et leurs trous.
+- **Quand quelqu'un les joue**, si le monde n'a pas leur terrain (serveur
+  redémarré, autre serveur), la map se **reconstruit depuis son seed** : le sol,
+  puis l'herbe de chaque trou (tablier, chemin, anneau, green, marques), puis la
+  forêt. Une dizaine de secondes la première fois, et une seule fois par monde —
+  ensuite la partie démarre tout de suite.
+
+Le chat te le dit : `Your maps are back: Sunset Links · everyone can play them`.
+Le terrain revient au bloc près ; les arbres, eux, peuvent différer de quelques
+unités (ceux qui poussent autour de l'herbe), sans importance.
+
 ### Le départ et la fin, marqués en marchant
 
 ```

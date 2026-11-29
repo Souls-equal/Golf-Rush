@@ -19,6 +19,9 @@ import { DEFAULTS, COURSES } from "../config.js";
 const TUNING_KEY = "golfrush.tuning.v1";
 const COURSES_KEY = "golfrush.courses.v1";
 const PB_PREFIX = "golfrush.pb.v1.";
+/* La sauvegarde PERSONNELLE des maps d'un joueur : elle le suit d'un serveur à
+ * l'autre, contrairement à la base du lobby. */
+const PLAYER_MAPS_KEY = "golfrush.maps.v1";
 
 let tuning = Object.assign({}, DEFAULTS);
 let courses = cloneCourses(COURSES);
@@ -325,6 +328,112 @@ export function removeHole(course, index) {
   course.holes.splice(index, 1);
   saveCourses();
   return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * La sauvegarde personnelle des maps
+ * ------------------------------------------------------------------ */
+
+/**
+ * Les maps d'un joueur, dans SA base (`setPlayerDbValue`). Elle ne contient que
+ * des données : id, nom, seed, taille, trous, publiée ou non. Le terrain, lui,
+ * se refait à partir du seed (`src/game/rebuild.js`) — c'est ce qui permet de
+ * rejouer une map sur un serveur où ses blocs n'existent pas.
+ *
+ * @param {string} playerId
+ * @returns {Array<object>} toujours un tableau, même vide
+ */
+export function readOwnMaps(playerId) {
+  if (!playerId) return [];
+  let raw = null;
+  try {
+    raw = api.getPlayerDbValue(playerId, PLAYER_MAPS_KEY);
+  } catch (_) {
+    return [];
+  }
+  if (!raw) return [];
+  try {
+    const parsed = typeof raw === "object" ? raw : JSON.parse(String(raw));
+    return cloneCourses(parsed);
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * Écrit la sauvegarde d'un joueur à partir de l'état du monde : toutes les maps
+ * dont il est l'auteur. Appelé après chaque changement (trou ajouté, map
+ * publiée, map supprimée), donc la sauvegarde ne peut pas mentir.
+ *
+ * @returns {boolean} faux quand on n'a pas pu écrire (pas de base joueur)
+ */
+export function saveOwnMaps(playerId) {
+  const owner = ownerKey(playerId);
+  if (!owner) return false;
+  const mine = [];
+  for (let i = 0; i < courses.length; i++) {
+    if (courses[i].owner === owner) mine.push(courses[i]);
+  }
+  try {
+    api.setPlayerDbValue(playerId, PLAYER_MAPS_KEY, JSON.stringify(mine));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Rend jouables les maps qu'un joueur a créées ailleurs : à son arrivée, sa
+ * sauvegarde personnelle revient dans le monde, donc dans la liste de tout le
+ * monde (les maps publiées) — et son terrain se refera à la première partie.
+ *
+ * Un identifiant déjà pris par la map d'un AUTRE joueur est libéré
+ * (`gen-1` → `gen-1-2`) : deux serveurs peuvent très bien avoir créé chacun
+ * leur `gen-1`.
+ *
+ * @returns {Array<object>} les maps restaurées (telles qu'elles sont dans le monde)
+ */
+export function restoreOwnMaps(playerId) {
+  const owner = ownerKey(playerId);
+  if (!owner) return [];
+  const mine = readOwnMaps(playerId);
+  if (!mine.length) return [];
+
+  const restored = [];
+  let changed = false;
+  for (let i = 0; i < mine.length; i++) {
+    const entry = mine[i];
+    entry.owner = entry.owner || owner;
+    if (entry.owner !== owner) continue;
+    let existing = findCourse(entry.id);
+    if (existing && existing.owner !== owner) {
+      /* L'identifiant est à quelqu'un d'autre : on s'en donne un libre. */
+      let n = 2;
+      let id = entry.id + "-" + n;
+      while (findCourse(id)) {
+        n++;
+        id = entry.id + "-" + n;
+      }
+      entry.id = id;
+      existing = null;
+    }
+    if (existing) {
+      /* La sauvegarde de l'auteur fait foi : c'est lui qui a construit. */
+      existing.name = entry.name;
+      existing.holes = entry.holes;
+      if (entry.seed) existing.seed = entry.seed;
+      if (entry.size) existing.size = entry.size;
+      if (entry.published === false) existing.published = false;
+      else delete existing.published;
+      restored.push(existing);
+    } else {
+      courses.push(entry);
+      restored.push(entry);
+    }
+    changed = true;
+  }
+  if (changed) saveCourses();
+  return restored;
 }
 
 export function saveCourses() {

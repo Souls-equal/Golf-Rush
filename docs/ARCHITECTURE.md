@@ -197,7 +197,10 @@ src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion,
 src/game/wind.js         vent du monde : horloge, panneau de droite, particules
 src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
+src/game/marks.js        les opérations d'un trou (tablier, chemin, green, marques)
 src/game/forest.js       les arbres du fairway, plantés une fois l'herbe posée
+src/game/zones.js        ce qui existe déjà dans ce monde (sol, tabliers)
+src/game/rebuild.js      refaire une map absente du monde, depuis son seed
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
 src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
 src/game/shop.js         le Shop : catégories, boutons, clics
@@ -332,7 +335,64 @@ en compte ~590, dont ~30 s'écartent devant le parcours, pour ~3 s de pose.
 Même seed, même forêt ; le chat annonce `Forest planted · N trees · M spots kept
 clear`, et `Forest refreshed · K cleared from your grass` quand une marque bouge.
 
-## 9 bis 2. Les marques du parcours
+## 9 bis 2. Une map voyage : sauvegarde, retour, reconstruction
+
+Une map n'est pas ses blocs : c'est un **seed**, une **taille**, des **trous**
+(et un nom, un auteur, publiée ou non). C'est pour ça qu'elle peut traverser un
+redémarrage de serveur, ou changer de serveur.
+
+```
+création       zone générée → map « Procedural Zone N », BROUILLON, auteur = dbId
+modification   chaque changement (trou ajouté, publiée, supprimée) écrit DEUX fois :
+                 · la base du lobby   (golfrush.courses.v1)  → tout le monde, tout de suite
+                 · la base du JOUEUR  (golfrush.maps.v1)    → sa sauvegarde personnelle
+arrivée        store.restoreOwnMaps(joueur) ramène ses maps dans le monde
+                 → elles sont de nouveau dans Play pour tout le monde
+première partie rebuild.ensure(map) : le sol, l'herbe des trous, la forêt
+                 → une seule fois par monde (`zones`)
+```
+
+**La sauvegarde personnelle** (`store.readOwnMaps` / `saveOwnMaps`) utilise
+`getPlayerDbValue` / `setPlayerDbValue` : cette base suit le joueur d'un serveur
+à l'autre, contrairement à celle du lobby. Elle ne contient que des données —
+id, nom, seed, taille, trous, drapeau publié — jamais un bloc.
+
+**Le retour** (`store.restoreOwnMaps`) fusionne la sauvegarde dans le monde : la
+copie de l'auteur fait foi pour ses propres maps, et un identifiant déjà pris par
+la map d'un autre joueur est libéré (`gen-1` → `gen-1-2`), parce que deux
+serveurs peuvent très bien avoir créé chacun leur `gen-1`. L'opération réécrit la
+base du lobby : c'est ce qui rend les maps jouables **pour tout le monde** dès
+l'arrivée de leur auteur.
+
+**La reconstruction** (`src/game/rebuild.js`) se déclenche au moment de jouer,
+pas à l'arrivée : faire attendre tout le monde à l'entrée serait absurde.
+
+```
+1. sol      generator.start({seed, size, course, teleport:false})
+            — la map existante est réutilisée, le joueur n'est PAS téléporté
+              au milieu de la zone : la partie l'emmènera à son départ
+2. herbe    paint.enqueue(marks.holeOperations(seed, tee, hole) pour chaque trou)
+            — les mêmes opérations que le joueur avait posées, dans le même ordre
+3. forêt    forest.refresh(plan, {plant:true}) — elle contourne l'herbe fraîche
+4. partie   actions.startCourse rappelé : la manche démarre sur un terrain prêt
+```
+
+`marks.js` existe pour ça : `markTee` / `markHole` en marchant et la
+reconstruction doivent produire **les mêmes blocs**, sinon une map ne serait pas
+la même selon qui la joue. Les deux passent donc par les mêmes fonctions.
+
+Les arbres ne sont pas forcément identiques à ceux de la session d'origine (le
+nombre de places prises par le parcours varie de quelques arbres) : sans
+importance, le terrain, lui, est au bloc près. `zones.js` retient ce qui existe
+déjà dans CE monde — les seeds dont le sol est posé, les maps dont les tabliers
+le sont — donc une map ne se reconstruit qu'une fois : la deuxième partie est
+immédiate.
+
+Une reconstruction se lance aussi **à la fin d'une manche**, pour la map
+suivante : la flèche du HUD pointe sur son premier départ, et il doit exister
+quand le joueur y arrive (`session.finish` → `rebuild.ensure`).
+
+## 9 bis 3. Les marques du parcours
 
 C'est le joueur qui décide où la map commence et où elle finit, et ces marques
 **ne touchent pas au relief** : on lit le bloc de surface de chaque colonne et
@@ -565,6 +625,11 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
+- `tests/maps.test.js` (3 cas) : une map créée est sauvegardée dans la base de
+  son auteur et disparaît quand il la supprime ; à l'arrivée dans un autre
+  monde, ses maps reviennent et sont jouables par les autres ; jouer une map que
+  le monde ne contient pas déclenche la reconstruction (le bloc d'or est là, la
+  manche démarre), et la deuxième partie ne reconstruit rien.
 - `tests/shop.test.js` (18 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et

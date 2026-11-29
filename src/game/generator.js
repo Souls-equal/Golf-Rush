@@ -34,6 +34,7 @@ import * as chunks from "./chunks.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as store from "./store.js";
+import * as zones from "./zones.js";
 
 /* Une génération en cours, ou null. */
 let job = null;
@@ -64,9 +65,14 @@ export function isRunning() {
 
 /**
  * Démarre une génération.
+ *
  * @param {string} playerId le joueur qui la lance (téléporté à la fin)
- * @param {{size?:number, seed?:number}} [options] le seed est obligatoire pour
- *   retrouver un terrain : c'est lui, et lui seul, qui décide de tout
+ * @param {{size?:number, seed?:number, course?:object, teleport?:boolean,
+ *   label?:string, onCourse?:Function}} [options] le seed est obligatoire pour
+ *   retrouver un terrain : c'est lui, et lui seul, qui décide de tout.
+ *   `course` = la map à réutiliser (reconstruction, voir `rebuild.js`) ;
+ *   `teleport:false` = ne pas déplacer le joueur (c'est la partie qui le fera) ;
+ *   `label` = le début du message (« Rebuilding Sunset Links »).
  * @returns {{ok:boolean, reason?:string, plan?:object}}
  */
 export function start(playerId, options) {
@@ -87,6 +93,11 @@ export function start(playerId, options) {
     /* Appelé quand la map existe : `actions.generateZone` s'en sert pour
      * sélectionner la nouvelle zone dans le brouillon du joueur. */
     onCourse: options && typeof options.onCourse === "function" ? options.onCourse : null,
+    /* Une reconstruction réutilise la map existante : surtout pas de nouvelle
+     * map « Procedural Zone 7 » pour un terrain qu'on refait. */
+    course: (options && options.course) || null,
+    teleport: !(options && options.teleport === false),
+    label: (options && options.label) || "",
     seed,
     plan,
     stream: createStream(plan),
@@ -110,20 +121,26 @@ export function start(playerId, options) {
   };
   zoneCounter++;
 
+  const rebuilding = !!job.course;
   hud.overShop(playerId, [
-    text("Generating a " + size + "×" + size + " zone · seed ", hud.COLOURS.info),
+    text(rebuilding ? job.label + " · seed " : "Generating a " + size + "×" + size + " zone · seed ", hud.COLOURS.info),
     text(String(seed), hud.COLOURS.stroke),
     text(" at ", hud.COLOURS.info),
     text("[" + spot.join(", ") + "]", hud.COLOURS.stroke),
-    text(" — the ground is being laid, you will be teleported when it is done.", hud.COLOURS.info),
+    text(
+      rebuilding
+        ? " — the ground is coming back, the round starts when it is done."
+        : " — the ground is being laid, you will be teleported when it is done.",
+      hud.COLOURS.info,
+    ),
   ]);
   /* Le même seed = le même terrain : le dire, plutôt que laisser croire à une
-   * nouvelle zone. */
-  const twin = sameSeedCourse(seed);
+   * nouvelle zone. (Pas pour une reconstruction : c'est la même map.) */
+  const twin = rebuilding ? null : sameSeedCourse(seed);
   if (twin) {
     hud.overShop(playerId, [
       text("Seed " + seed + " is also ", hud.COLOURS.warn),
-      text(twin.id, hud.COLOURS.stroke),
+      text(twin.name, hud.COLOURS.stroke),
       text("'s terrain: same spot, same hills (that is what a seed is for).", hud.COLOURS.warn),
     ]);
   }
@@ -441,8 +458,14 @@ function finish() {
     owner: store.ownerKey(current.playerId),
     published: false,
   };
-  let courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter, meta);
-  if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter, meta);
+  let courseRef = current.course || null;
+  if (!courseRef) {
+    courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter, meta);
+    if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter, meta);
+  }
+  /* Le sol de ce seed existe maintenant dans ce monde : une autre map du même
+   * seed n'aura pas à le refaire (voir `src/game/zones.js`). */
+  zones.markGround(current.seed);
   if (courseRef && current.onCourse) {
     try {
       current.onCourse(courseRef);
@@ -452,7 +475,7 @@ function finish() {
   }
 
   hud.overShop(current.playerId, [
-    text("Zone ready in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
+    text((current.label ? current.label + " ready" : "Zone ready") + " in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
     text(" · seed " + current.seed, hud.COLOURS.good),
     text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
     text(
@@ -462,9 +485,11 @@ function finish() {
         (current.verifyRepaired ? " · " + current.verifyRepaired + " blocks replaced" : " · nothing missing"),
       hud.COLOURS.info,
     ),
-    text(" · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]", hud.COLOURS.stroke),
+    text(current.teleport ? " · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]" : "", hud.COLOURS.stroke),
   ]);
-  if (courseRef) {
+  /* Une map toute neuve : personne ne sait où est le départ. Une map
+   * reconstruite a déjà ses trous, on n'a rien à lui apprendre. */
+  if (courseRef && !current.course) {
     hud.overShop(current.playerId, [
       text("Map ", hud.COLOURS.info),
       text(courseRef.name, hud.COLOURS.stroke),
@@ -494,6 +519,7 @@ function finish() {
 
   /* Téléporter seulement maintenant : pendant la construction, il n'y a pas de
    * sol, et un joueur à y = 60 000 n'a pas de raison de tomber dans le vide. */
+  if (!current.teleport) return;
   let stillThere = true;
   try {
     if (typeof api.playerIsInGame === "function") stillThere = api.playerIsInGame(current.playerId);
