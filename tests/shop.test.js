@@ -850,3 +850,40 @@ test("une map s'appelle par le nom que le joueur a choisi, jamais par son identi
   world.tick(30);
   assert.equal(world.api.getBlock(5, 20, 5), GEN.blocks.tee, "the numbered label did not reach its own map");
 });
+
+test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+
+  /* Shop ouvert : le retour des boutons passe par `api.sendOverShopInfo`, il ne
+   * touche pas au chat. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.tee");
+  world.tick(30);
+  assert.match(world.shopText(), /Tee painted/);
+  assert.equal(world.text().length > 0, true);
+  assert.equal(/Tee painted/.test(world.chat()), false, "the button feedback flooded the chat");
+
+  /* Un clic qui ne peut pas aboutir répond dans le Shop aussi. */
+  world.buy("p1", "create.add", "3");
+  assert.match(world.shopText(), /Stand on the hole and buy Mark the hole first/);
+  assert.equal(/Stand on the hole/.test(world.chat()), false, "the refusal flooded the chat");
+
+  /* Shop fermé : le message doit bien arriver quelque part, donc dans le
+   * chat. */
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.callbacks.onPlayerToggledShopMenu("p1", false);
+  world.buy("p1", "create.hole");
+  world.tick(60);
+  assert.match(world.chat(), /Finish painted/);
+
+  /* Une partie qui commence reste dans le chat, même Shop ouvert : c'est la
+   * partie, pas un bouton. */
+  world.buy("p1", "create.add", "3");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "play.map", "My course");
+  world.tick(10);
+  assert.match(world.chat(), /Hole 1\/1/);
+});

@@ -50,6 +50,9 @@ export function createWorld() {
     removedItems: [],
     rectCalls: 0,
     random: 0.5,
+    /* Le Shop a sa propre ligne de message (`api.sendOverShopInfo`) : le
+     * retour d'un bouton n'a rien à faire dans le chat. */
+    shopInfo: [],
     /* Shop : articles globaux, articles par joueur, catégories. */
     shop: new Map(),
     playerShop: new Map(),
@@ -299,6 +302,9 @@ export function createWorld() {
     sendFlyingMiddleMessage(playerId, parts) {
       state.messages.push(flatten(parts));
     },
+    sendOverShopInfo(playerId, info) {
+      state.shopInfo.push([playerId, flatten(info)]);
+    },
     playSound(playerId, name) {
       state.sounds.push(name);
     },
@@ -394,8 +400,16 @@ export function createWorld() {
       sandbox.onPlayerBoughtShopItem(playerId, categoryKey, itemKey, found, input);
       return found;
     },
-    text() {
+    /* Le chat seul, et le Shop seul : c'est ainsi qu'on vérifie qu'un retour de
+     * bouton ne noie pas le chat. `text()` montre les deux. */
+    chat() {
       return state.messages.join("\n");
+    },
+    shopText() {
+      return state.shopInfo.map((entry) => entry[1]).join("\n");
+    },
+    text() {
+      return state.messages.concat(state.shopInfo.map((entry) => entry[1])).join("\n");
     },
     ballOf(playerId) {
       for (const [id, mob] of state.mobs) {

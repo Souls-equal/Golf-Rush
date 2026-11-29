@@ -110,7 +110,7 @@ export function start(playerId, options) {
   };
   zoneCounter++;
 
-  hud.info(playerId, [
+  hud.overShop(playerId, [
     text("Generating a " + size + "×" + size + " zone · seed ", hud.COLOURS.info),
     text(String(seed), hud.COLOURS.stroke),
     text(" at ", hud.COLOURS.info),
@@ -121,7 +121,7 @@ export function start(playerId, options) {
    * nouvelle zone. */
   const twin = sameSeedCourse(seed);
   if (twin) {
-    hud.info(playerId, [
+    hud.overShop(playerId, [
       text("Seed " + seed + " is also ", hud.COLOURS.warn),
       text(twin.id, hud.COLOURS.stroke),
       text("'s terrain: same spot, same hills (that is what a seed is for).", hud.COLOURS.warn),
@@ -295,7 +295,7 @@ function abort(message) {
   const current = job;
   job = null;
   if (!current) return;
-  hud.plainError(current.playerId, [text(message, hud.COLOURS.bad)]);
+  hud.shopError(current.playerId, [text(message, hud.COLOURS.bad)]);
 }
 
 /** Pose un rectangle : `setBlockRect` si disponible, sinon case par case. */
@@ -451,7 +451,7 @@ function finish() {
     }
   }
 
-  hud.info(current.playerId, [
+  hud.overShop(current.playerId, [
     text("Zone ready in " + seconds.toFixed(1) + " s", hud.COLOURS.good),
     text(" · seed " + current.seed, hud.COLOURS.good),
     text(" · " + current.rects + " rects · " + current.blocks + " blocks", hud.COLOURS.info),
@@ -465,7 +465,7 @@ function finish() {
     text(" · you are at [" + [spawnX, spawnY + 1, spawnZ].join(", ") + "]", hud.COLOURS.stroke),
   ]);
   if (courseRef) {
-    hud.info(current.playerId, [
+    hud.overShop(current.playerId, [
       text("Map ", hud.COLOURS.info),
       text(courseRef.name, hud.COLOURS.stroke),
       text(" created with no hole yet · walk to the spot you want to start from, then ", hud.COLOURS.info),
@@ -483,7 +483,7 @@ function finish() {
    * qui tombe dans le vide. */
   const surfaceName = course.blockName(spawnX, spawnY, spawnZ);
   if (surfaceName === "Air" || surfaceName === null) {
-    hud.plainError(current.playerId, [
+    hud.shopError(current.playerId, [
       text(
         "The zone could not be built at y = " + spawnY + " (world height limit?). Nothing was saved, nobody was moved.",
         hud.COLOURS.bad,

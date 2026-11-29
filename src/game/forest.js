@@ -239,7 +239,7 @@ function finish() {
     if (current.added) parts.push(text(" · " + current.added + " trees", hud.COLOURS.info));
     if (current.cleared) parts.push(text(" · " + current.cleared + " cleared from your grass", hud.COLOURS.info));
     if (current.plant) parts.push(text(" · " + current.keptClear + " spots kept clear", hud.COLOURS.info));
-    hud.info(current.playerId, parts);
+    hud.overShop(current.playerId, parts);
   }
   if (pending) {
     const next = pending;
@@ -252,7 +252,7 @@ function giveUp() {
   const current = job;
   job = null;
   if (current && current.playerId) {
-    hud.plainError(current.playerId, [
+    hud.shopError(current.playerId, [
       text("The world refused to load the chunks of this zone — the forest was left as it is.", hud.COLOURS.bad),
     ]);
   }
