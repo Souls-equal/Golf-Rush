@@ -165,6 +165,10 @@ export const DEFAULTS = {
   /* Blocks a full-power, mid-loft shot is expected to carry. Used to
    * estimate par (`Create → Recompute the pars`) and to report distances. */
   shotEstimate: 90,
+  /* "Bring my ball" (a stroke of penalty) refuses to put the ball closer than
+   * this to the hole, in blocks: without it, walking to the flag and pressing
+   * the button is a free teleport next to the hole. */
+  bringMinHoleDistance: 2,
   /* Stop players from breaking/placing blocks and dropping items. */
   protectBlocks: true,
 };
