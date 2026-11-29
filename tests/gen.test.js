@@ -1,10 +1,10 @@
-/* La zone procédurale, sans monde Bloxd : forme, palette, rectangles. */
+/* La zone procédurale, sans monde Bloxd : collines, palette, disques. */
 
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import { GEN } from "../src/config.js";
-import { cellAt, createPlan, createStream, fractalNoise, hash2D, inGreen, rowRects } from "../src/core/gen.js";
+import { cellAt, createPlan, createStream, discCells, fractalNoise, hash2D, heightAt, organicRadius, reliefAt, rowRects } from "../src/core/gen.js";
 
 const PLAN = createPlan({ seed: 12345, centre: [1000, 4000, -2000], size: 48 });
 
@@ -13,10 +13,9 @@ test("le même seed donne exactement la même zone", () => {
   const other = createPlan({ seed: 54321, centre: [1000, 4000, -2000], size: 48 });
 
   const row = PLAN.minZ + 10;
-  assert.deepEqual(rowRects(PLAN, row), rowRects(same, row));
-  assert.notDeepEqual(rowRects(PLAN, row), rowRects(other, row));
+  assert.deepEqual(rowRects(PLAN, row).map((r) => r.p1.join(",") + r.block), rowRects(same, row).map((r) => r.p1.join(",") + r.block));
+  assert.notDeepEqual(rowRects(PLAN, row).map((r) => r.p1.join(",") + r.block), rowRects(other, row).map((r) => r.p1.join(",") + r.block));
 
-  /* Le bruit est dans [0, 1) et déterministe. */
   for (let i = 0; i < 20; i++) {
     const value = fractalNoise(i * 7.3, i * -3.1, 12345);
     assert.ok(value >= 0 && value < 1, "bruit hors bornes: " + value);
@@ -26,121 +25,113 @@ test("le même seed donne exactement la même zone", () => {
   assert.notEqual(hash2D(3, 4, 1), hash2D(4, 3, 1));
 });
 
-test("la palette est exactement celle demandée", () => {
-  const allowed = new Set([GEN.blocks.fairway, GEN.blocks.vegetation, GEN.blocks.green, GEN.blocks.rough]);
-  const seen = new Set();
+test("toute la zone est du fairway, végétation comprise", () => {
+  const reliefs = new Set();
   for (let z = PLAN.minZ; z <= PLAN.maxZ; z++) {
     for (let x = PLAN.minX; x <= PLAN.maxX; x++) {
       const cell = cellAt(PLAN, x, z);
-      seen.add(cell.block);
-      assert.ok(allowed.has(cell.block), "bloc inattendu: " + cell.block);
-      /* La végétation ne pousse que sur le fairway. */
-      if (cell.vegetation) assert.equal(cell.kind, "fairway");
-    }
-  }
-  assert.ok(seen.has(GEN.blocks.fairway));
-  assert.ok(seen.has(GEN.blocks.green));
-  assert.ok(seen.has(GEN.blocks.rough));
-});
-
-test("le green est plat, autour du trou, de forme organique", () => {
-  const hole = cellAt(PLAN, PLAN.hole.x, PLAN.hole.z);
-  assert.equal(hole.kind, "green");
-  assert.equal(hole.block, GEN.blocks.green);
-  assert.equal(hole.y, PLAN.hole.y);
-
-  /* Toute la couronne proche du trou est au même niveau : on putte à plat. */
-  for (let dz = -4; dz <= 4; dz++) {
-    for (let dx = -4; dx <= 4; dx++) {
-      const cell = cellAt(PLAN, PLAN.hole.x + dx, PLAN.hole.z + dz);
-      assert.equal(cell.y, PLAN.hole.y, "le green doit être plat en [" + dx + "," + dz + "]");
-    }
-  }
-
-  /* Le contour n'est pas un cercle : le rayon varie avec l'angle. */
-  const radii = [];
-  for (let i = 0; i < 16; i++) {
-    const angle = (i / 16) * Math.PI * 2;
-    let radius = 0;
-    for (let r = 1; r < GEN.green.radius * 2; r++) {
-      if (inGreen(PLAN, PLAN.hole.x + Math.cos(angle) * r, PLAN.hole.z + Math.sin(angle) * r)) radius = r;
-    }
-    radii.push(radius);
-  }
-  assert.ok(Math.max(...radii) - Math.min(...radii) >= 1, "le green doit être organique: " + radii.join(","));
-});
-
-test("le fairway va du départ au trou et porte sa végétation", () => {
-  const tee = cellAt(PLAN, PLAN.tee.x, PLAN.tee.z);
-  assert.equal(tee.kind, "fairway");
-  assert.equal(tee.block, GEN.blocks.fairway);
-  assert.equal(tee.vegetation, false, "pas de plante sur le départ");
-
-  /* Le long de l'axe, on reste sur le fairway, et une plante le surplombe. */
-  const from = PLAN.centre[2] + PLAN.teeRel.z;
-  const to = PLAN.centre[2] + PLAN.holeRel.z;
-  let withPlants = 0;
-  for (let i = 1; i < 10; i++) {
-    const t = i / 10;
-    const z = Math.round(from + (to - from) * t);
-    const axis = Math.round(PLAN.centre[0] + PLAN.holeRel.x * t + Math.sin(t * Math.PI * 2) * GEN.fairway.bend);
-    const cell = cellAt(PLAN, axis, z);
-    if (cell.kind === "fairway") {
       assert.equal(cell.block, GEN.blocks.fairway);
-      if (cell.vegetation) withPlants++;
+      assert.equal(cell.kind, "fairway");
+      assert.equal(cell.vegetation, true);
+      assert.equal(cell.y, heightAt(PLAN, x, z));
+      reliefs.add(cell.y - PLAN.baseY);
     }
   }
-  assert.ok(withPlants > 0, "le fairway doit porter de la végétation");
+  /* Il y a bien du relief, et il reste dans les bornes demandées. */
+  assert.ok(reliefs.size > 2, "collines plates");
+  for (const relief of reliefs) {
+    assert.ok(relief >= 0 && relief <= GEN.hills.amplitude, "relief hors bornes: " + relief);
+  }
+});
+
+test("les collines sont douces : jamais plus d'un bloc entre deux cases", () => {
+  for (let z = PLAN.minZ; z <= PLAN.maxZ; z++) {
+    for (let x = PLAN.minX; x < PLAN.maxX; x++) {
+      const step = Math.abs(reliefAt(PLAN, x + 1, z) - reliefAt(PLAN, x, z));
+      assert.ok(step <= 1, "falaise en " + x + "," + z + ": " + step);
+    }
+  }
+  for (let x = PLAN.minX; x <= PLAN.maxX; x++) {
+    for (let z = PLAN.minZ; z < PLAN.maxZ; z++) {
+      const step = Math.abs(reliefAt(PLAN, x, z + 1) - reliefAt(PLAN, x, z));
+      assert.ok(step <= 1, "falaise en " + x + "," + z + ": " + step);
+    }
+  }
 });
 
 test("les rectangles couvrent la ligne, avec l'épaisseur et la végétation", () => {
-  const z = PLAN.minZ + 5;
+  const z = PLAN.minZ + 7;
   const rects = rowRects(PLAN, z);
-  assert.ok(rects.length > 0);
+  const thick = Math.max(1, Math.round(GEN.thick));
 
-  let groundCost = 0;
-  let plants = 0;
-  let expectedPlants = 0;
-  for (let x = PLAN.minX; x <= PLAN.maxX; x++) {
-    if (cellAt(PLAN, x, z).vegetation) expectedPlants++;
-  }
+  const ground = new Map();
+  const plants = new Map();
   for (const rect of rects) {
-    const blocks = (rect.p2[0] - rect.p1[0] + 1) * (rect.p2[1] - rect.p1[1] + 1) * (rect.p2[2] - rect.p1[2] + 1);
-    assert.equal(blocks, rect.cost, "le coût doit être le nombre de blocs");
-    assert.ok(rect.cost <= GEN.budget.maxRectBlocks, "rectangle trop gros: " + rect.cost);
-    if (rect.block === GEN.blocks.vegetation) plants += rect.cost;
-    else groundCost += rect.cost;
+    assert.equal(rect.p1[2], z);
+    assert.equal(rect.p2[2], z);
+    assert.ok(rect.cost <= GEN.budget.maxRectBlocks, "rect trop gros: " + rect.cost);
+    const length = rect.p2[0] - rect.p1[0] + 1;
+    assert.equal(rect.cost, rect.block === GEN.blocks.vegetation ? length : length * thick);
+    const target = rect.block === GEN.blocks.vegetation ? plants : ground;
+    for (let x = rect.p1[0]; x <= rect.p2[0]; x++) target.set(x, rect);
   }
-  const cells = PLAN.maxX - PLAN.minX + 1;
-  assert.equal(groundCost, cells * GEN.thick, "le sol doit couvrir chaque case sur toute l'épaisseur");
-  assert.equal(plants, expectedPlants);
+
+  for (let x = PLAN.minX; x <= PLAN.maxX; x++) {
+    const cell = cellAt(PLAN, x, z);
+    const rect = ground.get(x);
+    assert.ok(rect, "case non couverte: " + x);
+    assert.equal(rect.block, GEN.blocks.fairway);
+    assert.equal(rect.p2[1], cell.y, "surface au mauvais Y");
+    assert.equal(rect.p1[1], cell.y - thick + 1, "épaisseur fausse");
+    const plant = plants.get(x);
+    assert.ok(plant, "végétation manquante: " + x);
+    assert.equal(plant.p1[1], cell.y + 1);
+    assert.equal(plant.block, GEN.blocks.vegetation);
+  }
 });
 
 test("le flux livre toutes les lignes, une seule fois", () => {
-  const small = createPlan({ seed: 7, centre: [0, 1000, 0], size: GEN.minSize });
-  const stream = createStream(small);
-  let rects = 0;
-  let cost = 0;
-  for (let guard = 0; guard < 200000; guard++) {
-    const rect = stream.next();
-    if (!rect) break;
-    rects++;
-    cost += rect.cost;
-    /* Chaque rect est dans la zone. */
-    assert.ok(rect.p1[0] >= small.minX && rect.p2[0] <= small.maxX);
-    assert.ok(rect.p1[2] >= small.minZ && rect.p2[2] <= small.maxZ);
+  const stream = createStream(PLAN);
+  const rows = new Map();
+  let count = 0;
+  for (let rect = stream.next(); rect; rect = stream.next()) {
+    count++;
+    const z = rect.p1[2];
+    rows.set(z, (rows.get(z) || 0) + 1);
   }
-  assert.equal(stream.done, true);
+  assert.equal(rows.size, PLAN.maxZ - PLAN.minZ + 1);
+  assert.ok(count > rows.size, "une seule ligne par rect ?");
+  let total = 0;
+  for (const value of rows.values()) total += value;
+  assert.equal(total, count);
   assert.equal(stream.next(), null);
-  assert.ok(rects > 0 && cost > 0);
+});
 
-  /* Coût total = sol (cases × épaisseur) + une plante par case du fairway. */
-  const cells = (small.maxX - small.minX + 1) * (small.maxZ - small.minZ + 1);
-  let plants = 0;
-  for (let z = small.minZ; z <= small.maxZ; z++) {
-    for (let x = small.minX; x <= small.maxX; x++) {
-      if (cellAt(small, x, z).vegetation) plants++;
-    }
+test("un disque organique reste dans ses bornes et n'est pas un cercle", () => {
+  const plain = discCells(0, 0, 6, 0, 1);
+  const wobbly = discCells(0, 0, 6, 0.3, 1);
+
+  /* Une case par colonne, et le centre toujours dedans. */
+  const keys = new Set(wobbly.map((cell) => cell.join(",")));
+  assert.equal(keys.size, wobbly.length);
+  assert.ok(keys.has("0,0"));
+
+  const expected = Math.PI * 36;
+  assert.ok(wobbly.length > expected * 0.6 && wobbly.length < expected * 1.4, "disque de travers: " + wobbly.length);
+
+  /* Le rayon dépend de l'angle : ce n'est pas un cercle parfait. */
+  const radii = new Set();
+  for (let i = 0; i < 16; i++) radii.add(organicRadius(6, (i * Math.PI) / 8, 0.3, 1).toFixed(3));
+  assert.ok(radii.size > 4, "rayon constant");
+
+  /* Et il est déterministe. */
+  assert.equal(discCells(0, 0, 6, 0.3, 1).length, wobbly.length);
+
+  /* Plus le rayon est grand, plus il y a de cases. */
+  assert.ok(discCells(0, 0, 13, 0.25, 2).length > wobbly.length * 3);
+  assert.ok(plain.length > 90);
+  for (const cell of wobbly) {
+    const distance = Math.sqrt(cell[0] * cell[0] + cell[1] * cell[1]);
+    assert.ok(distance <= 6 * 1.3 + 1, "case hors du disque: " + cell.join(","));
   }
-  assert.equal(cost, cells * GEN.thick + plants);
 });

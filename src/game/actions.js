@@ -14,6 +14,7 @@
  * français comme le reste du projet.
  */
 
+import { GEN } from "../config.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
@@ -21,6 +22,7 @@ import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as generator from "./generator.js";
 import * as hud from "./hud.js";
+import * as paint from "./paint.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
 import * as tutorial from "./tutorial.js";
@@ -47,12 +49,24 @@ export function forgetPlayer(playerId) {
  * Choix du parcours
  * ------------------------------------------------------------------ */
 
-/** Le parcours en cours d'édition, ou le premier de la liste. */
+/** Les maps qu'on peut éditer : toutes sauf le parcours principal, qui vient
+ * de `src/config.js` et ne se marque qu'à la main. */
+export function editableCourses() {
+  return store.allCourses().filter(function (entry) {
+    return entry && entry.id !== "main";
+  });
+}
+
+/**
+ * Le parcours en cours d'édition. On ne retombe JAMAIS sur le parcours
+ * principal : marquer un départ y peindrait un bloc d'or et un tablier sur un
+ * trou construit exprès.
+ */
 export function editingCourse(playerId) {
   const state = draftOf(playerId);
   const selected = state.courseId ? store.findCourse(state.courseId) : null;
   if (selected) return selected;
-  const list = store.allCourses();
+  const list = editableCourses();
   if (!list.length) return null;
   state.courseId = list[0].id;
   return list[0];
@@ -258,33 +272,94 @@ export function createCourse(playerId, id, name) {
 }
 
 export function markTee(playerId) {
-  const standing = course.standingBlock(playerId);
+  const standing = course.standingSurface(playerId);
   if (!standing) {
-    hud.plainError(playerId, [text("Could not read the block under you.", hud.COLOURS.bad)]);
+    hud.plainError(playerId, [text("Stand on solid ground, in a loaded chunk, then mark.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const target = editingCourse(playerId);
+  if (!target) {
+    hud.plainError(playerId, [text("No map yet: Create → New map first.", hud.COLOURS.bad)]);
     return false;
   }
   const state = draftOf(playerId);
   state.tee = standing;
-  const target = editingCourse(playerId);
+
+  /* D'abord le tablier, ensuite le bloc d'or : dans l'autre ordre, l'herbe
+   * recouvrirait la marque. Rien ne bouge en Y : on échange des surfaces. */
+  paint.enqueue(
+    [
+      {
+        kind: "disc",
+        x: standing[0],
+        z: standing[2],
+        radius: GEN.pads.teeRadius,
+        wobble: GEN.pads.teeWobble,
+        seed: Math.floor(Math.random() * 99999) + 1,
+        block: GEN.blocks.grass,
+        centreY: standing[1],
+      },
+      { kind: "marker", x: standing[0], y: standing[1], z: standing[2], block: GEN.blocks.tee },
+    ],
+    { playerId, label: "Tee" },
+  );
+
   hud.info(playerId, [
     text("Tee marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
-    text(" · map " + (target ? target.id : "none — create one first"), hud.COLOURS.info),
-    text(" · now stand on the hole and buy Mark the hole.", hud.COLOURS.info),
+    text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
+    text(" · map " + target.id + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
   ]);
   return true;
 }
 
 export function markHole(playerId) {
-  const standing = course.standingBlock(playerId);
+  const standing = course.standingSurface(playerId);
   if (!standing) {
-    hud.plainError(playerId, [text("Could not read the block under you.", hud.COLOURS.bad)]);
+    hud.plainError(playerId, [text("Stand on solid ground, in a loaded chunk, then mark.", hud.COLOURS.bad)]);
     return false;
   }
-  draftOf(playerId).hole = standing;
+  const target = editingCourse(playerId);
+  if (!target) {
+    hud.plainError(playerId, [text("No map yet: Create → New map first.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const state = draftOf(playerId);
+  state.hole = standing;
+
+  /* Grand tablier d'herbe, puis le green plus petit, puis la marque : chaque
+   * disque recouvre le précédent, la marque recouvre tout. */
+  paint.enqueue(
+    [
+      {
+        kind: "disc",
+        x: standing[0],
+        z: standing[2],
+        radius: GEN.pads.finishRadius,
+        wobble: GEN.pads.finishWobble,
+        seed: Math.floor(Math.random() * 99999) + 1,
+        block: GEN.blocks.grass,
+        centreY: standing[1],
+      },
+      {
+        kind: "disc",
+        x: standing[0],
+        z: standing[2],
+        radius: GEN.pads.greenRadius,
+        wobble: GEN.pads.greenWobble,
+        seed: Math.floor(Math.random() * 99999) + 1,
+        block: GEN.blocks.green,
+        centreY: standing[1],
+      },
+      { kind: "marker", x: standing[0], y: standing[1], z: standing[2], block: GEN.blocks.finish },
+    ],
+    { playerId, label: "Finish" },
+  );
+
   hud.info(playerId, [
-    text("Hole marked ", hud.COLOURS.good),
+    text("Finish marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
+    text(" · " + GEN.blocks.finish + " · grass ring r" + GEN.pads.finishRadius + " · green r" + GEN.pads.greenRadius, hud.COLOURS.info),
     text(" · buy Add the hole to keep it.", hud.COLOURS.info),
   ]);
   return true;
@@ -341,7 +416,14 @@ export function deleteCourse(playerId, courseId) {
 }
 
 export function generateZone(playerId, size) {
-  const result = generator.start(playerId, { size: Number(size) || undefined });
+  const result = generator.start(playerId, {
+    size: Number(size) || undefined,
+    /* La zone devient la map éditée : Mark the tee / Mark the hole tombent
+     * directement dessus. */
+    onCourse(courseRef) {
+      draftOf(playerId).courseId = courseRef.id;
+    },
+  });
   if (!result.ok) hud.plainError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
   return result;
 }

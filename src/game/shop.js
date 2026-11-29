@@ -129,7 +129,12 @@ export function mainCourse() {
   return store.findCourse(MAIN_ID) || null;
 }
 
-/** Les maps faites par les joueurs (générées comprises), sans la principale. */
+/** Toutes les maps éditables (vides comprises), sans la principale. */
+export function editableCourses() {
+  return actions.editableCourses();
+}
+
+/** Les maps jouables : celles qui ont au moins un trou. */
 export function playerCourses() {
   return store.allCourses().filter(function (entry) {
     return entry && entry.id !== MAIN_ID && entry.holes && entry.holes.length > 0;
@@ -246,7 +251,7 @@ const CREATE_ITEMS = {
   "create.zone": {
     image: "Overgrown Grass Block",
     title: "Generate a zone",
-    description: "A fairway, a green and a rough, built far away. You are teleported there.",
+    description: "Basic hills of fairway, far away. You are teleported there; then mark the tee and the finish.",
     buy: "Generate",
     priority: 900,
     userInput: { type: "dropdown", dropdownOptions: SIZES.map(String), autoSubmit: true },
@@ -267,16 +272,16 @@ const CREATE_ITEMS = {
     priority: 700,
   },
   "create.tee": {
-    image: "Pine Grass",
+    image: "Block of Gold",
     title: "Mark the tee",
-    description: "Stand on the block you want as the tee, then tap.",
+    description: "Stand where the hole starts: swaps that block for a Block of Gold and paints a grass apron around it.",
     buy: "Mark",
     priority: 620,
   },
   "create.hole": {
-    image: "Overgrown Jungle Grass Block",
+    image: "Finish Block",
     title: "Mark the hole",
-    description: "Stand where the hole goes, then tap.",
+    description: "Stand where the hole ends: Finish Block, a wide grass ring and a jungle-grass green around it.",
     buy: "Mark",
     priority: 610,
   },
@@ -450,6 +455,7 @@ export function refresh(playerId) {
   if (!playerId) return;
 
   const maps = playerCourses();
+  const editable = editableCourses();
   const draft = actions.draftOf(playerId);
   const owner = store.isOwner(playerId);
   const inRound = playing(playerId);
@@ -514,9 +520,9 @@ export function refresh(playerId) {
     description: editing ? "Now editing " + editing.id + "." : "Choose the map the next marks go into.",
     buy: "Select",
     priority: 700,
-    canBuy: maps.length > 0,
-    userInput: maps.length
-      ? { type: "dropdown", dropdownOptions: optionsFor(maps), shouldResetSelectionOnOptionsChange: true, autoSubmit: true }
+    canBuy: editable.length > 0,
+    userInput: editable.length
+      ? { type: "dropdown", dropdownOptions: optionsFor(editable), shouldResetSelectionOnOptionsChange: true, autoSubmit: true }
       : undefined,
   });
   putFor(playerId, CREATE, "create.remove", {
@@ -525,8 +531,8 @@ export function refresh(playerId) {
     description: "Forget a map at once, no undo: its holes are dropped, its blocks stay.",
     buy: "Delete",
     priority: 400,
-    canBuy: maps.length > 0,
-    userInput: maps.length ? { type: "dropdown", dropdownOptions: optionsFor(maps), autoSubmit: true } : undefined,
+    canBuy: editable.length > 0,
+    userInput: editable.length ? { type: "dropdown", dropdownOptions: optionsFor(editable), autoSubmit: true } : undefined,
   });
   for (const key in CREATE_ITEMS) {
     putFor(playerId, CREATE, key, owner ? CREATE_ITEMS[key] : hiddenCopy());
@@ -561,11 +567,11 @@ export function refresh(playerId) {
 
 /** Le résumé du brouillon : « Tee ✓ · Hole — · 3 holes ». */
 function draftSummary(editing, draft) {
-  if (!editing) return "Create a map first, then mark the tee and the hole.";
+  if (!editing) return "Generate a zone or create a map, then mark the tee and the finish.";
   return (
     (draft.tee ? "Tee ✓" : "Tee —") +
     " · " +
-    (draft.hole ? "Hole ✓" : "Hole —") +
+    (draft.hole ? "Finish ✓" : "Finish —") +
     " · " +
     editing.holes.length +
     " hole(s)"

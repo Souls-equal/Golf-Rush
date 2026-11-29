@@ -41,7 +41,7 @@ et chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | Catégorie | Boutons |
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
-| **Create** | **Generate a zone** (taille au choix), **New map**, **Edit a map** (liste déroulante), **Mark the tee**, **Mark the hole**, **Add the hole** (par au choix), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+| **Create** | **Generate a zone** (taille au choix : des collines de fairway), **New map**, **Edit a map** (liste déroulante), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green), **Add the hole** (par au choix), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
 | **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
 | **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
 
@@ -147,33 +147,57 @@ du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 
 ## Zones procédurales (`Create → Generate a zone`)
 
-Le bouton construit une zone complète **très loin** des parcours construits à la
-main, pour que deux parcours ne puissent jamais se superposer. La liste
-déroulante choisit la taille (`GEN.size`, 128 par défaut, 48 → 192).
+Le bouton construit une zone **très loin** des parcours construits à la main,
+pour que deux parcours ne puissent jamais se superposer. La liste déroulante
+choisit la taille (`GEN.size`, 128 par défaut, 48 → 192).
+
+**Au départ, une zone n'est rien d'autre que des collines de fairway** :
 
 - **Position aléatoire** : X et Z dans ±100 000, Y entre 1 000 et 100 000
   (`GEN.range`).
-- **Palette** : sol du fairway en `Overgrown Pine Grass Block` avec une couche
-  de `Pine Grass` juste au-dessus (la végétation), green en `Overgrown Jungle
-  Grass Block` (contour organique autour du trou), le reste en `Overgrown Grass
-  Block`.
+- **Des collines basiques** : `GEN.hills.waves` collines en travers de la zone,
+  0 → `GEN.hills.amplitude` blocs (4). Deux cases voisines ne diffèrent jamais
+  de plus d'un bloc : c'est un terrain qu'on marche, pas une falaise.
+- **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
+  (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
+  ni couloir, ni green : la forme du parcours vient après.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
   900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
-- **Le joueur est téléporté à la fin**, pas pendant : il n'y a pas de sol avant.
+- **Le joueur est téléporté au milieu de la zone à la fin**, pas pendant : il
+  n'y a pas de sol avant.
 - **Les chunks sont chargés avant d'être écrits** : une zone à 60 000 blocs du
   joueur est dans des chunks que le moteur ne garde pas en mémoire. La
   génération demande donc chaque chunk (`api.getBlock` dans le chunk), attend
   qu'il soit là (`isBlockInLoadedChunk`), et ne pose un rectangle que dans un
   chunk chargé — sinon l'écriture serait perdue **sans erreur**. Voir
   `src/game/chunks.js`.
-- Le trou est **enregistré comme parcours** (`gen-1`, `gen-2`, …) : marcher sur
-  le départ lance la partie, ou `Play → A player's map`. `Create → Delete a map`
-  l'oublie.
+
+La zone sort de terre **sans trou** (`gen-1`, `gen-2`, …) : c'est le joueur qui
+décide où elle commence et où elle finit, en marchant.
+
+### Le départ et la fin, marqués en marchant
+
+```
+Create → Mark the tee      ← là où on se tient : un Block of Gold sous les pieds,
+                             et un tablier d'herbe normale de forme organique autour
+Create → Mark the hole     ← là où on se tient : un Finish Block, un grand anneau
+                             d'herbe normale (r13), puis un green d'herbe de jungle (r6)
+Create → Add the hole      ← le trou est gardé, la map devient jouable
+```
+
+**Le relief ne bouge jamais** : marquer un départ ou un trou lit le bloc de
+surface de chaque colonne et l'**échange** — rien n'est ajouté, rien n'est
+creusé, rien n'est rehaussé (`src/game/paint.js`). Les disques sont organiques
+(rayon modulé aléatoirement) et se peignent par paquets de 150 colonnes par
+tick (`GEN.budget.paintPerTick`), toujours dans des chunks chargés. Le
+`Block of Gold` et le `Finish Block` sont posés **en dernier**, après les
+tabliers, sinon ils seraient recouverts.
+
+Tout est réglable dans `GEN.pads` (rayons et `wobble`) et `GEN.blocks`.
 
 Bouton réservé au propriétaire (il écrit des milliers de blocs), une seule
-génération à la fois. Tout le tracé (forme du green, largeur du fairway, relief
-du rough, épaisseur du sol) est dans `GEN` (`src/config.js`) ; le plan est calculé
-par `src/core/gen.js` (pur, testé) et posé par `src/game/generator.js`.
+génération à la fois. Le plan est calculé par `src/core/gen.js` (pur, testé),
+posé par `src/game/generator.js`, et les marques par `src/game/paint.js`.
 
 ---
 
@@ -192,9 +216,9 @@ Une map est une liste de trous ; un trou est **deux blocs et un par** :
 ```
 Create → New map « links »            ← crée la map (elle devient celle qu'on édite)
 (se placer sur le bloc de départ)
-Create → Mark the tee
+Create → Mark the tee                 ← Block of Gold + tablier d'herbe
 (se placer sur le bloc du trou)
-Create → Mark the hole
+Create → Mark the hole                ← Finish Block + anneau d'herbe + green
 Create → Add the hole, par 3
 ```
 
