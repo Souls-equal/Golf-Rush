@@ -41,7 +41,7 @@ et chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | Catégorie | Boutons |
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
-| **Create** | **Generate a zone** (taille au choix : des collines de fairway), **New map**, **Edit a map** (liste déroulante), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green + chemin aléatoire entre les deux), **Add the hole** (par au choix), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+| **Create** | **Generate a zone** (taille au choix, puis `Generate` : des collines de fairway), **New map** (nom à taper, puis `Create`), **Edit a map** (liste des maps, puis `Select`), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green + chemin aléatoire entre les deux), **Add the hole** (par au choix, puis `Add`), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
 | **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
 | **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
 
@@ -52,6 +52,17 @@ les clubs, `Wrench` pour régler, `Bedrock` pour supprimer, `Stick` pour mesurer
 `Snowball` pour le vent). Une seule famille d'images dans tout le Shop — jamais
 d'icône Font Awesome, jamais d'icône d'effet — et un test vérifie que chaque nom
 existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
+
+**Chaque bouton porte sa propre saisie, et se valide avec son propre bouton.**
+La liste des maps est posée sur *tous* les boutons de Create qui agissent sur une
+map (**Edit a map**, **Mark the tee**, **Mark the hole**, **Remove the last
+hole**, **Delete a map**, **Recompute the pars**) : la map affichée est celle que
+le bouton va utiliser (`initialValue`), donc plus de sélection invisible à
+deviner. Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche
+jamais l'action, on choisit **puis** on appuie sur le bouton de l'article
+(`buyButtonText` : *Generate*, *Create*, *Select*, *Mark*, *Add*, *Remove*,
+*Delete*, *Recompute*, *Set*). Un bouton qui ne peut rien faire est désactivé
+(`canBuy: false`) au lieu de laisser tourner en rond.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 vent — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne peut pas
@@ -149,7 +160,8 @@ du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 
 Le bouton construit une zone **très loin** des parcours construits à la main,
 pour que deux parcours ne puissent jamais se superposer. La liste déroulante
-choisit la taille (`GEN.size`, 128 par défaut, 48 → 192).
+choisit la taille (`GEN.size`, 128 par défaut, 48 → 192) ; la zone ne se génère
+qu'en appuyant sur **Generate**.
 
 **Au départ, une zone n'est rien d'autre que des collines de fairway** :
 

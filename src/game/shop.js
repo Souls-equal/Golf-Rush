@@ -11,10 +11,24 @@
  *   Tuning     un bouton par réglage, avec sa valeur actuelle (propriétaire).
  *
  * Un article de shop est un bouton : `cost` n'est pas renseigné, donc rien
- * n'est débité, et `onPlayerBoughtShopItem` reçoit la clé de l'article. Les
+ * n'est débité, et `onPlayerBoughtShopItem` reçoit la clé de l'article. Ses
  * articles qui dépendent du joueur (brouillon en cours, map choisie, vent)
  * sont réécrits pour ce joueur à l'ouverture du Shop — c'est le seul moment où
  * l'affichage peut mentir.
+ *
+ * SAISIES : tout bouton qui a besoin d'une valeur porte sa propre saisie
+ * (`userInput`) et se valide avec son propre bouton (`buyButtonText`) :
+ *
+ *   - la liste déroulante des maps est sur CHAQUE bouton qui agit sur une map
+ *     (Select, Mark the tee, Mark the hole, Remove the last hole, Delete,
+ *     Recompute) : plus de sélection invisible à deviner ni d'état caché qui
+ *     laisse le joueur bloqué ;
+ *   - `initialValue` reflète toujours la valeur courante (map éditée, taille de
+ *     zone, par, réglage), donc l'article dit ce qu'il va faire ;
+ *   - JAMAIS d'`autoSubmit` : dérouler la liste ne doit pas déclencher
+ *     l'action, sinon on ne peut plus choisir sans agir (et le rafraîchissement
+ *     de l'article pourrait rejouer un clic). On choisit, puis on appuie sur
+ *     « Generate » / « Mark » / « Add » / « Delete ».
  *
  * IMAGES : uniquement des noms de BLOCS ou d'ITEMS de Bloxd (`BLOCK_NAMES.txt`,
  * `ITEM_NAMES.txt`). Jamais une icône Font Awesome, jamais une icône d'effet :
@@ -155,6 +169,41 @@ function optionsFor(list) {
   return list.map(optionLabel);
 }
 
+/**
+ * La liste déroulante des maps, posée sur chaque bouton qui agit sur une map.
+ * `currentId` devient la sélection de départ : le bouton affiche donc la map
+ * qu'il va utiliser, sans état caché. Pas d'`autoSubmit` — on choisit, puis on
+ * valide avec le bouton de l'article.
+ */
+function mapInput(list, currentId) {
+  if (!list.length) return undefined;
+  const labels = optionsFor(list);
+  let initial = labels[0];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id === currentId) initial = labels[i];
+  }
+  return {
+    type: "dropdown",
+    dropdownOptions: labels,
+    /* Pas de `shouldResetSelectionOnOptionsChange` : ce drapeau remet la
+     * sélection sur la PREMIÈRE option quand la liste change, alors que
+     * `initialValue` désigne la map réellement éditée. La liste est réécrite à
+     * chaque fois, `initialValue` suffit et ne peut pas mentir. */
+    initialValue: initial,
+  };
+}
+
+/** Une liste de nombres, avec la valeur courante déjà sélectionnée. */
+function numberInput(values, current) {
+  const options = values.map(String);
+  const wanted = String(current);
+  return {
+    type: "dropdown",
+    dropdownOptions: options,
+    initialValue: options.indexOf(wanted) >= 0 ? wanted : options[0],
+  };
+}
+
 /* ------------------------------------------------------------------ *
  * Construction du Shop
  * ------------------------------------------------------------------ */
@@ -222,13 +271,7 @@ function buildPlay() {
     buy: "Practice",
     priority: 500,
   });
-  put(PLAY, "play.map", {
-    image: "Compass",
-    title: "A player's map",
-    description: "Pick a map made by a player and play it.",
-    buy: "Play",
-    priority: 400,
-  });
+  put(PLAY, "play.map", playMapSpec(playerCourses()));
   put(PLAY, "play.again", {
     image: "Iron Hoe",
     title: "Play again",
@@ -245,93 +288,160 @@ function buildPlay() {
   });
 }
 
-/** Les articles de Create : une seule table, utilisée pour la version
- * globale et pour les copies par joueur (propriétaire / pas propriétaire). */
-const CREATE_ITEMS = {
-  "create.zone": {
-    image: "Overgrown Grass Block",
-    title: "Generate a zone",
-    description: "Basic hills of fairway, far away. You are teleported there; then mark the tee and the finish.",
-    buy: "Generate",
-    priority: 900,
-    userInput: { type: "dropdown", dropdownOptions: SIZES.map(String), autoSubmit: true },
-  },
-  "create.new": {
-    image: "Book",
-    title: "New map",
-    description: "Name it, then mark the tee and the hole by walking.",
-    buy: "Create",
-    priority: 800,
-    userInput: { type: "text", placeholderText: "map name", wordCharsOnly: true },
-  },
-  "create.select": {
-    image: "Compass",
-    title: "Edit a map",
-    description: "Choose the map the next tee / hole marks go into.",
-    buy: "Select",
-    priority: 700,
-  },
-  "create.tee": {
-    image: "Block of Gold",
-    title: "Mark the tee",
-    description: "Stand where the hole starts: swaps that block for a Block of Gold and paints a grass apron around it.",
-    buy: "Mark",
-    priority: 620,
-  },
-  "create.hole": {
-    image: "Finish Block",
-    title: "Mark the hole",
-    description: "Stand where the hole ends: Finish Block, a wide grass ring and a jungle-grass green around it.",
-    buy: "Mark",
-    priority: 610,
-  },
-  "create.add": {
-    image: "Iron Hammer",
-    title: "Add the hole",
-    description: "Keep the tee and the hole you just marked.",
-    buy: "Add",
-    priority: 600,
-    userInput: { type: "dropdown", dropdownOptions: PARS.map(String), autoSubmit: true },
-  },
-  "create.undo": {
-    image: "Wrench",
-    title: "Remove the last hole",
-    description: "Undo the hole you just added to the selected map.",
-    buy: "Remove",
-    priority: 500,
-  },
-  "create.remove": {
-    image: "Bedrock",
-    title: "Delete a map",
-    description: "Forget a map at once, no undo: its holes are dropped, its blocks stay.",
-    buy: "Delete",
-    priority: 400,
-  },
-  "create.autopar": {
-    image: "Stick",
-    title: "Recompute the pars",
-    description: "Every par from the real tee-to-hole distance.",
-    buy: "Recompute",
-    priority: 300,
-  },
-  "create.dump": {
-    image: "Book",
-    title: "Export the map table",
-    description: "Print the maps to paste into src/config.js.",
-    buy: "Print",
-    priority: 200,
-  },
-  "create.reload": {
-    image: "Compass",
-    title: "Reload from the database",
-    description: "Re-read the maps and the tuning saved in this lobby.",
-    buy: "Reload",
-    priority: 100,
-  },
-};
+/**
+ * Les articles de Create. Même table pour la version globale (le Shop n'a pas
+ * encore de joueur) et pour la copie de chaque propriétaire : la liste des maps
+ * et la map courante sont des paramètres, pas un état caché.
+ *
+ * Chaque bouton qui agit sur une map porte la liste des maps (`mapInput`) et se
+ * valide avec son propre bouton : on choisit, puis on appuie. Aucun
+ * `autoSubmit` : dérouler la liste ne doit jamais lancer l'action.
+ *
+ * @param {Array<object>} list les maps éditables
+ * @param {string|null} currentId la map que les boutons proposent par défaut
+ * @param {object|null} editing la map éditée (pour rédiger la description)
+ * @param {object|null} draft le brouillon du joueur (tee / trou en attente)
+ */
+function createItems(list, currentId, editing, draft) {
+  const maps = mapInput(list, currentId);
+  const none = list.length === 0;
+  const ready = Boolean(draft && draft.tee && draft.hole);
+  const editingText = editing ? "Now editing " + editing.id + "." : "Choose the map to work on.";
+  return {
+    "create.zone": {
+      image: "Overgrown Grass Block",
+      title: "Generate a zone",
+      description: "Basic hills of fairway, far away. Pick a size, then press Generate: you are teleported there.",
+      buy: "Generate",
+      priority: 900,
+      userInput: numberInput(SIZES, GEN.size),
+    },
+    "create.new": {
+      image: "Book",
+      title: "New map",
+      description: "Type a name, then press Create. You mark the tee and the hole by walking.",
+      buy: "Create",
+      priority: 800,
+      userInput: { type: "text", placeholderText: "map name", wordCharsOnly: true },
+    },
+    "create.select": {
+      image: "Compass",
+      title: "Edit a map",
+      description: editingText + " Every map you can edit is in the list.",
+      buy: "Select",
+      priority: 700,
+      canBuy: !none,
+      userInput: maps,
+    },
+    "create.tee": {
+      image: "Block of Gold",
+      title: "Mark the tee",
+      description: "Stand where the hole starts, pick the map, then press Mark: Block of Gold under you, a grass apron around.",
+      buy: "Mark",
+      priority: 620,
+      canBuy: !none,
+      userInput: maps,
+    },
+    "create.hole": {
+      image: "Finish Block",
+      title: "Mark the hole",
+      description: "Stand where the hole ends, pick the map, then press Mark: Finish Block, a grass ring, a green and the path from the tee.",
+      buy: "Mark",
+      priority: 610,
+      canBuy: !none,
+      userInput: maps,
+    },
+    "create.add": {
+      image: "Iron Hammer",
+      title: "Add the hole",
+      description: ready
+        ? "The tee and the finish are ready. Pick the par, then press Add."
+        : "Mark the tee and the hole first. Pick the par, then press Add.",
+      buy: "Add",
+      priority: 600,
+      canBuy: ready,
+      userInput: numberInput(PARS, 3),
+    },
+    "create.undo": {
+      image: "Wrench",
+      title: "Remove the last hole",
+      description: "Pick the map, then press Remove: its last hole is dropped, its blocks stay.",
+      buy: "Remove",
+      priority: 500,
+      canBuy: !none,
+      userInput: maps,
+    },
+    "create.remove": {
+      image: "Bedrock",
+      title: "Delete a map",
+      description: "Pick the map, then press Delete: no undo, its holes are dropped, its blocks stay.",
+      buy: "Delete",
+      priority: 400,
+      canBuy: !none,
+      userInput: maps,
+    },
+    "create.autopar": {
+      image: "Stick",
+      title: "Recompute the pars",
+      description: "Pick the map, then press Recompute: every par from the real tee-to-hole distance.",
+      buy: "Recompute",
+      priority: 300,
+      canBuy: !none,
+      userInput: maps,
+    },
+    "create.dump": {
+      image: "Book",
+      title: "Export the map table",
+      description: "Print the maps to paste into src/config.js.",
+      buy: "Print",
+      priority: 200,
+    },
+    "create.reload": {
+      image: "Compass",
+      title: "Reload from the database",
+      description: "Re-read the maps and the tuning saved in this lobby.",
+      buy: "Reload",
+      priority: 100,
+    },
+  };
+}
+
+/**
+ * Écrit les articles de Create pour tout le monde (`playerId` null) ou pour un
+ * joueur. Un non-propriétaire ne reçoit que des copies masquées.
+ */
+function writeCreate(playerId, owner) {
+  const list = editableCourses();
+  const draft = playerId ? actions.draftOf(playerId) : null;
+  const editing = draft && draft.courseId ? store.findCourse(draft.courseId) : null;
+  const currentId = editing ? editing.id : list.length ? list[0].id : null;
+  const specs = createItems(list, currentId, editing, draft);
+  for (const key in specs) {
+    const spec = owner ? specs[key] : hiddenCopy();
+    if (playerId) putFor(playerId, CREATE, key, spec);
+    else put(CREATE, key, spec);
+  }
+}
 
 function buildCreate() {
-  for (const key in CREATE_ITEMS) put(CREATE, key, CREATE_ITEMS[key]);
+  writeCreate(null, true);
+}
+
+/** Le bouton « A player's map » : liste déroulante + Play. Global et par
+ * joueur passent par ici, pour que les deux ne divergent jamais. */
+function playMapSpec(list) {
+  const empty = list.length === 0;
+  return {
+    image: "Compass",
+    title: empty ? "A player's map (none yet)" : "A player's map",
+    description: empty
+      ? "Nobody has built a map here yet. Create one!"
+      : "Pick one of the " + list.length + " map(s) made here, then press Play.",
+    buy: empty ? "—" : "Play",
+    priority: 400,
+    canBuy: !empty,
+    userInput: mapInput(list, null),
+  };
 }
 
 function buildClub() {
@@ -455,7 +565,6 @@ export function refresh(playerId) {
   if (!playerId) return;
 
   const maps = playerCourses();
-  const editable = editableCourses();
   const draft = actions.draftOf(playerId);
   const owner = store.isOwner(playerId);
   const inRound = playing(playerId);
@@ -474,19 +583,7 @@ export function refresh(playerId) {
     priority: 2000,
     canBuy: mainHoles.length > 0,
   });
-  putFor(playerId, PLAY, "play.map", {
-    image: "Compass",
-    title: maps.length ? "A player's map" : "A player's map (none yet)",
-    description: maps.length
-      ? "Pick one of the " + maps.length + " map(s) made here."
-      : "Nobody has built a map here yet. Create one!",
-    buy: maps.length ? "Play" : "—",
-    priority: 400,
-    canBuy: maps.length > 0,
-    userInput: maps.length
-      ? { type: "dropdown", dropdownOptions: optionsFor(maps), shouldResetSelectionOnOptionsChange: true, autoSubmit: true }
-      : undefined,
-  });
+  putFor(playerId, PLAY, "play.map", playMapSpec(maps));
   putFor(playerId, PLAY, "play.again", {
     image: "Iron Hoe",
     title: "Play again",
@@ -514,29 +611,7 @@ export function refresh(playerId) {
     priority: 950,
     canBuy: false,
   });
-  putFor(playerId, CREATE, "create.select", {
-    image: "Compass",
-    title: "Edit a map",
-    description: editing ? "Now editing " + editing.id + "." : "Choose the map the next marks go into.",
-    buy: "Select",
-    priority: 700,
-    canBuy: editable.length > 0,
-    userInput: editable.length
-      ? { type: "dropdown", dropdownOptions: optionsFor(editable), shouldResetSelectionOnOptionsChange: true, autoSubmit: true }
-      : undefined,
-  });
-  putFor(playerId, CREATE, "create.remove", {
-    image: "Bedrock",
-    title: "Delete a map",
-    description: "Forget a map at once, no undo: its holes are dropped, its blocks stay.",
-    buy: "Delete",
-    priority: 400,
-    canBuy: editable.length > 0,
-    userInput: editable.length ? { type: "dropdown", dropdownOptions: optionsFor(editable), autoSubmit: true } : undefined,
-  });
-  for (const key in CREATE_ITEMS) {
-    putFor(playerId, CREATE, key, owner ? CREATE_ITEMS[key] : hiddenCopy());
-  }
+  writeCreate(playerId, owner);
 
   /* --- Clubhouse --- */
   putFor(playerId, CLUB, "club.gust", owner ? gustCopy() : hiddenCopy());
@@ -653,25 +728,41 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       actions.stopRound(playerId);
       break;
 
-    case "create.zone":
+    case "create.zone": {
       if (!ownerOnly(playerId)) break;
-      actions.generateZone(playerId, Math.round(Number(input) || GEN.size));
+      const size = Math.round(Number(input) || 0);
+      if (!size) {
+        hud.info(playerId, [text("Pick a size in the list, then press Generate.", hud.COLOURS.info)]);
+        break;
+      }
+      actions.generateZone(playerId, size);
       break;
+    }
     case "create.new":
       if (!ownerOnly(playerId)) break;
+      if (!String(input).trim()) {
+        hud.info(playerId, [text("Type a map name, then press Create.", hud.COLOURS.info)]);
+        break;
+      }
       actions.createCourse(playerId, input, input);
       break;
-    case "create.select":
+    case "create.select": {
       if (!ownerOnly(playerId)) break;
-      actions.selectCourse(playerId, courseIdFromOption(input));
+      const chosen = courseIdFromOption(input);
+      if (!chosen) {
+        hud.info(playerId, [text("Pick a map in the list, then press Select.", hud.COLOURS.info)]);
+        break;
+      }
+      actions.selectCourse(playerId, chosen);
       break;
+    }
     case "create.tee":
       if (!ownerOnly(playerId)) break;
-      actions.markTee(playerId);
+      if (targetMap(playerId, input)) actions.markTee(playerId);
       break;
     case "create.hole":
       if (!ownerOnly(playerId)) break;
-      actions.markHole(playerId);
+      if (targetMap(playerId, input)) actions.markHole(playerId);
       break;
     case "create.add":
       if (!ownerOnly(playerId)) break;
@@ -679,15 +770,21 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
     case "create.undo":
       if (!ownerOnly(playerId)) break;
-      actions.removeLastHole(playerId);
+      if (targetMap(playerId, input)) actions.removeLastHole(playerId);
       break;
-    case "create.remove":
+    case "create.remove": {
       if (!ownerOnly(playerId)) break;
-      actions.deleteCourse(playerId, courseIdFromOption(input));
+      const doomed = courseIdFromOption(input);
+      if (!doomed) {
+        hud.info(playerId, [text("Pick a map in the list, then press Delete.", hud.COLOURS.info)]);
+        break;
+      }
+      actions.deleteCourse(playerId, doomed);
       break;
+    }
     case "create.autopar":
       if (!ownerOnly(playerId)) break;
-      actions.recomputePars(playerId);
+      if (targetMap(playerId, input)) actions.recomputePars(playerId);
       break;
     case "create.dump":
       if (!ownerOnly(playerId)) break;
@@ -754,6 +851,22 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
   return true;
 }
 
+/**
+ * La map sur laquelle un bouton de construction agit. Le bouton porte sa
+ * propre liste : la valeur choisie devient la map éditée, donc un clic suffit
+ * (pas besoin d'avoir « Select » avant). Sans valeur — cas dégénéré, aucune
+ * map — on garde le brouillon et l'action dira elle-même qu'il manque une map.
+ *
+ * @returns {boolean} faux si la map choisie n'existe plus
+ */
+function targetMap(playerId, input) {
+  const chosen = courseIdFromOption(input);
+  if (!chosen) return true;
+  if (actions.focusCourse(playerId, chosen)) return true;
+  hud.plainError(playerId, [text("Unknown map: " + chosen + ".", hud.COLOURS.bad)]);
+  return false;
+}
+
 function ownerOnly(playerId) {
   if (store.isOwner(playerId)) return true;
   hud.plainError(playerId, [text("Only the world owner can do that.", hud.COLOURS.bad)]);
@@ -769,13 +882,11 @@ export function rebuild() {
   if (!built) return;
   buildHoles();
   if (typeof api.createShopItem !== "function") return;
-  put(PLAY, "play.map", {
-    image: "Compass",
-    title: "A player's map",
-    description: "Pick a map made by a player and play it.",
-    buy: "Play",
-    priority: 400,
-  });
+  put(PLAY, "play.map", playMapSpec(playerCourses()));
+  /* Les listes de Create suivent les maps : une map créée ou supprimée doit
+   * apparaître / disparaître de tous les boutons, pas seulement du Shop d'un
+   * joueur. */
+  buildCreate();
 }
 
 /** Remise à zéro (tests). */

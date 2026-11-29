@@ -296,3 +296,84 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.match(world.text(), /Hole 1\/1/);
   assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
 });
+
+test("every selection button carries its own list and its own buy button", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world);
+  world.buy("p1", "create.new", "alpha");
+  world.buy("p1", "create.new", "beta");
+
+  /* Le bouton affiche la map qu'il va utiliser : la map éditée. Plus de
+   * sélection invisible à confirmer avant de pouvoir agir. */
+  const tee = world.shopItem("p1", "create.tee");
+  assert.equal(tee.buyButtonText, "Mark", "the tee button must ask to be pressed");
+  assert.equal(tee.userInput.type, "dropdown");
+  assert.equal(tee.userInput.initialValue, "beta · beta");
+  assert.equal(world.shopItem("p1", "create.select").userInput.initialValue, "beta · beta");
+
+  /* Chaque bouton qui agit sur une map porte la liste, et la liste contient
+   * bien les deux maps : on choisit, puis on appuie sur son bouton. */
+  for (const key of ["create.select", "create.tee", "create.hole", "create.undo", "create.remove", "create.autopar"]) {
+    const entry = world.shopItem("p1", key);
+    assert.ok(entry.userInput, "no list on " + key);
+    const options = Array.from(entry.userInput.dropdownOptions).join(",");
+    assert.ok(options.indexOf("alpha") >= 0 && options.indexOf("beta") >= 0, "options of " + key + ": " + options);
+    assert.ok(options.indexOf(entry.userInput.initialValue) >= 0, "initialValue of " + key + " is not in its list");
+  }
+
+  /* Le bouton de génération a sa taille sélectionnée et son propre verbe. */
+  const zone = world.shopItem("p1", "create.zone");
+  assert.equal(zone.buyButtonText, "Generate");
+  assert.equal(zone.userInput.initialValue, "128");
+  assert.equal(world.shopItem("p1", "create.add").userInput.initialValue, "3");
+
+  /* AUCUN article n'agit au simple fait de dérouler sa liste : sinon on ne
+   * peut plus choisir sans lancer l'action. */
+  const items = Array.from(world.state.shop.values());
+  for (const own of world.state.playerShop.values()) items.push(...Array.from(own.values()));
+  for (const entry of items) {
+    if (!entry.userInput) continue;
+    assert.equal(entry.userInput.autoSubmit, undefined, "autoSubmit on " + entry.key);
+  }
+});
+
+test("a building button acts on the map named in its own list", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+
+  world.buy("p1", "create.new", "alpha");
+  world.buy("p1", "create.new", "beta");
+  assert.match(world.text(), /Map beta created/);
+
+  /* Le brouillon est sur beta, mais on choisit alpha dans la liste du bouton :
+   * c'est alpha qui est marquée, et le bouton suit. */
+  world.buy("p1", "create.tee", "alpha · alpha");
+  world.tick(30);
+  assert.match(world.text(), /Tee marked .*map alpha/);
+  assert.equal(world.shopItem("p1", "create.tee").userInput.initialValue, "alpha · alpha");
+  assert.equal(world.api.getBlock(2, 20, 2), GEN.blocks.tee, "no Block of Gold on alpha");
+
+  /* Une map disparue ne fait pas planter le Shop : le clic est refusé. */
+  world.buy("p1", "create.hole", "ghost · Ghost");
+  assert.match(world.text(), /Unknown map: ghost/);
+});
+
+test("a button values nothing without its input", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world);
+
+  world.buy("p1", "create.zone", "");
+  assert.match(world.text(), /Pick a size in the list, then press Generate/);
+  assert.equal(world.state.rectCalls, 0, "a zone was generated without a size");
+
+  /* Un nom vide ne crée rien : aucune map, donc les boutons qui en demandent
+   * une sont désactivés au lieu de laisser le joueur tourner en rond. */
+  world.buy("p1", "create.new", "   ");
+  assert.match(world.text(), /Type a map name, then press Create/);
+  assert.equal(world.shopItem("p1", "create.select").canBuy, false);
+  assert.equal(world.shopItem("p1", "create.tee").canBuy, false);
+  assert.equal(world.shopItem("p1", "create.tee").userInput, undefined);
+});
