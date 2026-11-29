@@ -41,7 +41,7 @@ const drafts = new Map();
 export function draftOf(playerId) {
   let state = drafts.get(playerId);
   if (!state) {
-    state = { courseId: null, tee: null, hole: null, seed: null };
+    state = { courseId: null, tee: null, hole: null, seed: null, seedChosen: false };
     drafts.set(playerId, state);
   }
   return state;
@@ -79,13 +79,20 @@ export function freeSeed() {
   return seed;
 }
 
-/** Le seed que la prochaine zone utilisera : celui du brouillon, sinon le
- * premier libre. Il est mémorisé dans le brouillon pour rester stable tant que
- * le joueur ne le change pas. */
+/**
+ * Le seed que la prochaine zone utilisera : celui que le joueur a TAPÉ, sinon
+ * le premier seed libre — recalculé à chaque fois.
+ *
+ * Ne jamais mémoriser un seed libre « pour plus tard » : deux joueurs qui
+ * construisent en même temps se retrouveraient sur le même terrain, au même
+ * endroit du monde. Un seed tapé à la main, lui, est respecté (c'est ainsi
+ * qu'on refait une map connue).
+ */
 export function mapSeed(playerId) {
   const state = draftOf(playerId);
-  if (state.seed === null || state.seed === undefined) state.seed = freeSeed();
-  return normalizeSeed(state.seed);
+  if (state.seedChosen) return normalizeSeed(state.seed);
+  state.seed = freeSeed();
+  return state.seed;
 }
 
 /**
@@ -100,6 +107,7 @@ export function setSeed(playerId, token) {
   }
   const seed = normalizeSeed(raw);
   draftOf(playerId).seed = seed;
+  draftOf(playerId).seedChosen = true;
   hud.overShop(playerId, text("Seed " + seed, hud.COLOURS.info));
   return true;
 }
@@ -108,11 +116,23 @@ export function setSeed(playerId, token) {
  * Choix du parcours
  * ------------------------------------------------------------------ */
 
-/** Les maps qu'on peut éditer : toutes sauf le parcours principal, qui vient
- * de `src/config.js` et ne se marque qu'à la main. */
-export function editableCourses() {
+/**
+ * Les maps qu'un joueur peut éditer : les SIENNES, jamais le parcours
+ * principal (il vient de `src/config.js` et ne se marque qu'à la main).
+ *
+ * Tout le monde construit : chaque joueur génère sa zone, la marque et la
+ * publie. Ce que la publication partage, c'est le droit de JOUER la map, pas
+ * celui de la modifier — une map ne se marque et ne se supprime que par son
+ * auteur (`store.owns`).
+ *
+ * @param {string} [playerId] sans joueur, on ne filtre pas (liste par défaut
+ *   du Shop, écrite avant qu'un joueur l'ouvre)
+ */
+export function editableCourses(playerId) {
   return store.allCourses().filter(function (entry) {
-    return entry && entry.id !== "main";
+    if (!entry || entry.id === "main") return false;
+    if (playerId && !store.owns(entry, playerId)) return false;
+    return true;
   });
 }
 
@@ -124,8 +144,12 @@ export function editableCourses() {
 export function editingCourse(playerId) {
   const state = draftOf(playerId);
   const selected = state.courseId ? store.findCourse(state.courseId) : null;
-  if (selected) return selected;
-  const list = editableCourses();
+  /* La map éditée est forcément la sienne : un brouillon qui pointerait sur la
+   * map d'un autre joueur (clic d'avant les droits, brouillon restauré) est
+   * abandonné au profit de ses propres maps. */
+  if (selected && store.owns(selected, playerId)) return selected;
+  if (selected) state.courseId = null;
+  const list = editableCourses(playerId);
   if (!list.length) return null;
   state.courseId = list[0].id;
   return list[0];
@@ -157,6 +181,8 @@ export function selectCourse(playerId, courseId) {
 export function focusCourse(playerId, courseId) {
   const target = courseId ? store.findCourse(courseId) : null;
   if (!target || target.id === "main") return null;
+  /* La map d'un autre joueur se joue, elle ne se modifie pas. */
+  if (!store.owns(target, playerId)) return null;
   draftOf(playerId).courseId = target.id;
   return target;
 }
@@ -656,6 +682,10 @@ export function removeLastHole(playerId) {
 export function deleteCourse(playerId, courseId) {
   const doomed = courseId ? store.findCourse(courseId) : null;
   const name = doomed ? doomed.name : courseId;
+  if (doomed && !store.owns(doomed, playerId)) {
+    hud.shopError(playerId, [text("That map is not yours.", hud.COLOURS.bad)]);
+    return false;
+  }
   if (!courseId || !store.removeCourse(courseId)) {
     hud.shopError(playerId, [text("Unknown map.", hud.COLOURS.bad)]);
     return false;
@@ -678,13 +708,16 @@ export function generateZone(playerId, size) {
      * reste lisible dans la map (`course.seed`). */
     onCourse(courseRef) {
       state.courseId = courseRef.id;
+      /* Le seed servi : le prochain Generate prendra le libre suivant (un seed
+       * tapé à la main ne resservira pas pour une deuxième zone). */
+      state.seedChosen = false;
       if (Number(courseRef.seed) === seed) state.seed = seed + 1;
       /* La map naît dans la base du lobby ET dans la sauvegarde de son auteur :
        * elle pourra être rejouée ailleurs (voir `store.saveOwnMaps`). */
       store.saveOwnMaps(playerId);
     },
   });
-  if (!result.ok) hud.shopError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
+  if (!result.ok) hud.shopError(playerId, [text(result.reason, hud.COLOURS.bad)]);
   return result;
 }
 

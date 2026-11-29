@@ -608,9 +608,15 @@ exception.
 Deux niveaux : `createShopItem` (global, construit une fois au premier tick) et
 `createShopItemForPlayer` (par joueur). Tout ce qui dépend du joueur — sa
 partie, sa map en cours d'édition, le vent, la valeur d'un réglage — est réécrit
-**pour lui** à l'arrivée et à chaque `onPlayerToggledShopMenu`. Les boutons de
-construction et de réglage sont `hidden` pour les non-propriétaires : le Shop ne
-montre pas ce que le joueur ne peut pas faire.
+**pour lui** à l'arrivée et à chaque `onPlayerToggledShopMenu`.
+
+Les boutons de **construction** sont écrits pour tout le monde : chaque joueur
+génère sa zone, la marque, la publie. Ce qui est filtré, c'est la **liste** :
+`actions.editableCourses(joueur)` ne rend que les maps dont il est l'auteur
+(`store.owns`), donc les boutons « Mark the tee », « Path mode », « Publish » et
+« Delete » n'agissent que sur son travail. Publier partage le droit de **jouer**
+la map, pas celui de la modifier. Une map sans auteur (celles de `config.js`,
+celles d'avant les droits) reste au propriétaire du monde.
 
 Les `image` des articles sont des noms de **blocs et d'items** de Bloxd
 (`BLOCK_NAMES.txt`, `ITEM_NAMES.txt`), jamais des icônes : une seule famille
@@ -684,13 +690,15 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   monde, ses maps reviennent et sont jouables par les autres ; jouer une map que
   le monde ne contient pas déclenche la reconstruction (le bloc d'or est là, la
   manche démarre), et la deuxième partie ne reconstruit rien.
-- `tests/shop.test.js` (20 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (21 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
   **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
   pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans
-  la liste déroulante et se joue, qu'un non-propriétaire ne voit pas les
-  boutons de construction, que les réglages se font par la console (`/gr set`)
+  la liste déroulante et se joue, que **tout joueur construit sa map** (même
+  quand un autre est propriétaire du monde) et que celle d'un autre n'apparaît
+  ni dans ses boutons de construction, ni supprimable par lui, que les réglages
+  se font par la console (`/gr set`)
   et plus dans le Shop, et qu'une zone générée n'écrit **que** dans des
   chunks chargés (le banc d'essai perd les écritures hors chunk, comme le
   moteur : le test exige zéro écriture perdue), qu'une zone sort **nue** (pas

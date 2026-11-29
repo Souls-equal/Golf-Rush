@@ -44,8 +44,10 @@ const zones = {};
 
 /* Le travail en cours, ou null. */
 let job = null;
-/* Une demande arrivée pendant qu'un travail tourne : elle attend son tour. */
-let pending = null;
+/* Les demandes arrivées pendant qu'un travail tourne : elles attendent leur
+ * tour, dans l'ordre. Une file, pas un seul emplacement — deux joueurs qui
+ * marquent en même temps ont chacun leur forêt à planter. */
+let pending = [];
 let lastError = "";
 
 function report(error) {
@@ -197,9 +199,12 @@ export function refresh(plan, options) {
     plant: !(options && options.plant === false),
   };
   if (job) {
-    /* Une marque arrive pendant qu'une autre finit de pousser : on ne perd pas
-     * la demande, on la met à la queue. */
-    pending = request;
+    /* Une marque arrive pendant qu'une autre pousse : on ne perd pas la
+     * demande, on la met à la queue (une seule fois par zone et par genre de
+     * travail). */
+    const key = keyOf(request.plan);
+    const already = pending.some((entry) => keyOf(entry.plan) === key && entry.plant === request.plant);
+    if (!already) pending.push(request);
     return { ok: true, queued: true };
   }
   start(request);
@@ -241,11 +246,7 @@ function finish() {
       api.log("[Golf Rush] forest: " + (current.added || 0) + " planted, " + (current.cleared || 0) + " cleared");
     } catch (_) {}
   }
-  if (pending) {
-    const next = pending;
-    pending = null;
-    start(next);
-  }
+  if (pending.length) start(pending.shift());
 }
 
 function giveUp() {
@@ -256,11 +257,7 @@ function giveUp() {
       text("Could not load the chunks here — no trees were planted.", hud.COLOURS.bad),
     ]);
   }
-  if (pending) {
-    const next = pending;
-    pending = null;
-    start(next);
-  }
+  if (pending.length) start(pending.shift());
 }
 
 function step() {
@@ -359,6 +356,6 @@ function step() {
 /** Remise à zéro (tests). */
 export function reset() {
   job = null;
-  pending = null;
+  pending = [];
   for (const key in zones) delete zones[key];
 }
