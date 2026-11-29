@@ -1,6 +1,6 @@
 {
   "name": "golf-rush",
-  "version": "0.18.1",
+  "version": "0.18.2",
   "private": true,
   "type": "module",
   "description": "Golf Rush — jeu de golf multijoueur pour Bloxd.io (sources lisibles, bundle World Code)",

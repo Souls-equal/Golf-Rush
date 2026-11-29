@@ -257,10 +257,20 @@ décide où elle commence et où elle finit, en marchant.
 
 La zone sort nue ; la forêt pousse **à la toute fin**, quand tu as posé ton
 herbe. `Mark the hole` peint le dernier tablier, le chemin et le green, et son
-dernier bloc déclenche la plantation (`src/game/forest.js`) : à ce
-moment-là, une colonne peinte n'est plus du fairway, donc **l'arbre qui tomberait
-dessus passe son tour**. La forêt contourne le parcours au lieu de le recouvrir —
-sans jamais avoir à arracher un arbre.
+dernier bloc déclenche la plantation (`src/game/forest.js`).
+
+Et **chaque nouvelle marque rafraîchit la forêt**, dans cet ordre :
+
+```
+1. retirer   les arbres dont le tronc se retrouve dans l'herbe fraîche sont
+             débités (seuls les blocs de leur essence, ton herbe ne craint rien)
+2. replacer  les arbres prévus qui manquent repoussent
+```
+
+`Mark the tee` ne fait que la première étape (l'herbe n'est pas finie) ;
+`Mark the hole` fait les deux. Une zone se construit donc trou après trou sans
+jamais laisser un tronc dans un green : déplace un départ ou un trou, et la
+forêt se réorganise autour.
 
 Un arbre par case d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans
 sa case** par le seed (sinon on verrait un damier), avec 90 % de chance de
@@ -281,18 +291,20 @@ arbre. Comme tout le reste, c'est **déterministe** : le même seed replante
 exactement la même forêt. `GEN.trees.clearing` (4) garde un rond vide au milieu
 de la zone, là où tu arrives.
 
-Deux détails qui comptent :
+Trois détails qui comptent :
 
 - **les feuilles se plantent avant les troncs** (`GEN.budget.treesPerTick`, 20
   arbres par tick). Les houppiers se recouvrant, un tronc planté en même temps
   que sa couronne finirait sous celle du voisin ;
 - **les quatre coins du houppier sont demandés au moteur avant d'écrire** : 5
   blocs de large, ça chevauche deux chunks en X comme en Z, et une écriture dans
-  un chunk non chargé serait perdue sans erreur.
+  un chunk non chargé serait perdue sans erreur ;
+- **on ne retraite que le changement** : le générateur retient quels arbres sont
+  debout (par zone), donc une nouvelle marque déplace quelques arbres, jamais
+  les 37 000 blocs de la forêt.
 
-Le chat confirme : `Forest planted · 559 trees · 31 skipped where you painted`.
-Une zone de 128 en compte ~590 pour ~30 colonnes prises par le parcours, et se
-plante en ~3 s.
+Le chat confirme : `Forest planted · 559 trees · 31 spots kept clear`, puis
+`Forest refreshed · 20 cleared from your grass` quand tu bouges une marque.
 
 ### Le départ et la fin, marqués en marchant
 
