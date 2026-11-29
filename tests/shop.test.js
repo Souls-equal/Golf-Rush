@@ -538,3 +538,52 @@ test("the ground of a generated zone is complete: missing columns are rebuilt", 
   }
   assert.equal(missing, 0, missing + " columns of the zone have no ground");
 });
+
+test("Bring my ball sits in Bloxd's utilities category, only with a ball", () => {
+  const world = createWorld();
+  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  join(world, "p1", [2.5, 21, 2.5]);
+
+  /* Sans balle : l'article existe, mais il est caché. Et il vit dans la
+   * catégorie par défaut de Bloxd, pas dans les nôtres (on ne la configure
+   * pas : elle garde son titre et son icône). */
+  const idle = world.shopItem("p1", "util.ball");
+  assert.ok(idle, "no 'Bring my ball' item");
+  assert.equal(idle.categoryKey, "classicGame:utilities");
+  assert.equal(idle.hidden, true);
+  assert.equal(world.state.categories.get("classicGame:utilities"), undefined, "the default category must not be reconfigured");
+
+  /* Un trou sur le sol d'essai, puis une partie : là, le joueur a une balle. */
+  world.callbacks.playerCommand("p1", "/gr new links");
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 10.5, 21, 20.5);
+  world.buy("p1", "create.hole");
+  world.buy("p1", "create.add", "3");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "play.map", "links · links");
+  world.tick(10);
+  const ball = world.ballOf("p1");
+  assert.ok(ball, "no ball on the hole");
+
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  const shown = world.shopItem("p1", "util.ball");
+  assert.notEqual(shown.hidden, true, "the item must show when the player has a ball");
+  assert.equal(shown.buyButtonText, "Bring");
+  assert.equal(shown.image, "White Wool");
+
+  /* La balle traîne plus loin : le clic la ramène aux pieds du joueur. */
+  world.api.setPosition(ball.id, 15.5, 21.3, 15.5);
+  world.api.setPosition("p1", 4.5, 21, 4.5);
+  world.buy("p1", "util.ball");
+  world.tick(5);
+  assert.match(world.text(), /Ball brought to your feet/);
+  const back = world.ballOf("p1");
+  assert.ok(back, "no ball after 'Bring my ball'");
+  const pos = world.api.getPosition(back.id);
+  assert.ok(Math.hypot(pos[0] - 4.5, pos[2] - 4.5) < 4, "the ball did not come back: " + pos.join(","));
+
+  /* Plus de balle (partie quittée) : l'article disparaît. */
+  world.buy("p1", "play.stop");
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "util.ball").hidden, true);
+});

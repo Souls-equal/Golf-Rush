@@ -41,6 +41,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | Catégorie | Boutons |
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
+| **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
 | **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) · puis les outils : **Edit a map**, **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
@@ -64,8 +65,8 @@ jamais l'action, on choisit **puis** on appuie sur le bouton de l'article
 (`canBuy: false`) au lieu de laisser tourner en rond.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
-vent — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne peut pas
-afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
+balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
+peut pas afficher un état périmé. « Leave the round » et « Play again » n'apparaissent
 qu'en partie ; les boutons de construction n'apparaissent qu'au propriétaire.
 
 > Il reste une **console cachée** pour le propriétaire (réparation en jeu,

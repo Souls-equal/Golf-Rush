@@ -11,6 +11,11 @@
  * téléporte le joueur. Le seed est le premier bouton de Create parce que c'est
  * lui qui définit le terrain.
  *
+ * Un seul article vit hors de nos deux catégories : « Bring my ball », dans la
+ * catégorie **par défaut** de Bloxd `classicGame:utilities` (on ne la configure
+ * pas, elle garde son titre et son icône). Il n'apparaît que si le joueur a
+ * vraiment une balle en jeu.
+ *
  * Un article de shop est un bouton : `cost` n'est pas renseigné, donc rien
  * n'est débité, et `onPlayerBoughtShopItem` reçoit la clé de l'article. Ses
  * articles qui dépendent du joueur (brouillon en cours, map choisie, vent)
@@ -47,6 +52,7 @@
 import { GEN } from "../config.js";
 import { text } from "../utils/text.js";
 import * as actions from "./actions.js";
+import * as balls from "./ball.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as session from "./session.js";
@@ -54,6 +60,9 @@ import * as store from "./store.js";
 
 export const PLAY = "golf.play";
 export const CREATE = "golf.create";
+/* La catégorie « utilitaires » de Bloxd : on y pose un article, on ne la
+ * configure pas — elle garde son titre, sa description et son icône. */
+export const UTIL = "classicGame:utilities";
 
 const MAIN_ID = "main";
 const SIZES = [48, 64, 96, 128, 192];
@@ -219,6 +228,32 @@ export function boot() {
   buildHoles();
   buildPlay();
   buildCreate();
+  /* Global et caché : `refresh(joueur)` le montre à ceux qui ont une balle. */
+  put(UTIL, "util.ball", ballSpec(false));
+}
+
+/**
+ * Le seul article des utilitaires : ramener sa balle à ses pieds.
+ * @param {boolean} show le joueur a-t-il une balle en jeu ?
+ */
+function ballSpec(show) {
+  const spec = {
+    image: "White Wool",
+    title: "Bring my ball",
+    description: "Bring your ball to your feet. Costs one stroke.",
+    buy: "Bring",
+    priority: 100,
+  };
+  if (!show) spec.hidden = true;
+  return spec;
+}
+
+/** Le joueur a-t-il une balle en jeu ? (seule condition pour voir l'article) */
+function hasBall(playerId) {
+  if (!session.isPlaying(playerId)) return false;
+  const current = session.get(playerId);
+  if (!current || !current.ballId) return false;
+  return balls.exists(current.ballId);
 }
 
 function buildHoles() {
@@ -493,6 +528,9 @@ export function refresh(playerId) {
 
   /* --- Create --- */
   writeCreate(playerId, owner);
+
+  /* --- Utilitaires (catégorie de Bloxd) : seulement avec une balle --- */
+  putFor(playerId, UTIL, "util.ball", ballSpec(hasBall(playerId)));
 }
 
 function hiddenCopy() {
@@ -546,6 +584,9 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       actions.startCourse(playerId, chosen);
       break;
     }
+    case "util.ball":
+      actions.bringBall(playerId);
+      break;
     case "play.again":
       actions.again(playerId);
       break;

@@ -340,6 +340,11 @@ Create     create.seed (chiffres seulement) → create.zone (taille)
            → create.tee, create.hole (liste des maps) → create.add (nombre de
            coups) · outils : create.select, create.undo, create.remove,
            create.autopar (liste des maps), create.dump, create.reload
+utilitaires util.ball (« Bring my ball ») dans la catégorie PAR DÉFAUT de Bloxd
+           `classicGame:utilities`, qu'on ne configure pas : elle garde son
+           titre et son icône. L'article est `hidden` tant que le joueur n'a
+           pas de balle en jeu (`session.isPlaying` + `ball.exists(ballId)`),
+           donc il n'apparaît qu'en partie.
 ```
 
 Deux catégories, et pas une de plus : **Play** et **Create** (`You can build
@@ -401,7 +406,7 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   quatre fichiers de génération (test sur les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/shop.test.js` (15 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (16 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
   **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
@@ -423,7 +428,9 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   ne reste **aucune** colonne sans sol dans toute la zone. D'autres vérifient
   le Shop lui-même : deux catégories (plus de Clubhouse ni de Tuning), le seed
   en premier bouton, plus de bouton d'info ni de « New map », et le nombre de
-  coups tapé au clavier au lieu d'une liste.
+  coups tapé au clavier au lieu d'une liste, et « Bring my ball » caché sans
+  balle, visible en partie, cliquable pour ramener la balle (catégorie
+  `classicGame:utilities`, jamais configurée).
   un clic sur « Mark the tee » marque la map
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
