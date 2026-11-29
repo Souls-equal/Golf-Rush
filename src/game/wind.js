@@ -3,15 +3,20 @@
  * Pourquoi un seul vent : c'est une course. Deux joueurs qui s'élancent en même
  * temps doivent subir le même temps, sinon le classement ne veut rien dire.
  *
- * Le vent tourne toutes les `WIND.changeMs` millisecondes, prévient les joueurs
- * (direction + vitesse), et pousse la balle en vol — le calcul est dans
- * `src/core/wind.js`, ce module ne fait que l'horloge, l'annonce et les
- * particules.
+ * Le vent tourne toutes les `WIND.changeMs` millisecondes, s'affiche dans le
+ * panneau de droite de chaque joueur (`RightInfoText`, direction + vitesse) et
+ * pousse la balle en vol — le calcul est dans `src/core/wind.js`, ce module ne
+ * fait que l'horloge, l'affichage et les particules.
  *
- * Les particules sont la seule indication VISIBLE du vent : de petits points
- * blancs qui passent autour de chaque joueur en course, dans le sens du vent.
- * Elles sont émises en amont du joueur pour qu'on les voie traverser l'espace
- * et partir sous le vent, pas naître dans son dos.
+ * Rien n'est annoncé dans le chat : un vent qui tourne toutes les 45 s y
+ * mettrait une ligne au milieu de chaque partie. Le panneau de droite, lui,
+ * reste lisible sans rien interrompre.
+ *
+ * Dans le monde, la seule indication VISIBLE du vent est une volée de petits
+ * points blancs qui passent autour de chaque joueur en course, dans le sens du
+ * vent. Elles sont émises en amont du joueur pour qu'on les voie traverser
+ * l'espace et partir sous le vent, pas naître dans son dos. La valeur exacte
+ * (direction, vitesse) est dans le panneau de droite.
  */
 
 import { WIND } from "../config.js";
@@ -35,11 +40,21 @@ function randomSpeed() {
   return min + Math.random() * (max - min);
 }
 
-function announce(nowMs, previous) {
+/**
+ * Le vent a changé : on réécrit le panneau de droite de TOUT LE MONDE. Le vent
+ * est mondial, donc l'affichage l'est aussi ; un joueur qui arrive reçoit le
+ * sien à l'arrivée (voir `worldCode.onPlayerJoin`).
+ */
+function announce() {
   if (!current) return;
-  const where = compassOf(current.angleDeg);
-  const speed = Math.round(current.speed * 10) / 10;
-  hud.windChanged(where, speed, previous ? compassOf(previous.angleDeg) : null);
+  let ids = [];
+  try {
+    ids = api.getPlayerIds() || [];
+  } catch (_) {
+    ids = [];
+  }
+  const info = state();
+  for (let i = 0; i < ids.length; i++) hud.showWind(ids[i], info);
 }
 
 /** Le vent courant (toujours défini après le premier tick). */
@@ -70,15 +85,17 @@ export function setEnabled(value, nowMs) {
     current = windVector(randomAngle(), randomSpeed());
     nextChangeMs = (Number(nowMs) || Date.now()) + Math.max(5000, Number(WIND.changeMs) || 45000);
   }
+  /* « Wind off » / remis : le panneau doit le dire tout de suite, sinon il
+   * annonce encore le vent d'avant. */
+  if (current) announce();
   return enabled;
 }
 
 /** Force une rafale immédiate (bouton de test, `/gr wind now`). */
 export function gust(nowMs) {
-  const previous = current;
   current = current ? shiftWind(current, WIND) : windVector(randomAngle(), randomSpeed());
   nextChangeMs = (Number(nowMs) || Date.now()) + Math.max(5000, Number(WIND.changeMs) || 45000);
-  announce(nowMs, previous);
+  announce();
   return state();
 }
 
@@ -161,14 +178,12 @@ export function onTick(nowMs, playerIds) {
   if (!current) {
     current = windVector(randomAngle(), randomSpeed());
     nextChangeMs = now + Math.max(5000, Number(WIND.changeMs) || 45000);
-    /* Premier vent : on le dit une fois, sinon les joueurs ne comprennent pas
-     * d'où viennent les particules. */
-    announce(now, null);
+    /* Premier vent : le panneau de droite l'affiche pour la première fois. */
+    announce();
   } else if (now >= nextChangeMs) {
-    const previous = current;
     current = shiftWind(current, WIND);
     nextChangeMs = now + Math.max(5000, Number(WIND.changeMs) || 45000);
-    announce(now, previous);
+    announce();
   }
 
   if (!enabled || !Array.isArray(playerIds) || playerIds.length === 0) return;

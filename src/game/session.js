@@ -726,7 +726,7 @@ function finish(session) {
   /* Where to go now that the round is over: the next course in the list (the
    * same one when there is only one), pointed at by a HUD arrow. Walking back
    * is the player's job — the game never teleports them after a shot. */
-  const next = store.nextCourseAfter(session.course.id);
+  const next = store.nextCourseAfter(session.course.id, session.playerId);
   const nextHole = next && next.holes && next.holes[0];
   const tee = nextHole ? course.teeSpawn(nextHole) : null;
   if (tee) {

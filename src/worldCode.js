@@ -112,12 +112,9 @@ onPlayerJoin = (playerId) => {
     session.stop(playerId);
     charge.cancel(playerId);
     hud.welcome(playerId);
-    const weather = wind.state();
-    if (weather.enabled && weather.speed > 0) {
-      hud.info(playerId, [
-        text("Wind: toward the " + weather.direction + " at " + Math.round(weather.speed * 10) / 10 + " b/s · higher shots drift more.", hud.COLOURS.info),
-      ]);
-    }
+    /* Le vent vit dans le panneau de droite, pas dans le chat : le joueur
+     * l'a sous les yeux en permanence, et il suit les changements tout seul. */
+    hud.showWind(playerId, wind.state());
     /* Les articles du Shop qui dépendent de ce joueur (sa partie, son
      * brouillon de map, son vent) sont réécrits pour lui. */
     shop.refresh(playerId);
@@ -140,6 +137,7 @@ onPlayerJoin = (playerId) => {
 onPlayerLeave = (playerId) => {
   try {
     charge.forget(playerId);
+    hud.clearRightInfo(playerId);
     session.stop(playerId);
     commands.forgetPlayer(playerId);
     identity.forget(playerId);
@@ -157,7 +155,8 @@ onBlockStandStart = (playerId, x, y, z) => {
   try {
     bootstrap();
     if (session.isPlaying(playerId)) return;
-    const target = store.courseStartingAt(x, y, z);
+    /* Les brouillons des autres ne se lancent pas en marchant dessus. */
+    const target = store.courseStartingAt(x, y, z, playerId);
     if (!target) return;
     const result = session.start(playerId, target, Date.now());
     if (result.ok) {

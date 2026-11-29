@@ -33,6 +33,70 @@ export function flying(playerId, parts, lifetimeMs) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Right info box (client option `RightInfoText`)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Le panneau de droite de Bloxd. C'est un `clientOption` : il RESTE affiché
+ * tant qu'on ne le réécrit pas, joueur par joueur. C'est exactement ce qu'il
+ * faut pour le vent — une valeur lente, mondiale, qu'on veut pouvoir lire à
+ * tout moment sans qu'elle arrive dans le chat à chaque changement.
+ *
+ * `parts` accepte un tableau de morceaux `{ str, style:{ color } }`, comme le
+ * chat (`CustomTextStyling` dans l'API de Bloxd) : un `\n` dans `str` fait la
+ * ligne suivante.
+ */
+export function rightInfo(playerId, parts) {
+  if (!playerId) return false;
+  try {
+    if (typeof api.setClientOption === "function") {
+      api.setClientOption(playerId, "RightInfoText", parts);
+      return true;
+    }
+    if (typeof api.setClientOptions === "function") {
+      api.setClientOptions(playerId, { RightInfoText: parts });
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/** Rend le panneau de droite au moteur (valeur par défaut : vide). */
+export function clearRightInfo(playerId) {
+  if (!playerId) return false;
+  try {
+    if (typeof api.setClientOptionToDefault === "function") {
+      api.setClientOptionToDefault(playerId, "RightInfoText");
+      return true;
+    }
+  } catch (_) {}
+  return rightInfo(playerId, "");
+}
+
+/**
+ * Le vent, dans le panneau de droite : direction, vitesse, et rien d'autre.
+ * C'est la SEULE annonce du vent (avec les particules) : plus une ligne dans
+ * le chat à chaque changement, elle noyait les coups.
+ *
+ * @param {object} info l'état renvoyé par `wind.state()`
+ */
+export function showWind(playerId, info) {
+  const speed = Math.round((Number(info && info.speed) || 0) * 10) / 10;
+  const parts = [bold("Golf Rush\n", COLOURS.title)];
+  if (!info || info.enabled === false) {
+    parts.push(text("Wind off\n", COLOURS.warn));
+    parts.push(text("shots fly straight", COLOURS.info));
+  } else if (!(speed > 0)) {
+    parts.push(text("Wind calm", COLOURS.info));
+  } else {
+    parts.push(text("Wind ", COLOURS.info));
+    parts.push({ str: info.direction + " · " + speed + " b/s\n", style: { color: COLOURS.stroke } });
+    parts.push(text("higher shots drift more", COLOURS.info));
+  }
+  return rightInfo(playerId, parts);
+}
+
+/* ------------------------------------------------------------------ *
  * Charge bar
  * ------------------------------------------------------------------ */
 
@@ -212,14 +276,14 @@ export function ballResting(playerId, strokes, distanceToHole, par) {
   ]);
 }
 
-/** The wind turned: one line for everyone, direction and speed. */
-export function windChanged(direction, speed, previousDirection) {
+/** Une map vient d'être publiée : tout le monde peut la jouer. */
+export function published(name, holes, author, colour) {
   sayAll([
     bold("[Golf Rush] ", COLOURS.title),
-    text(previousDirection ? "Wind turns: " : "Wind: ", COLOURS.info),
-    bold("toward the " + direction, COLOURS.stroke),
-    text(" · " + speed + " b/s", COLOURS.info),
-    text(" · higher shots drift more", COLOURS.info),
+    text("New course: ", COLOURS.info),
+    bold(name, colour || COLOURS.stroke),
+    text(" · " + holes + " hole" + (holes === 1 ? "" : "s") + " by " + author, COLOURS.info),
+    text(" · Play → A player's map", COLOURS.good),
   ]);
 }
 

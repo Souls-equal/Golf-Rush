@@ -42,11 +42,11 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) · puis **Edit a map** et **Delete a map** |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin) → **Add the hole** (le nombre de coups se tape, puis `Add`) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play) · puis **Edit a map** (le renommer : le bouton devient **Rename the map**) et **Delete a map** |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
-jouer, `Compass` pour choisir, `Book` pour lire, `Iron Hoe`/`Iron Hammer` pour
+jouer, `Compass` pour choisir, `Book` pour publier, `Iron Hoe`/`Iron Hammer` pour
 les clubs, `Wrench` pour retirer, `Bedrock` pour supprimer, `Block of Gold` et
 `Finish Block` pour les marques, `Stick` pour le seed). Une seule famille
 d'images dans tout le Shop — jamais
@@ -55,14 +55,15 @@ existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
 
 **Chaque bouton porte sa propre saisie, et se valide avec son propre bouton.**
 La liste des maps est posée sur *tous* les boutons de Create qui agissent sur une
-map (**Edit a map**, **Mark the tee**, **Mark the hole**, **Remove the last
-hole**, **Delete a map**, **Recompute the pars**) : la map affichée est celle que
-le bouton va utiliser (`initialValue`), donc plus de sélection invisible à
-deviner. Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche
+map (**Edit a map**, **Mark the tee**, **Mark the hole**, **Delete a map**) : la
+map affichée est celle que le bouton va utiliser (`initialValue`), donc plus de
+sélection invisible à deviner. **Publish the map** n'en a pas besoin : il agit
+sur la map éditée et son texte la nomme (`Publishes gen-2 under the name you
+type.`). Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche
 jamais l'action, on choisit **puis** on appuie sur le bouton de l'article
-(`buyButtonText` : *Generate*, *Create*, *Select*, *Mark*, *Add*, *Remove*,
-*Delete*, *Recompute*, *Set*). Un bouton qui ne peut rien faire est désactivé
-(`canBuy: false`) au lieu de laisser tourner en rond.
+(`buyButtonText` : *Generate*, *Select*, *Mark*, *Add*, *Publish*, *Delete*,
+*Set*). Un bouton qui ne peut rien faire est désactivé (`canBuy: false`) ou
+masqué au lieu de laisser tourner en rond.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
@@ -142,10 +143,23 @@ le coup (et le score va à son propriétaire).
 ## Le vent
 
 Un seul vent pour tout le monde (c'est une course : le même temps pour tous).
-Il tourne toutes les 45 s, s'annonce en clair, et **pousse la balle en l'air** —
-d'autant plus qu'elle est haute : au sol, aucune poussée ; à 16 blocs, la
-poussée maximale. Un wedge (arc très haut) est donc bien plus sensible qu'un
-putter qui roule.
+Il tourne toutes les 45 s et **pousse la balle en l'air** — d'autant plus qu'elle
+est haute : au sol, aucune poussée ; à 16 blocs, la poussée maximale. Un wedge
+(arc très haut) est donc bien plus sensible qu'un putter qui roule.
+
+**Il s'affiche dans le panneau de droite** (`api.setClientOption(joueur,
+"RightInfoText", …)`), pas dans le chat :
+
+```
+Golf Rush
+Wind west · 6.2 b/s
+higher shots drift more
+```
+
+Un vent qui tourne toutes les 45 s mettait une ligne au milieu de chaque partie :
+le panneau de droite se lit sans rien interrompre, et il reste affiché jusqu'au
+changement suivant (`/gr wind off` y écrit « Wind off »). Un joueur qui arrive
+reçoit le vent courant à son arrivée.
 
 ```
 /gr wind              ← direction (boussole), vitesse, état
@@ -153,7 +167,7 @@ putter qui roule.
 /gr wind off / on     ← coupe le vent et ses particules, ou les remet
 ```
 
-La seule indication **visible** est une volée de **particules blanches** autour
+La seconde indication **visible** est une volée de **particules blanches** autour
 de chaque joueur en course : elles naissent en amont et traversent l'espace du
 joueur dans le sens du vent (`playParticleEffect`, texture `drift`). Les réglages
 sont dans `WIND` (`src/config.js`) : `minSpeed`/`maxSpeed`, `changeMs`,
@@ -281,16 +295,25 @@ Create → Mark the tee             ← Block of Gold + tablier d'herbe
 (se placer sur le bloc du trou)
 Create → Mark the hole            ← Finish Block + anneau d'herbe + green
 Create → Add the hole, 3          ← le nombre de coups se tape
+Create → Publish the map,
+         « Sunset Links »         ← le nom de la course se tape
 ```
 
 Pas de bouton « New map » : générer une zone **crée** la map (`gen-1`,
 `gen-2`, …) et y téléporte le joueur.
 
+**Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
+map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**
+apparaît dès que la map a un trou (avant, elle ne se jouerait pas) : il demande
+son nom au clavier, la rend jouable par tout le monde et l'annonce en une ligne.
+Le geste se répète pour la **renommer** — le bouton devient alors *Rename the
+map*. Tant qu'elle n'est pas publiée, personne d'autre ne la voit, et marcher sur
+son départ ne lance rien.
+
 Répète pour chaque trou, puis `/gr dump` (console du propriétaire) affiche la
-table prête à coller dans [`src/config.js`](src/config.js). Les maps sont aussi
-sauvegardées dans la base du lobby : elles survivent à un redémarrage même sans
-rebuild. Le bouton **Editing …** affiche en permanence la map choisie et l'état
-du brouillon (`Tee ✓ · Hole — · 3 holes`).
+table prête à coller dans [`src/config.js`](src/config.js) (un brouillon y garde
+`published: false`). Les maps sont aussi sauvegardées dans la base du lobby :
+elles survivent à un redémarrage même sans rebuild.
 
 Le **premier trou** d'une map sert de plaque de départ : monter sur son bloc
 lance la partie, sans commande (comme les pads de difficulté de Dungeon Break).
@@ -307,7 +330,7 @@ indique où elle est.
 
 ### Recaculer les pars
 
-`Create → Recompute the pars` recalcule chaque par à partir de la distance réelle
+`/gr autopar` (console du propriétaire) recalcule chaque par à partir de la distance réelle
 `tee → hole` et de la portée d'un coup plein (`shotEstimate`, 90 blocs) :
 
 ```
@@ -315,8 +338,8 @@ par = 2 + ceil(distance / shotEstimate), borné 3 → 7
 ```
 
 Les 14 pars livrés viennent de ce calcul (42 blocs → par 3, 400 blocs → par 7).
-Une fois `maxSpeed` calibré en jeu, relance **Recompute the pars** puis **Export
-the map table** si tu veux figer la table dans `src/config.js`.
+Une fois `maxSpeed` calibré en jeu, relance `/gr autopar` puis `/gr dump` si tu
+veux figer la table dans `src/config.js`.
 
 ### À la main
 

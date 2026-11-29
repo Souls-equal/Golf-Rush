@@ -7,7 +7,7 @@
  * Trois familles :
  *   - PLAY   : jouer un trou, pratiquer sur place, rejouer, quitter ;
  *   - BUILD  : créer un parcours en marchant (départ, trou, ajout), générer
- *              une zone, supprimer, exporter ;
+ *              une zone, publier la map sous son nom, supprimer, exporter ;
  *   - SYSTEM : vent, clubs, réglages, classements.
  *
  * Tout ce qu'un joueur lit ici est en anglais ; les commentaires restent en
@@ -328,7 +328,10 @@ export function createCourse(playerId, id, name) {
     hud.plainError(playerId, [text("Give the map a name (letters and digits).", hud.COLOURS.bad)]);
     return null;
   }
-  const created = store.addCourse(clean, name || clean);
+  const created = store.addCourse(clean, name || clean, {
+    owner: store.ownerKey(playerId),
+    published: false,
+  });
   if (!created) {
     hud.plainError(playerId, [text("A map named \"" + clean + "\" already exists — pick it in Edit a map.", hud.COLOURS.bad)]);
     return null;
@@ -514,6 +517,61 @@ export function addHole(playerId, parToken) {
   say(playerId, [text("  " + course.pasteHole(hole.tee, hole.hole, hole.par), hud.COLOURS.stroke)]);
   state.tee = null;
   state.hole = null;
+  return true;
+}
+
+/* Le nom d'une course se tape : on garde les caractères lisibles et on borne
+ * la longueur, sinon un nom de 200 caractères casse la liste de Play. */
+const MAX_NAME = 24;
+
+function cleanName(token) {
+  const raw = String(token === undefined || token === null ? "" : token)
+    /* Tout ce qui n'est pas imprimable devient une espace : le nom finit
+     * dans une liste du Shop et dans le chat. */
+    .replace(/[^\x20-\x7e]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return raw.slice(0, MAX_NAME).trim();
+}
+
+/**
+ * Publie la map en cours d'édition sous un nom : c'est le geste qui la rend
+ * jouable par TOUT LE MONDE (`Play → A player's map`). Tant qu'elle n'est pas
+ * publiée, elle reste un brouillon : son auteur seul la voit dans Play, donc il
+ * peut essayer son parcours avant de le montrer.
+ *
+ * Republiable : publier une map déjà publiée la renomme.
+ */
+export function publishCourse(playerId, nameToken) {
+  const target = editingCourse(playerId);
+  if (!target) {
+    hud.plainError(playerId, [text("No map yet: Create → Generate a zone first.", hud.COLOURS.bad)]);
+    return false;
+  }
+  if (!target.holes.length) {
+    hud.plainError(playerId, [
+      text("A course needs a hole: mark the tee, mark the hole, add the hole, then publish. ", hud.COLOURS.bad),
+    ]);
+    return false;
+  }
+  const name = cleanName(nameToken);
+  if (!name) {
+    hud.plainError(playerId, [text("Type the name of the course, then press Publish.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const first = !store.isPublished(target);
+  if (!store.publishCourse(target, name)) {
+    hud.plainError(playerId, [text("Could not save the course.", hud.COLOURS.bad)]);
+    return false;
+  }
+  const holes = target.holes.length;
+  hud.info(playerId, [
+    text(first ? "Published " : "Renamed to ", hud.COLOURS.good),
+    bold(name, hud.COLOURS.title),
+    text(" · " + target.id + " · " + holes + " hole(s) · it is in Play → A player's map.", hud.COLOURS.info),
+  ]);
+  /* Tout le monde l'apprend : c'est le moment où la map devient publique. */
+  hud.published(name, holes, session.playerName(playerId));
   return true;
 }
 

@@ -193,7 +193,7 @@ src/core/gen.js          plan de zone procédurale, bruit, rectangles (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
-src/game/wind.js         vent du monde : horloge, annonces, particules blanches
+src/game/wind.js         vent du monde : horloge, panneau de droite, particules
 src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
@@ -282,7 +282,8 @@ Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis grand disque d'herbe (finishRadius)
                   puis green d'herbe de jungle (greenRadius)
                   puis la surface du centre → "Finish Block"
-Add the hole   ─► store.addHole(tee, hole, par) — la map devient jouable
+Add the hole   ─► store.addHole(tee, hole, par) — la map a un trou
+Publish the map ─► store.publishCourse(map, nom) — la map s'ouvre à tout le monde
 ```
 
 Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
@@ -335,10 +336,12 @@ est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité)
 
 ```
 Play       play.hole.N (un par trou du parcours principal), play.practice,
-           play.map (liste des maps), play.again, play.stop
+           play.map (liste des maps publiées, plus les brouillons du joueur),
+           play.again, play.stop
 Create     create.seed (chiffres seulement) → create.zone (taille)
            → create.tee, create.hole (liste des maps) → create.add (nombre de
-           coups) · outils : create.select, create.remove (liste des maps)
+           coups) → create.publish (nom au clavier) · outils : create.select,
+           create.remove (liste des maps)
 utilitaires util.ball (« Bring my ball ») dans la catégorie PAR DÉFAUT de Bloxd
            `classicGame:utilities`, qu'on ne configure pas : elle garde son
            titre et son icône. L'article est `hidden` tant que le joueur n'a
@@ -353,10 +356,30 @@ Shop ; leurs gestes restent au propriétaire par la console (`/gr status`,
 
 Create se lit de haut en bas comme une recette : **le seed d'abord** (c'est lui
 qui définit le terrain), puis **Generate a zone** (on choisit la taille, on
-appuie, on est téléporté), puis les deux marques marchées et le nombre de coups.
-Il n'y a **pas de bouton « New map »** — générer une zone crée la map (`gen-N`)
-et l'installe comme map éditée — et plus de bouton d'info « Editing … » : le
-premier bouton est le seed.
+appuie, on est téléporté), puis les deux marques marchées, le nombre de coups, et
+enfin **Publish the map**. Il n'y a **pas de bouton « New map »** — générer une
+zone crée la map (`gen-N`) et l'installe comme map éditée — et plus de bouton
+d'info « Editing … » : le premier bouton est le seed.
+
+### Brouillon → publiée
+
+Une map naît **brouillon** : `published: false` et `owner` = l'id de base de son
+auteur (`store.ownerKey`). Conséquences, toutes dans `store.js` :
+
+- `store.playableCourses(joueur)` = les maps publiées **plus** les brouillons de
+  ce joueur — il peut donc essayer son parcours avant de le montrer ;
+- `store.canPlay(map, joueur)` garde les autres dehors, y compris par
+  `courseStartingAt` (marcher sur le départ d'un brouillon ne lance rien) et par
+  `nextCourseAfter` (la flèche de fin ne propose que du jouable) ;
+- `store.publishCourse(map, nom)` écrit le nom et `published: true`, puis
+  sauvegarde : la map entre dans Play pour tout le monde, et `shop.rebuild()`
+  réécrit la liste publique immédiatement.
+
+Le drapeau est **absent** sur les maps d'avant cette version (et sur celles de
+`src/config.js`) : `isPublished` les considère publiées, sinon un monde existant
+perdrait ses maps au premier redémarrage. `/gr dump` écrit `published: false`
+pour un brouillon, pour qu'un copier-coller dans `config.js` ne le publie pas
+par accident.
 
 Quatre gestes de maintenance ont aussi quitté le Shop : **Export the map
 table**, **Reload from the database**, **Recompute the pars** et **Remove the
@@ -373,7 +396,9 @@ d'une valeur porte son `userInput` et se valide avec son `buyButtonText` :
   par « Edit a map » avant chaque marque) ;
 - `create.seed` est un champ **nombre** (`type: "number"`, chiffres seulement :
   `actions.setSeed` refuse les lettres), `create.add` aussi (le nombre de coups
-  se tape, borné à 1 → 20), `create.zone` garde sa liste de tailles ;
+  se tape, borné à 1 → 20), `create.publish` est un champ **texte** (le nom de
+  la course, nettoyé et borné à 24 caractères par `actions.publishCourse`),
+  `create.zone` garde sa liste de tailles ;
 - **jamais `autoSubmit`** : dérouler une liste ne doit pas déclencher l'action,
   sinon on ne peut plus choisir sans agir — et comme `refresh()` réécrit les
   articles du joueur après chaque clic, un `autoSubmit` pouvait rejouer un clic
@@ -402,6 +427,24 @@ existe (une faute de frappe donnerait une case vide).
 `(clé d'article, saisie)` en appel. La console `/gr` du propriétaire appelle les
 mêmes fonctions, donc les tests couvrent les deux chemins.
 
+## 9 quater. Ce que le joueur voit
+
+Trois surfaces, et chacune a son rôle :
+
+| Surface | API | Pour quoi |
+| --- | --- | --- |
+| **chat** | `sendMessage` / `broadcastMessage` | un événement, une fois : un coup, un trou, une pénalité, une map publiée |
+| **panneau de droite** | `setClientOption(joueur, "RightInfoText", parties)` | une valeur LENTE qu'on veut lire à tout moment : le vent |
+| **milieu de l'écran** | `sendFlyingMiddleMessage`, `initiateMiddleScreenBar` | le coup en cours, le verdict d'un trou |
+
+Le panneau de droite est un `clientOption` : il **reste** affiché tant qu'on ne
+le réécrit pas, joueur par joueur. C'est ce qui a fait sortir le vent du chat —
+il tournait toutes les 45 s, donc une ligne au milieu de chaque partie. Il est
+réécrit à trois moments seulement : au premier vent, à chaque changement, et à
+l'arrivée d'un joueur (sinon il ne verrait rien). `hud.showWind` compose les
+parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
+`hud.clearRightInfo` rend le panneau au moteur quand le joueur s'en va.
+
 ## 10. Tests
 
 - `tests/gen.test.js` (10 cas) : la zone sans monde Bloxd — même seed = mêmes
@@ -411,7 +454,7 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   quatre fichiers de génération (test sur les sources).
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/shop.test.js` (17 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (18 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
   **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
@@ -438,6 +481,12 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   `classicGame:utilities`, jamais configurée), et que les quatre boutons
   export / reload / recompute / undo ont bien disparu du Shop alors que
   `/gr dump`, `/gr reload`, `/gr autopar` et `/gr undo` fonctionnent encore.
+  Un dernier cas suit une course de la génération à la publication : pas de
+  bouton **Publish the map** tant qu'il n'y a pas de trou, un champ texte pour
+  le nom, un brouillon que son auteur seul voit (et sur le départ duquel
+  marcher ne lance rien pour les autres), puis la map publiée qui apparaît dans
+  la liste de tous, se lance en montant sur son départ, et dont le bouton
+  devient *Rename the map* avec le nom courant déjà dedans.
   un clic sur « Mark the tee » marque la map
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne
@@ -453,7 +502,8 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
   qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
   interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
   que les clubs sont distribués **renommés** (`customDisplayName`), que le vent
-  ne pousse qu'en l'air et que ses particules sont blanches, qu'une zone
+  ne pousse qu'en l'air, qu'il s'affiche dans le panneau de droite sans une
+  ligne de chat, et que ses particules sont blanches, qu'une zone
   procédurale est posée loin (fairway et végétation seulement, sans trou), que
   `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
   l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté

@@ -431,7 +431,15 @@ function finish() {
    * Le seed (et la taille) sont enregistrés avec elle : c'est tout ce qu'il
    * faut pour retrouver ce terrain, et les marques s'en servent comme seed de
    * peinture. */
-  const meta = { seed: current.seed, size: plan.size };
+  const meta = {
+    seed: current.seed,
+    size: plan.size,
+    /* La zone appartient à celui qui la génère, et naît en BROUILLON : elle
+     * n'entre dans Play qu'une fois publiée sous son nom
+     * (Create → Publish the map). */
+    owner: store.ownerKey(current.playerId),
+    published: false,
+  };
   let courseRef = store.addCourse("gen-" + zoneCounter, "Procedural Zone " + zoneCounter, meta);
   if (!courseRef) courseRef = store.addCourse("gen-" + zoneCounter + "-" + Date.now(), "Procedural Zone " + zoneCounter, meta);
   if (courseRef && current.onCourse) {
