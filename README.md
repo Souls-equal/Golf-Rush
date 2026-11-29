@@ -121,8 +121,38 @@ du parcours suivant dans la liste, ou le même s'il n'y en a qu'un.
 | `/gr ball` | ramener sa balle à ses pieds (+1 coup) |
 | `/gr clubs` | les quatre clubs, leur item, et `give` / `rename` |
 | `/gr wind` | direction et vitesse du vent (`now`, `off`, `on` pour le propriétaire) |
+| `/gr random [taille]` | génère une zone procédurale au hasard et t'y téléporte (propriétaire) |
 | `/gr top` · `/gr pb` | classement de la session · records personnels |
 | `/gr practice` | mode entraînement : rien n'est construit, rien n'est compté |
+
+---
+
+## Zones procédurales (`/gr random`)
+
+Une commande construit une zone complète **très loin** des parcours construits à
+la main, pour que deux parcours ne puissent jamais se superposer :
+
+```
+/gr random          ← zone de 128 × 128
+/gr random 96       ← taille choisie (48 → 192)
+```
+
+- **Position aléatoire** : X et Z dans ±100 000, Y entre 1 000 et 100 000
+  (`GEN.range`).
+- **Palette** : sol du fairway en `Overgrown Pine Grass Block` avec une couche
+  de `Pine Grass` juste au-dessus (la végétation), green en `Overgrown Jungle
+  Grass Block` (contour organique autour du trou), le reste en `Overgrown Grass
+  Block`.
+- **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
+  900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
+- **Le joueur est téléporté à la fin**, pas pendant : il n'y a pas de sol avant.
+- Le trou est **enregistré comme parcours** (`gen-1`, `gen-2`, …) : marcher sur
+  le départ lance la partie, ou `/gr start gen-1`. `/gr delmap gen-1` l'oublie.
+
+Commande réservée au propriétaire (elle écrit des milliers de blocs), une seule
+génération à la fois. Tout le tracé (forme du green, largeur du fairway, relief
+du rough, épaisseur du sol) est dans `GEN` (`src/config.js`) ; le plan est calculé
+par `src/core/gen.js` (pur, testé) et posé par `src/game/generator.js`.
 
 ---
 

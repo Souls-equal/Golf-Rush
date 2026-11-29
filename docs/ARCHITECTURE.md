@@ -189,10 +189,12 @@ src/core/swing.js        puissance + trajectoire   (pur)
 src/core/terrain.js      réaction des blocs        (pur)
 src/core/round.js        carnet de score           (pur)
 src/core/wind.js         vent : cap, rafales, poussée (pur)
+src/core/gen.js          plan de zone procédurale, bruit, rectangles (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
 src/game/wind.js         vent du monde : horloge, annonces, particules blanches
+src/game/generator.js    pose la zone par paquets, téléporte, enregistre le trou
 src/game/charge.js       clic maintenu → puissance (garde : club + près de sa balle)
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
 src/game/identity.js     une couleur par joueur (nametag + flèche)
@@ -204,11 +206,27 @@ src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
 src/utils/               scheduler en ticks, maths, texte
 ```
 
+## 9 bis. Zones procédurales
+
+```
+createPlan(seed, centre, size)  ─► plan (coordonnées monde, trou + départ)
+cellAt(plan, x, z)              ─► { kind, y, block, vegetation }
+rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
+createStream(plan)              ─► les rectangles, ligne par ligne, sans tout matérialiser
+```
+
+`/gr random` choisit un point au hasard dans `GEN.range` (±100 000 en X/Z, Y
+entre 1 000 et 100 000), calcule le plan, puis `src/game/generator.js` pose les
+rectangles **900 blocs et 60 appels par tick** au maximum (`GEN.budget`), avec un
+repli `setBlock` si `setBlockRect` manque. Une seule génération à la fois.
+À la fin : le trou est enregistré dans `store` (`gen-N`) et le joueur est
+téléporté sur le départ — pas avant, il n'y aurait pas de sol.
+
 ## 10. Tests
 
 - `tests/swing.test.js`, `terrain.test.js`, `round.test.js`,
   `scheduler.test.js` : logique pure, sans `api`.
-- `tests/world.test.js` (18 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (19 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que
   `/gr practice` **n'écrit aucun bloc**, joue un trou complet (construction en
@@ -219,8 +237,13 @@ src/utils/               scheduler en ticks, maths, texte
   qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
   interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
   que les clubs sont distribués **renommés** (`customDisplayName`), que le vent
-  ne pousse qu'en l'air et que ses particules sont blanches, et qu'aucune erreur
-  interne n'est journalisée. C'est le test qui attrape les erreurs d'API.
+  ne pousse qu'en l'air et que ses particules sont blanches, qu'une zone
+  procédurale est posée loin, dans la palette demandée, puis devient un trou
+  jouable, et qu'aucune erreur interne n'est journalisée. C'est le test qui
+  attrape les erreurs d'API.
+- `tests/gen.test.js` : le plan procédural (même seed → même zone, palette
+  exacte, green plat et organique, fairway qui porte sa végétation, rectangles
+  qui couvrent chaque ligne avec l'épaisseur, flux complet).
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic. D'où la
