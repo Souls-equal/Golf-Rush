@@ -250,38 +250,41 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.equal(Math.floor(pos[2]), 0);
 
   /* Le relief est photographié AVANT : il ne doit pas bouger d'un bloc. */
-  const before = heights(world, 0, 8, 20, Math.floor(pos[1]) + 4);
+  const before = heights(world, 0, 8, 22, Math.floor(pos[1]) + 4);
 
-  /* Il marque le départ : bloc d'or sous lui, tablier d'herbe autour. */
+  /* Il va marquer le départ au sud de la zone (z = -20) : bloc d'or sous lui,
+   * tablier d'herbe autour. */
+  const south = topAt(world, 0, -20, Math.floor(pos[1]) + 4);
+  assert.ok(south !== null, "no ground at z = -20");
+  world.api.setPosition("p1", 0.5, south + 1.05, -19.5);
   world.buy("p1", "create.tee");
-  world.tick(40);
+  world.tick(60);
   assert.match(world.text(), /Tee painted/);
-  const tee = [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
-  assert.equal(world.api.getBlock(tee[0], tee[1], tee[2]), GEN.blocks.tee, "no Block of Gold under the tee");
+  assert.equal(world.api.getBlock(0, south, -20), GEN.blocks.tee, "no Block of Gold under the tee");
   assert.ok(Array.from(world.state.blocks.values()).indexOf(GEN.blocks.grass) >= 0, "no grass apron");
 
-  /* Puis la fin, 20 blocs plus loin (même chunk, déjà chargé). */
-  let surface = null;
-  for (let y = Math.floor(pos[1]) + 4; y >= Math.floor(pos[1]) - 6; y--) {
-    const name = world.api.getBlock(0, y, 20);
-    if (name !== "Air" && name !== GEN.blocks.vegetation) {
-      surface = y;
-      break;
-    }
-  }
-  assert.ok(surface !== null, "no ground 20 blocks away");
-  world.api.setPosition("p1", 0.5, surface + 1.05, 20.5);
+  /* Puis la fin, tout au nord (z = 20) : le chemin qui les relie est tiré au
+   * sort à ce moment-là. */
+  const north = topAt(world, 0, 20, Math.floor(pos[1]) + 4);
+  assert.ok(north !== null, "no ground at z = 20");
+  world.api.setPosition("p1", 0.5, north + 1.05, 20.5);
   world.buy("p1", "create.hole");
-  world.tick(80);
+  world.tick(120);
   assert.match(world.text(), /Finish painted/);
-  assert.equal(world.api.getBlock(0, surface, 20), GEN.blocks.finish, "no Finish Block");
+  assert.match(world.text(), /(straight|curved|S-shaped) path from the tee/);
+  assert.equal(world.api.getBlock(0, north, 20), GEN.blocks.finish, "no Finish Block");
   const blocks = Array.from(world.state.blocks.values());
   assert.ok(blocks.indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.equal(world.state.lostWrites, 0, "a mark was written into an unloaded chunk");
 
+  /* Au milieu (z = 0), ni le tablier du départ (r6) ni l'anneau du green (r13)
+   * ne passent : seul le chemin peut y être. */
+  const middle = topAt(world, 0, 0, Math.floor(pos[1]) + 4);
+  assert.equal(world.api.getBlock(0, middle, 0), GEN.blocks.path, "no path between the two marks");
+
   /* Même relief qu'avant les marques, partout : on a échangé des blocs, pas
    * déplacé le terrain. */
-  const after = heights(world, 0, 8, 20, Math.floor(pos[1]) + 4);
+  const after = heights(world, 0, 8, 22, Math.floor(pos[1]) + 4);
   assert.deepEqual(Array.from(after.entries()), Array.from(before.entries()), "the marks moved the terrain");
 
   /* Enfin le trou : la map devient jouable. */

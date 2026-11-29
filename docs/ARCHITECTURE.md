@@ -219,6 +219,7 @@ cellAt(plan, x, z)              ─► { kind:"fairway", y, block, vegetation }
 rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
 createStream(plan)              ─► les rectangles, ligne par ligne
 discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
+pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
 ```
 
 Une zone, c'est **des collines, et rien d'autre** : du fairway partout
@@ -241,11 +242,21 @@ on l'échange (`src/game/paint.js`).
 ```
 Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius)
                   puis le bloc du dessous → "Block of Gold"
-Mark the hole  ─► grand disque d'herbe (finishRadius)
+Mark the hole  ─► chemin tiré au sort (voir plus bas)
+                  puis grand disque d'herbe (finishRadius)
                   puis green d'herbe de jungle (greenRadius)
                   puis la surface du centre → "Finish Block"
 Add the hole   ─► store.addHole(tee, hole, par) — la map devient jouable
 ```
+
+Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
+la bande qui les relie : une allure tirée au sort parmi trois — `straight`,
+`curve` (un arc qui bombe d'un côté) et `s` (une sinusoïde). La bande fait
+`2 × pathHalfWidth + 1` blocs de large, part du tablier du départ et s'arrête
+`greenRadius + 1` blocs avant le centre du green, pour rejoindre l'anneau
+d'herbe sans recouvrir le green. Le chemin est enqueue **avant** les disques de
+la fin, donc il ne peut pas les recouvrir ; s'il est dessiné au moment du
+départ, il passe avant le bloc d'or.
 
 Les opérations sont jouées dans l'ordre (un tablier d'abord, la marque ensuite,
 sinon elle serait recouverte), 150 colonnes par tick (`GEN.budget.paintPerTick`),
@@ -343,7 +354,10 @@ mêmes fonctions, donc les tests couvrent les deux chemins.
 - `tests/gen.test.js` : le plan procédural (même seed → même zone, fairway
   partout avec sa végétation, relief dans les bornes et sans falaise —
   ≤ 1 bloc entre deux colonnes voisines —, rectangles qui couvrent chaque ligne
-  avec l'épaisseur, flux complet, disques organiques dans leurs bornes).
+  avec l'épaisseur, flux complet, disques organiques dans leurs bornes) et le
+  chemin (les trois allures sortent, la droite ne dévie pas, l'arc et le S
+  bombent, la bande s'arrête avant le green, deux marques trop proches = pas de
+  chemin).
 
 Ce qui ne peut **pas** être testé ici : la réaction réelle du moteur à
 `setVelocity` sur un mob, la friction réelle, la portée réelle du clic, le rendu

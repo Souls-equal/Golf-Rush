@@ -15,6 +15,7 @@
  */
 
 import { GEN } from "../config.js";
+import { pathCells, pathStyle } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
@@ -271,6 +272,41 @@ export function createCourse(playerId, id, name) {
   return created;
 }
 
+/**
+ * La bande qui relie le départ au green. Tirée au sort à chaque trou : ligne
+ * droite, arc ou S (`GEN.blocks.path`, `GEN.pads.pathHalfWidth`). Elle s'arrête
+ * avant le green pour ne pas le recouvrir.
+ *
+ * @returns {Array<object>} une opération de peinture, ou rien si les deux
+ *   marques sont trop proches
+ */
+function linkOperations(from, to) {
+  if (!from || !to) return [];
+  const seed = Math.floor(Math.random() * 99999) + 1;
+  const trimEnd = Math.max(1, Math.round(Number(GEN.pads.greenRadius) || 6) + 1);
+  const cells = pathCells([from[0], from[2]], [to[0], to[2]], {
+    seed,
+    halfWidth: GEN.pads.pathHalfWidth,
+    trimEnd,
+  });
+  if (!cells.length) return [];
+  return [
+    {
+      kind: "cells",
+      cells,
+      block: GEN.blocks.path,
+      centreY: Math.round((from[1] + to[1]) / 2),
+      style: pathStyle(seed),
+    },
+  ];
+}
+
+function styleName(style) {
+  if (style === "curve") return "curved";
+  if (style === "s") return "S-shaped";
+  return "straight";
+}
+
 export function markTee(playerId) {
   const standing = course.standingSurface(playerId);
   if (!standing) {
@@ -285,10 +321,12 @@ export function markTee(playerId) {
   const state = draftOf(playerId);
   state.tee = standing;
 
-  /* D'abord le tablier, ensuite le bloc d'or : dans l'autre ordre, l'herbe
-   * recouvrirait la marque. Rien ne bouge en Y : on échange des surfaces. */
+  /* Le chemin d'abord (s'il y a déjà une fin), puis le tablier, puis le bloc
+   * d'or : dans l'autre ordre, l'herbe recouvrirait la marque. Rien ne bouge en
+   * Y : on échange des surfaces. */
+  const link = linkOperations(standing, state.hole);
   paint.enqueue(
-    [
+    link.concat([
       {
         kind: "disc",
         x: standing[0],
@@ -300,7 +338,7 @@ export function markTee(playerId) {
         centreY: standing[1],
       },
       { kind: "marker", x: standing[0], y: standing[1], z: standing[2], block: GEN.blocks.tee },
-    ],
+    ]),
     { playerId, label: "Tee" },
   );
 
@@ -308,6 +346,7 @@ export function markTee(playerId) {
     text("Tee marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.tee + " under you, " + GEN.blocks.grass + " apron around", hud.COLOURS.info),
+    text(link.length ? " · " + styleName(link[0].style) + " path to the finish" : "", hud.COLOURS.good),
     text(" · map " + target.id + " · now walk to the finish and buy Mark the hole.", hud.COLOURS.info),
   ]);
   return true;
@@ -327,10 +366,11 @@ export function markHole(playerId) {
   const state = draftOf(playerId);
   state.hole = standing;
 
-  /* Grand tablier d'herbe, puis le green plus petit, puis la marque : chaque
-   * disque recouvre le précédent, la marque recouvre tout. */
+  /* Le chemin, puis le grand tablier d'herbe, puis le green plus petit, puis
+   * la marque : chaque étape recouvre la précédente, la marque recouvre tout. */
+  const link = linkOperations(state.tee, standing);
   paint.enqueue(
-    [
+    link.concat([
       {
         kind: "disc",
         x: standing[0],
@@ -352,7 +392,7 @@ export function markHole(playerId) {
         centreY: standing[1],
       },
       { kind: "marker", x: standing[0], y: standing[1], z: standing[2], block: GEN.blocks.finish },
-    ],
+    ]),
     { playerId, label: "Finish" },
   );
 
@@ -360,6 +400,7 @@ export function markHole(playerId) {
     text("Finish marked ", hud.COLOURS.good),
     bold("[" + standing.join(", ") + "]", hud.COLOURS.stroke),
     text(" · " + GEN.blocks.finish + " · grass ring r" + GEN.pads.finishRadius + " · green r" + GEN.pads.greenRadius, hud.COLOURS.info),
+    text(link.length ? " · " + styleName(link[0].style) + " path from the tee" : "", hud.COLOURS.good),
     text(" · buy Add the hole to keep it.", hud.COLOURS.info),
   ]);
   return true;

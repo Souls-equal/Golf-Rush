@@ -234,9 +234,12 @@ export const GEN = {
     /* A zone is fairway, and only fairway: that is the whole ground. */
     fairway: "Overgrown Pine Grass Block",
     vegetation: "Pine Grass",
-    /* The plain grass of this world: the apron around the tee and the ring
-     * around the green. */
+    /* The plain grass of this world: the apron around the tee, the ring
+     * around the green, and the path that links them. */
     grass: "Overgrown Grass Block",
+    /* The band the player walks along from the tee to the green. Same grass by
+     * default: the tee, the path and the green ring read as one ribbon. */
+    path: "Overgrown Grass Block",
     green: "Overgrown Jungle Grass Block",
     /* The two markers the player places by marking a spot. */
     tee: "Block of Gold",
@@ -264,6 +267,9 @@ export const GEN = {
     finishWobble: 0.25,
     greenRadius: 6,
     greenWobble: 0.2,
+    /* The band that links the tee to the green: half width, and how far from
+     * the finish it stops (it joins the grass ring, not the green). */
+    pathHalfWidth: 4,
   },
 
   /* Ground layers under the surface (the zone floats, so 2 is enough). */

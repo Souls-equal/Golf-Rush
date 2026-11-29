@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { GEN } from "../src/config.js";
-import { cellAt, createPlan, createStream, discCells, fractalNoise, hash2D, heightAt, organicRadius, reliefAt, rowRects } from "../src/core/gen.js";
+import { cellAt, createPlan, createStream, discCells, fractalNoise, hash2D, heightAt, organicRadius, pathCells, pathStyle, reliefAt, rowRects } from "../src/core/gen.js";
 
 const PLAN = createPlan({ seed: 12345, centre: [1000, 4000, -2000], size: 48 });
 
@@ -133,5 +133,55 @@ test("un disque organique reste dans ses bornes et n'est pas un cercle", () => {
   for (const cell of wobbly) {
     const distance = Math.sqrt(cell[0] * cell[0] + cell[1] * cell[1]);
     assert.ok(distance <= 6 * 1.3 + 1, "case hors du disque: " + cell.join(","));
+  }
+});
+
+test("le chemin relie le départ au green, en droite, en arc ou en S", () => {
+  const from = [0, 0];
+  const to = [0, 60];
+
+  /* Les trois allures sortent, et le tirage est reproductible. */
+  const styles = new Set();
+  for (let seed = 1; seed <= 40; seed++) styles.add(pathStyle(seed));
+  assert.equal(styles.size, 3, "allures vues: " + Array.from(styles).join(","));
+  assert.equal(pathStyle(7), pathStyle(7));
+
+  /* Le chemin dépend du seed, et il est unique par case. */
+  const a = pathCells(from, to, { seed: 3, halfWidth: 4, trimEnd: 7 });
+  const b = pathCells(from, to, { seed: 3, halfWidth: 4, trimEnd: 7 });
+  assert.deepEqual(a.map((cell) => cell.join(",")), b.map((cell) => cell.join(",")));
+  assert.notDeepEqual(
+    pathCells(from, to, { seed: 3, halfWidth: 4, trimEnd: 7 }).length,
+    0,
+  );
+  const keys = new Set(a.map((cell) => cell.join(",")));
+  assert.equal(keys.size, a.length, "cases en double");
+
+  /* Il touche le départ… */
+  assert.ok(a.some((cell) => Math.abs(cell[0]) <= 4 && cell[1] <= 4), "le chemin ne part pas du départ");
+  /* …et s'arrête avant le green, pour ne pas le recouvrir. */
+  const closest = Math.min(...a.map((cell) => Math.hypot(cell[0] - to[0], cell[1] - to[1])));
+  assert.ok(closest >= 7 - 5, "le chemin entre dans le green: " + closest);
+  /* Il va bien jusqu'au bout : la case la plus loin est proche de l'arrivée. */
+  assert.ok(closest <= 7 + 5, "le chemin s'arrête trop tôt: " + closest);
+
+  /* Deux marques trop proches : pas de chemin. */
+  assert.deepEqual(pathCells([0, 0], [0, 4], { seed: 1, halfWidth: 4, trimEnd: 0 }), []);
+  assert.deepEqual(pathCells([0, 0], [0, 20], { seed: 1, halfWidth: 4, trimEnd: 18 }), []);
+
+  /* La ligne droite ne s'écarte pas ; les deux autres si. */
+  const seedOf = (style) => {
+    for (let seed = 1; seed <= 500; seed++) if (pathStyle(seed) === style) return seed;
+    return null;
+  };
+  const straight = pathCells(from, to, { seed: seedOf("straight"), halfWidth: 4, trimEnd: 0 });
+  for (const cell of straight) assert.ok(Math.abs(cell[0]) <= 4, "ligne droite déviée: " + cell[0]);
+
+  for (const style of ["curve", "s"]) {
+    const cells = pathCells(from, to, { seed: seedOf(style), halfWidth: 4, trimEnd: 0 });
+    const widest = Math.max(...cells.map((cell) => Math.abs(cell[0])));
+    assert.ok(widest > 4 + 2, "l'allure " + style + " ne bombe pas: " + widest);
+    /* Mais elle reste raisonnable : au plus 40 % de la longueur d'un côté. */
+    assert.ok(widest < 60 * 0.4, "l'allure " + style + " part trop loin: " + widest);
   }
 });

@@ -8,7 +8,9 @@
  *   Mark the tee   → un `Block of Gold` sous le joueur, puis un tablier
  *                    d'herbe normale de forme organique autour ;
  *   Mark the hole  → un `Finish Block`, un grand tablier d'herbe normale, et
- *                    dedans un green plus petit en herbe de jungle.
+ *                    dedans un green plus petit en herbe de jungle ;
+ *   les deux      → une bande qui relie le départ au green (droite, courbe ou
+ *                    en S, tirée au sort) : c'est le parcours.
  *
  * Comme pour la génération, tout est découpé en paquets : `paintPerTick`
  * COLONNES par tick (`GEN.budget`), et une colonne n'est peinte que si son
@@ -102,6 +104,16 @@ function normalize(operations) {
       list.push({
         kind: "disc",
         cells: discCells(op.x, op.z, op.radius, op.wobble, op.seed),
+        retry: [],
+        index: 0,
+        block: op.block,
+        centreY: op.centreY,
+      });
+    } else if (op.kind === "cells") {
+      /* Une bande déjà calculée (le chemin du départ au green). */
+      list.push({
+        kind: "disc",
+        cells: Array.isArray(op.cells) ? op.cells : [],
         retry: [],
         index: 0,
         block: op.block,
