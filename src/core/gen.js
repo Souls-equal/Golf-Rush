@@ -168,6 +168,93 @@ export function discCells(x0, z0, radius, wobble, seed) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Le chemin qui relie le départ au green
+ * ------------------------------------------------------------------ */
+
+/** Les trois allures possibles du chemin. */
+export const PATH_STYLES = ["straight", "curve", "s"];
+
+/** L'allure tirée pour un seed donné (une par trou, mais reproductible). */
+export function pathStyle(seed) {
+  const value = hash2D(Math.round(Number(seed) || 1), 7, 1337);
+  return PATH_STYLES[Math.min(PATH_STYLES.length - 1, Math.floor(value * PATH_STYLES.length))];
+}
+
+/**
+ * Les colonnes du chemin qui relie deux points — le départ et le green.
+ *
+ * C'est ce qui fait un vrai parcours : la forme du chemin change à chaque
+ * trou, et elle dépend uniquement des deux positions choisies par le joueur.
+ * Trois allures, tirées au sort :
+ *
+ *   straight  la ligne droite ;
+ *   curve     un arc qui bombe d'un côté (côté et amplitude tirés au sort) ;
+ *   s         une sinusoïde : le chemin serpente deux fois.
+ *
+ * Le chemin est une bande de `2 × halfWidth + 1` blocs de large, avec des
+ * extrémités arrondies, qui s'arrête `trimEnd` blocs avant l'arrivée pour
+ * rejoindre l'anneau d'herbe autour du green sans le recouvrir.
+ *
+ * @param {number[]} from `[x, z]`
+ * @param {number[]} to `[x, z]`
+ * @param {{seed?:number, halfWidth?:number, trimEnd?:number}} [options]
+ * @returns {number[][]} liste de `[x, z]`
+ */
+export function pathCells(from, to, options) {
+  const start = Array.isArray(from) ? from : [0, 0];
+  const end = Array.isArray(to) ? to : [0, 0];
+  const seed = Math.round(Number(options && options.seed) || 1);
+  const halfWidth = Math.max(1, Math.round(Number(options && options.halfWidth) || 3));
+  const trimEnd = Math.max(0, Number(options && options.trimEnd) || 0);
+
+  const dx = end[0] - start[0];
+  const dz = end[1] - start[1];
+  const length = Math.sqrt(dx * dx + dz * dz);
+  const usable = length - trimEnd;
+  if (!(usable > halfWidth * 2)) return [];
+
+  const ux = dx / length;
+  const uz = dz / length;
+  /* La normale au chemin : c'est dans cette direction que le trait bombe. */
+  const nx = -uz;
+  const nz = ux;
+
+  const style = pathStyle(seed);
+  const spread = hash2D(seed, 11, 99);
+  const sign = hash2D(seed, 13, 77) < 0.5 ? -1 : 1;
+  const amp = style === "straight" ? 0 : (0.12 + spread * 0.22) * usable;
+
+  const cells = [];
+  const seen = new Set();
+  const steps = Math.max(2, Math.ceil(usable));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const along = t * usable;
+    let lateral = 0;
+    if (style === "curve") lateral = sign * amp * Math.sin(Math.PI * t);
+    else if (style === "s") lateral = sign * amp * Math.sin(2 * Math.PI * t);
+
+    const cx = start[0] + ux * along + nx * lateral;
+    const cz = start[1] + uz * along + nz * lateral;
+
+    /* Un disque de rayon `halfWidth` à chaque pas : les disques se recouvrent
+     * et donnent une bande continue, avec des bouts arrondis. */
+    for (let ox = -halfWidth; ox <= halfWidth; ox++) {
+      for (let oz = -halfWidth; oz <= halfWidth; oz++) {
+        if (ox * ox + oz * oz > halfWidth * halfWidth) continue;
+        const x = Math.round(cx + ox);
+        const z = Math.round(cz + oz);
+        const key = x + "," + z;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cells.push([x, z]);
+      }
+    }
+  }
+  return cells;
+}
+
+/* ------------------------------------------------------------------ *
  * Rectangles
  * ------------------------------------------------------------------ */
 

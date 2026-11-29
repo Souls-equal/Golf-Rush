@@ -41,7 +41,7 @@ et chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | Catégorie | Boutons |
 | --- | --- |
 | **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
-| **Create** | **Generate a zone** (taille au choix : des collines de fairway), **New map**, **Edit a map** (liste déroulante), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green), **Add the hole** (par au choix), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
+| **Create** | **Generate a zone** (taille au choix : des collines de fairway), **New map**, **Edit a map** (liste déroulante), **Mark the tee** (`Block of Gold` + tablier), **Mark the hole** (`Finish Block` + anneau + green + chemin aléatoire entre les deux), **Add the hole** (par au choix), **Remove the last hole**, **Delete a map**, **Recompute the pars**, **Export the map table**, **Reload from the database** |
 | **Clubhouse** | **How to play**, **My round**, **Bring my ball**, **Session leaderboard**, **My records**, **Map list**, **My clubs**, **Get the missing clubs**, **Rename my clubs**, **The wind**, **Force a gust** · **Wind on/off** (propriétaire) |
 | **Tuning** | un bouton par réglage, avec sa valeur actuelle (propriétaire) |
 
@@ -185,6 +185,15 @@ Create → Mark the hole     ← là où on se tient : un Finish Block, un grand
 Create → Add the hole      ← le trou est gardé, la map devient jouable
 ```
 
+**Les deux cercles sont reliés par un chemin tiré au sort à chaque trou** : ligne
+droite, arc qui bombe d'un côté, ou S qui serpente — la forme dépend uniquement
+des deux positions choisies, donc deux trous ne se ressemblent jamais. C'est une
+bande d'herbe normale de `2 × pathHalfWidth + 1` blocs de large (9 par défaut)
+qui part du tablier du départ et s'arrête juste avant le green, pour rejoindre
+l'anneau sans le recouvrir. Le tirage se fait au moment où la deuxième marque
+tombe (départ puis trou, ou trou puis départ) et le style s'annonce en clair :
+« straight path », « curved path » ou « S-shaped path ».
+
 **Le relief ne bouge jamais** : marquer un départ ou un trou lit le bloc de
 surface de chaque colonne et l'**échange** — rien n'est ajouté, rien n'est
 creusé, rien n'est rehaussé (`src/game/paint.js`). Les disques sont organiques
@@ -193,7 +202,8 @@ tick (`GEN.budget.paintPerTick`), toujours dans des chunks chargés. Le
 `Block of Gold` et le `Finish Block` sont posés **en dernier**, après les
 tabliers, sinon ils seraient recouverts.
 
-Tout est réglable dans `GEN.pads` (rayons et `wobble`) et `GEN.blocks`.
+Tout est réglable dans `GEN.pads` (rayons, `wobble`, `pathHalfWidth`) et
+`GEN.blocks` (`fairway`, `grass`, `green`, `path`, `tee`, `finish`).
 
 Bouton réservé au propriétaire (il écrit des milliers de blocs), une seule
 génération à la fois. Le plan est calculé par `src/core/gen.js` (pur, testé),
