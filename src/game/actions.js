@@ -372,15 +372,43 @@ function linkOperations(from, to, courseSeed) {
     trimEnd,
   });
   if (!cells.length) return [];
+  /* La bande naît SUR le départ : sans ce filtre, elle repeint la colonne du
+   * bloc d'or en herbe de chemin et la marque disparaît (le « Block of Gold
+   * écrasé par le reste »). Le tablier d'herbe autour, lui, peut être recouvert
+   * : c'est de l'herbe sur de l'herbe. */
+  const startX = Math.floor(from[0]);
+  const startZ = Math.floor(from[2]);
+  const kept = cells.filter(function (cell) {
+    return !(cell[0] === startX && cell[1] === startZ);
+  });
+  if (!kept.length) return [];
   return [
     {
       kind: "cells",
-      cells,
+      cells: kept,
       block: GEN.blocks.path,
       centreY: Math.round((from[1] + to[1]) / 2),
       style: pathStyle(seed),
     },
   ];
+}
+
+/**
+ * Une marque (un bloc seul) à reposer après une peinture. `null` quand la
+ * position n'est pas connue : `Array.filter(Boolean)` s'en débarrasse.
+ *
+ * @param {number[]|null} position `[x, y, z]`
+ * @param {string} block
+ */
+function markerOf(position, block) {
+  if (!position) return null;
+  return {
+    kind: "marker",
+    x: Math.floor(position[0]),
+    y: Math.floor(position[1]),
+    z: Math.floor(position[2]),
+    block: block,
+  };
 }
 
 function styleName(style) {
@@ -421,8 +449,11 @@ export function markTee(playerId) {
         block: GEN.blocks.grass,
         centreY: standing[1],
       },
-      { kind: "marker", x: standing[0], y: standing[1], z: standing[2], block: GEN.blocks.tee },
-    ]),
+      /* Les marques passent EN DERNIER, toujours : une marque déjà posée est
+       * reposée si le tablier ou la bande pouvait la recouvrir. */
+      markerOf(state.hole, GEN.blocks.finish),
+      markerOf(standing, GEN.blocks.tee),
+    ].filter(Boolean)),
     { playerId, label: "Tee" },
   );
 
@@ -477,8 +508,9 @@ export function markHole(playerId) {
         block: GEN.blocks.green,
         centreY: standing[1],
       },
-      { kind: "marker", x: standing[0], y: standing[1], z: standing[2], block: GEN.blocks.finish },
-    ]),
+      markerOf(state.tee, GEN.blocks.tee),
+      markerOf(standing, GEN.blocks.finish),
+    ].filter(Boolean)),
     { playerId, label: "Finish" },
   );
 

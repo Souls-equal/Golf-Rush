@@ -130,9 +130,18 @@ Sans ça, l'inventaire affiche « Iron Hoe » et le joueur ne sait pas qu'il tie
 un club. `Rename my clubs` retire l'item nu (`removeItemName`) et redonne la
 version nommée, pour les inventaires remplis avant cette version.
 
-Les quatre clubs sont aussi **donnés automatiquement** à l'arrivée (20 ticks
-après le join) s'ils manquent dans l'inventaire — via `api.findItem`, pour ne
-pas empiler les doublons à chaque reconnexion.
+**Les quatre clubs n'existent que pendant une partie.** Ils arrivent quand une
+partie démarre (`session.start`, via `api.findItem` pour ne pas empiler les
+doublons) et repartent quand elle s'arrête ou se termine (`session.stop`,
+`session.finish` → `clubs.removeAll`). Hors partie on construit, on marche, on
+ne frappe pas : l'inventaire reste celui du constructeur, sans houe ni clé qui
+traînent.
+
+```
+Arriver dans le monde      → aucun club
+Ouvrir un trou, pratiquer  → les quatre, nommés (« Clubs: Putter, Iron, … »)
+Quitter / finir la course  → les quatre sont rangés
+```
 
 Deux règles, vérifiées côté code :
 
@@ -269,7 +278,11 @@ creusé, rien n'est rehaussé (`src/game/paint.js`). Les disques sont organiques
 (rayon modulé par deux cosinus, semé par la position) et se peignent par paquets de 150 colonnes par
 tick (`GEN.budget.paintPerTick`), toujours dans des chunks chargés. Le
 `Block of Gold` et le `Finish Block` sont posés **en dernier**, après les
-tabliers, sinon ils seraient recouverts.
+tabliers, sinon ils seraient recouverts — et **reposés** après la peinture du
+chemin : la bande naît sur le départ, donc elle aurait repeint la colonne du
+bloc d'or en herbe de chemin. Pour la même raison, la colonne exacte du départ
+est retirée des cases du chemin (le tablier d'herbe autour, lui, peut être
+recouvert : c'est de l'herbe sur de l'herbe).
 
 Tout est réglable dans `GEN.pads` (rayons, `wobble`, `pathHalfWidth`) et
 `GEN.blocks` (`fairway`, `grass`, `green`, `path`, `tee`, `finish`).

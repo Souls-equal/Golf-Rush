@@ -192,7 +192,8 @@ src/core/wind.js         vent : cap, rafales, poussée (pur)
 src/core/gen.js          plan de zone procédurale, bruit, rectangles (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
-src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion
+src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion,
+                         et les quatre items, donnés/retirés avec la partie
 src/game/wind.js         vent du monde : horloge, panneau de droite, particules
 src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
@@ -277,10 +278,13 @@ on l'échange (`src/game/paint.js`).
 
 ```
 Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius), semé par
-                  (seed de la map, position) · puis le bloc du dessous → "Block of Gold"
+                  (seed de la map, position)
+                  · la marque du trou si elle est déjà posée (reposée)
+                  · puis la surface du centre → "Block of Gold"
 Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis grand disque d'herbe (finishRadius)
                   puis green d'herbe de jungle (greenRadius)
+                  · la marque du départ (reposée)
                   puis la surface du centre → "Finish Block"
 Add the hole   ─► store.addHole(tee, hole, par) — la map a un trou
 Publish the map ─► store.publishCourse(map, nom) — la map s'ouvre à tout le monde
@@ -294,11 +298,19 @@ dans l'autre (le seed est toujours calculé (départ, trou) dans cet ordre). La 
 `2 × pathHalfWidth + 1` blocs de large, part du tablier du départ et s'arrête
 `greenRadius + 1` blocs avant le centre du green, pour rejoindre l'anneau
 d'herbe sans recouvrir le green. Le chemin est enqueue **avant** les disques de
-la fin, donc il ne peut pas les recouvrir ; s'il est dessiné au moment du
-départ, il passe avant le bloc d'or.
+la fin, donc il ne peut pas les recouvrir.
 
-Les opérations sont jouées dans l'ordre (un tablier d'abord, la marque ensuite,
-sinon elle serait recouverte), 150 colonnes par tick (`GEN.budget.paintPerTick`),
+La colonne exacte du départ est **retirée** des cases du chemin
+(`actions.linkOperations`) : la bande naît sur le départ, et sans ce filtre elle
+repeignait le `Block of Gold` en herbe de chemin — la marque disparaissait au
+moment où l'on marquait le trou. Les marques, elles, passent toujours en dernier
+et sont **reposées** : `Mark the hole` repose le bloc d'or du départ, `Mark the
+tee` repose le `Finish Block` déjà posé. Une marque ne peut donc plus être
+écrasée par ce qui est peint après elle.
+
+Les opérations sont jouées dans l'ordre (un tablier d'abord, les marques
+ensuite, sinon elles seraient recouvertes), 150 colonnes par tick
+(`GEN.budget.paintPerTick`),
 en sautant la végétation au-dessus de la surface peinte, et uniquement dans des
 chunks chargés. Deux marques qui se suivent sont mises à la queue leu leu : on
 peut marquer le départ puis le trou sans attendre.
@@ -504,7 +516,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   parcours pose une flèche HUD vers le tee suivant (effacée au départ suivant),
   qu'aucune charge ne démarre sans club ou loin de sa balle (et qu'une charge
   interrompue n'ajoute pas de coup), que chaque club change puissance et arc,
-  que les clubs sont distribués **renommés** (`customDisplayName`), que le vent
+  que les clubs sont distribués **renommés** (`customDisplayName`) et seulement
+  pendant une partie (retirés au `/gr stop`), que le vent
   ne pousse qu'en l'air, qu'il s'affiche dans le panneau de droite sans une
   ligne de chat, et que ses particules sont blanches, qu'une zone
   procédurale est posée loin (fairway et végétation seulement, sans trou), que
@@ -537,9 +550,17 @@ README.
   `clientPredictedBy`) : autour d'un joueur en course, tout le monde voit le
   vent qui le traverse, ce qui est le but — c'est un signe commun.
 - **Les clubs sont des items Bloxd** : `getHeldItem` répond `{name, amount}` et
-  le mapping est un simple nom → club. Si un monde retire ces items,
-  `/gr clubs give` les rend (`giveItem`, `findItem`) ; sans `findItem`,
-  l'attribution automatique au join est désactivée pour ne pas dupliquer.
+  le mapping est un simple nom → club. Ils **n'existent que pendant une partie**
+  (`clubs.giveMissing` dans `session.start`, `clubs.removeAll` dans `stop` et
+  `finish`) : hors partie, l'inventaire reste celui du constructeur. Si un monde
+  les retire, `/gr clubs give` les rend (`giveItem`, `findItem`) ; sans
+  `findItem`, l'attribution automatique est désactivée pour ne pas dupliquer.
+- **On ne peut pas lire l'inventaire, seulement le compter** : `clubs.js` retient
+  donc ce qu'il a *prêté* (`lent`), et `removeAll` ne retire que ça. Un
+  `Iron Hammer` que le joueur possédait avant la partie reste chez lui ; un club
+  jeté en cours de route est simplement oublié. Après un redémarrage du monde, la
+  mémoire des prêts est vide : les clubs d'une partie interrompue restent dans
+  l'inventaire jusqu'au prochain `Mark the tee`.
 - **Frapper la balle d'un autre joueur** suppose qu'elle soit la plus proche
   dans le rayon de frappe : on ne charge que depuis sa propre balle.
 - **Une seule balle possible : blanche.** Tous les joueurs partagent le même

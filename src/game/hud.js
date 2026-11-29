@@ -215,7 +215,7 @@ export function welcome(playerId, tutorialRunning) {
     text(" to charge, release to shoot. ", COLOURS.info),
     text("Open the Shop", COLOURS.stroke),
     text(" to play a hole, practice, or build a map. ", COLOURS.info),
-    text(" Hold a club (Putter, Iron, Driver, Wedge) to swing.", COLOURS.info),
+    text(" Your clubs come out when a hole starts: hold one (Putter, Iron, Driver, Wedge) to swing.", COLOURS.info),
     text(tutorialRunning ? " Follow your arrow to the ball." : "", COLOURS.info),
   ]);
 }

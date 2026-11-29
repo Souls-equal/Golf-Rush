@@ -11,6 +11,12 @@
  * mapping is a lookup on the item name (case-insensitive on purpose: item
  * names come from the engine, not from us).
  *
+ * Les quatre clubs ne sont dans l'inventaire QUE pendant une partie : ils
+ * arrivent quand le joueur monte sur un départ (`session.start`) et repartent
+ * quand il quitte le parcours (`session.stop`, `session.finish`). Hors partie,
+ * un inventaire plein de clubs ne sert à rien — on construit, on marche, on ne
+ * frappe pas.
+ *
  * This module only knows about items and clubs. The physics is in
  * `src/core/swing.js` (`clubTuning`, `applyScatter`), the gate in
  * `src/game/charge.js`.
@@ -31,6 +37,16 @@ for (let i = 0; i < CLUBS.length; i++) {
   const club = CLUBS[i];
   byItemName.set(normalize(club.item), club);
   byClubId.set(club.id, club);
+}
+
+/* Ce qu'on a donné à chaque joueur (item → club). On ne retire QUE ça : un
+ * `Iron Hammer` que le joueur possédait déjà pour construire n'est pas un club
+ * qu'on lui a prêté, et il doit rester dans son inventaire. */
+const lent = new Map();
+
+function lend(playerId, item) {
+  if (!lent.has(playerId)) lent.set(playerId, new Set());
+  lent.get(playerId).add(item);
 }
 
 export function all() {
@@ -96,10 +112,41 @@ export function giveMissing(playerId) {
     try {
       if (api.findItem(playerId, club.item) !== null) continue;
       const added = api.giveItem(playerId, club.item, 1, attributesOf(club));
-      if (added > 0) given++;
+      if (added > 0) {
+        given++;
+        lend(playerId, club.item);
+      }
     } catch (_) {}
   }
   return given;
+}
+
+/**
+ * Retire les clubs prêtés à ce joueur. Appelé quand la partie s'arrête : hors
+ * partie, le joueur n'a rien à frapper.
+ *
+ * On ne retire que ce que `giveMissing`/`reissue` ont donné (`lent`) : un
+ * `Iron Hammer` que le joueur avait déjà pour construire reste chez lui. Un
+ * item qu'il a jeté entre-temps est simplement oublié.
+ *
+ * @returns {number} combien d'items ont été retirés
+ */
+export function removeAll(playerId) {
+  const bag = lent.get(playerId);
+  lent.delete(playerId);
+  if (!playerId || !bag || !bag.size || typeof api.removeItemName !== "function") return 0;
+  let removed = 0;
+  const items = Array.from(bag);
+  for (let i = 0; i < items.length; i++) {
+    try {
+      /* Sans `findItem`, on tente quand même : mieux vaut un retrait sans
+       * effet qu'un club qui reste dans les mains. */
+      if (typeof api.findItem === "function" && api.findItem(playerId, items[i]) === null) continue;
+      api.removeItemName(playerId, items[i], 1);
+      removed++;
+    } catch (_) {}
+  }
+  return removed;
 }
 
 /**
@@ -135,7 +182,10 @@ export function reissue(playerId) {
         api.removeItemName(playerId, club.item, 1);
       }
       const added = api.giveItem(playerId, club.item, 1, attributesOf(club));
-      if (added > 0) renamed++;
+      if (added > 0) {
+        renamed++;
+        lend(playerId, club.item);
+      }
     } catch (_) {}
   }
   return renamed;

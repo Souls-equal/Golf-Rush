@@ -109,6 +109,16 @@ export function start(playerId, courseRef, nowMs, options) {
   };
   sessions.set(playerId, session);
   placeOnHole(session, nowMs);
+  /* Les clubs n'existent QUE pendant une partie : ils arrivent au départ et
+   * repartent à l'arrêt (voir `stop` et `finish`). */
+  const bag = clubs.giveMissing(playerId);
+  if (bag > 0) {
+    hud.info(playerId, [
+      chatText("Clubs: ", hud.COLOURS.good),
+      chatText("Putter, Iron, Driver, Wedge", hud.COLOURS.stroke),
+      chatText(" — hold one to swing.", hud.COLOURS.info),
+    ]);
+  }
   return { ok: true, session };
 }
 
@@ -120,6 +130,8 @@ export function stop(playerId) {
   session.state = "stopped";
   if (session.ballId) balls.despawn(session.ballId);
   session.ballId = null;
+  /* Hors partie, pas de clubs : l'inventaire redevient celui du constructeur. */
+  clubs.removeAll(playerId);
   hud.clearGroundArrow(playerId);
   hud.clearDirectionArrow(playerId, hud.NEXT_ARROW_ID);
   return true;
@@ -702,6 +714,8 @@ function finish(session) {
   const nowMs = Date.now();
   const sum = totals(session.round, session.course, nowMs);
   session.state = "finished";
+  /* Le parcours est fini : la partie est finie, donc les clubs rangés. */
+  clubs.removeAll(session.playerId);
   hud.clearGroundArrow(session.playerId);
   if (session.ballId) {
     balls.despawn(session.ballId);
