@@ -14,7 +14,6 @@
 import { BALL } from "./config.js";
 import * as balls from "./game/ball.js";
 import * as charge from "./game/charge.js";
-import * as clubs from "./game/clubs.js";
 import * as commands from "./game/commands.js";
 import * as hud from "./game/hud.js";
 import * as identity from "./game/identity.js";
@@ -118,17 +117,9 @@ onPlayerJoin = (playerId) => {
     /* Les articles du Shop qui dépendent de ce joueur (sa partie, son
      * brouillon de map, son vent) sont réécrits pour lui. */
     shop.refresh(playerId);
-    /* One club of each kind, a few ticks later: a player who joins must be
-     * able to swing without an admin opening their inventory. `giveMissing`
-     * does nothing when the item is already there. */
-    scheduler.afterTicks(function () {
-      try {
-        const added = clubs.giveMissing(playerId);
-        if (added > 0) hud.info(playerId, [text("Clubs added: Putter, Iron, Driver, Wedge — hold one to swing.", hud.COLOURS.good)]);
-      } catch (error) {
-        reportError("giveMissing", error);
-      }
-    }, 20);
+    /* Pas de clubs à l'arrivée : ils n'existent que pendant une partie. Ils
+     * sont donnés par `session.start` et retirés par `session.stop` /
+     * `session.finish` (voir `src/game/clubs.js`). */
   } catch (error) {
     reportError("onPlayerJoin", error);
   }

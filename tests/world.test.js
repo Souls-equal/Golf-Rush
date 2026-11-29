@@ -290,13 +290,21 @@ test("walking away mid-charge cancels the shot without a stroke", () => {
   assert.match(world.text(), /0 stroke/);
 });
 
-test("clubs are given renamed, with a display name and a description", () => {
+test("clubs only exist during a round, given renamed", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.setItems("p1", []); /* empty inventory: nothing to skip */
   world.callbacks.onPlayerJoin("p1");
-  world.tick(25); /* the give waits 20 ticks */
+  world.tick(25);
+
+  /* Hors partie, pas de clubs : on construit, on ne frappe pas. */
+  assert.equal(world.state.givenItems.length, 0, "clubs given before a round");
+
+  /* La pratique est une partie : les quatre clubs arrivent au départ. */
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+  assert.match(world.text(), /Clubs: Putter, Iron, Driver, Wedge/);
 
   const given = world.state.givenItems.filter((entry) => entry.playerId === "p1");
   assert.equal(given.length, 4, "the four clubs must be given");
@@ -312,6 +320,14 @@ test("clubs are given renamed, with a display name and a description", () => {
   world.callbacks.playerCommand("p1", "/gr clubs rename");
   assert.ok(world.state.removedItems.length >= 4, "the plain items were not replaced");
   assert.match(world.text(), /Clubs renamed/);
+
+  /* Quitter le parcours range les clubs : l'inventaire redevient celui du
+   * constructeur. */
+  const before = world.state.removedItems.length;
+  world.callbacks.playerCommand("p1", "/gr stop");
+  assert.equal(world.state.removedItems.length, before + 4, "the four clubs must be taken back");
+  for (const entry of world.state.removedItems.slice(before)) assert.equal(entry.playerId, "p1");
+  assert.equal(world.api.findItem("p1", "Iron Hoe"), null, "the putter stayed in the inventory");
 });
 
 test("the wind pushes the ball in the air, never on the ground", () => {
@@ -541,6 +557,10 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.equal(world.api.getBlock(holeX, surface, holeZ), GEN.blocks.finish, "no Finish Block");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0, "no grass ring");
+
+  /* La bande part du départ : elle ne doit pas repeindre la colonne du bloc
+   * d'or, sinon la marque disparaît sous l'herbe du chemin. */
+  assert.equal(world.api.getBlock(tee[0], tee[1], tee[2]), GEN.blocks.tee, "the path painted over the gold tee");
 
   /* The relief did not move: the surface of the hole is still where it was. */
   const underFinish = world.api.getBlock(holeX, surface - 1, holeZ);
