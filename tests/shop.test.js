@@ -81,13 +81,15 @@ function join(world, id, pos) {
   world.tick(2);
 }
 
-test("the shop has two categories, fourteen holes and free buttons", () => {
+test("the shop has three categories, fourteen holes and free buttons", () => {
   const world = createWorld();
   world.tick(1);
 
-  /* Play + Create, et rien d'autre : le Clubhouse et le Tuning sont partis. */
+  /* Play + Create + Race, et rien d'autre : le Clubhouse et le Tuning sont
+   * partis. Race est arrivée avec la course entre joueurs. */
   const categories = Array.from(world.state.categories.keys()).sort();
-  assert.equal(categories.join(","), "golf.create,golf.play");
+  assert.equal(categories.join(","), "golf.create,golf.play,golf.race");
+  assert.equal(world.state.categories.get("golf.race").customTitle, "Race");
   assert.equal(world.state.categories.get("golf.create").description, "You can build your own courses here.");
   for (const key of categories) assert.ok(world.state.categories.get(key).customTitle, "no title for " + key);
 
@@ -107,6 +109,16 @@ test("the shop has two categories, fourteen holes and free buttons", () => {
 
   assert.ok(world.state.shop.get("golf.play/play.main"), "no full-course button");
   assert.ok(world.state.shop.get("golf.play/play.practice"));
+
+  /* La course : le bouton qui ouvre la salle d'attente, et les six items de
+   * sabotage (cachés hors course). */
+  assert.equal(world.state.shop.get("golf.play/race.join").customTitle, "Race");
+  const sabotage = Array.from(world.state.shop.values()).filter((entry) => entry.categoryKey === "golf.race");
+  assert.equal(sabotage.length, 6, "expected six sabotage items, got " + sabotage.length);
+  for (const entry of sabotage) {
+    assert.equal(entry.hidden, true, "a sabotage item is visible out of a race: " + entry.key);
+    assert.equal(entry.cost, undefined, "priced item: " + entry.key);
+  }
 
   /* Le seed est le PREMIER bouton de Create, puis Generate ; plus de bouton
    * d'info (« Editing … ») ni de « New map ». */

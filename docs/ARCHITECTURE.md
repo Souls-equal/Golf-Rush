@@ -172,6 +172,9 @@ au format `temps|coups|nom`.
   joueur rejoint sa balle à pied, c'est une règle du jeu (un coup trop long se
   paie). Les seuls `setPosition` du joueur sont le départ d'un trou et le
   sauvetage d'une chute hors du monde.
+- **Un item ne touche que la balle du visé** : jamais un bloc, jamais un
+  joueur, jamais un score. Un sabotage se paie en distance, pas en coups — et
+  `PreventDamage` reste en place : les potions bousculent, elles ne tuent pas.
 - **La flèche du HUD montre le trou qu'on joue** :
   `setDirectionArrow(joueur, "golfrush.hole", holeCentre, "Hole", false, { color })`
   à chaque `placeOnHole` — le chevron pointe la fin du parcours en cours, sans
@@ -188,6 +191,7 @@ au format `temps|coups|nom`.
 | Maps (`/gr new`, `/gr add`), avec leur **emplacement** | base du lobby | `golfrush.courses.v1` |
 | Records | base du joueur | `golfrush.pb.v1.<map>` |
 | Classement de session | mémoire | — (vidé au redémarrage) |
+| Course en cours (salle d'attente, coureurs, items) | mémoire | — (rien à reprendre après un redémarrage) |
 
 Une valeur absente ou corrompue ne bloque jamais le démarrage : `store.load()`
 retombe sur `src/config.js`.
@@ -214,6 +218,8 @@ src/game/zones.js        ce qui existe déjà dans ce monde (sol par emplacement
 src/game/rebuild.js      refaire une map absente du monde, depuis son seed
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
 src/game/actions.js      une fonction par geste (jouer, bâtir, régler)
+src/game/race.js         la course : salle d'attente, départ groupé, classement
+src/game/items.js        les items de sabotage : kit, effets, recharges
 src/game/shop.js         le Shop : catégories, boutons, clics
 src/game/charge.js       clic maintenu → puissance (garde : club + près de sa balle)
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
@@ -581,7 +587,10 @@ est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité)
 ```
 Play       play.hole.N (un par trou du parcours principal), play.practice,
            play.map (liste des maps publiées, plus les brouillons du joueur),
+           race.join (ouvre la salle d'attente, avec la liste des maps),
            play.again, play.stop
+Race       race.item.push/pull/freeze/fog/tar/lift : les six items de
+           sabotage, `hidden` hors course, `canBuy` faux à zéro exemplaire
 Create     create.seed (chiffres seulement) → create.zone (taille)
            → create.mode (à choisir AVANT de marquer) → create.tee,
            create.hole (les deux marques posent le trou) → create.publish
@@ -594,10 +603,11 @@ utilitaires util.ball (« Bring my ball ») dans la catégorie PAR DÉFAUT de Bl
            donc il n'apparaît qu'en partie.
 ```
 
-Deux catégories, et pas une de plus : **Play** et **Create** (`You can build
-your own courses here.`). Le **Clubhouse** et le **Tuning** ont été retirés du
-Shop ; leurs gestes restent au propriétaire par la console (`/gr status`,
-`/gr clubs`, `/gr wind`, `/gr set`…).
+Trois catégories, et pas une de plus : **Play**, **Create** (`You can build
+your own courses here.`) et **Race** (`Start together, sabotage each other,
+first to the last hole wins.`). Le **Clubhouse** et le **Tuning** ont été
+retirés du Shop ; leurs gestes restent au propriétaire par la console
+(`/gr status`, `/gr clubs`, `/gr wind`, `/gr set`…).
 
 Create se lit de haut en bas comme une recette : **le seed d'abord** (c'est lui
 qui définit le terrain), puis **Generate a zone** (on choisit la taille, on
@@ -688,6 +698,53 @@ existe (une faute de frappe donnerait une case vide).
 `(clé d'article, saisie)` en appel. La console `/gr` du propriétaire appelle les
 mêmes fonctions, donc les tests couvrent les deux chemins.
 
+## 9 quater 2. La course entre joueurs
+
+Le golf se jouait déjà en parallèle — chaque session avance seule — mais deux
+joueurs ne partaient jamais **ensemble**. `src/game/race.js` ajoute ce qui
+manquait :
+
+```
+salle d'attente   Play → Race : gate { course, players[], endsAt }
+                  annoncée à tout le monde (une ligne), refermée au bout de
+                  RACE.countdownMs (15 s). Un joueur seul part quand même.
+départ groupé     startGate : session.start(... {raceId}) pour chacun, au même
+                  tick, sur le même trou, puis items.giveKit(...)
+course            chaque coureur joue sa balle ; les items visent le coureur
+                  juste devant (voir plus bas). Arrivée = fin du parcours.
+classement        chaque arrivée annoncée avec sa place ; la dernière ferme la
+                  course sur une table et range les kits
+```
+
+**Qui vise qui** (`race.targetFor`) : le classement du moment (les arrivés
+d'abord, puis `holeIndex` et les coups du trou en cours), et l'item tombe sur le
+coureur **juste devant**, ou sur celui qui suit quand on mène. Rien n'est tiré
+au sort : un item ne peut pas viser un joueur à l'autre bout du classement, et
+seul dans la course il n'est pas consommé.
+
+**Les items** (`src/game/items.js`) sont de deux familles :
+
+```
+natifs   RACE_NATIVES : « Splash Knockback Potion » et « Snowdash », donnés par
+         giveItem avec un customDisplayName (comme les clubs), redonnés dès
+         qu'ils ont servi, retirés à la fin de la course. Le MOTEUR fait
+         l'effet : on ne fait que les rendre disponibles.
+nôtres   RACE_ITEMS : push (vent qui écarte la balle du trou), pull (le gopher
+         la ramène vers son départ), freeze (vitesse remise à zéro à chaque
+         tick), fog (flèche du trou effacée puis redessinée), tar (14 % de
+         vitesse en moins par tick AU SOL), lift (sa propre balle, 8 blocs vers
+         le trou). Chacun est un article du Shop : un clic, un effet.
+```
+
+Aucun item n'écrit un bloc : ce sont des `setPosition` / `setVelocity` sur la
+balle du visé, comme un coup. Le gel et le goudron passent par
+`items.onTick`, appelé **après** `session.onTick` — sinon la physique du tick
+annulerait le gel qu'on vient de poser.
+
+`session.js` expose deux listes d'inscriptions (`addFinishHook`,
+`addStopHook`) : la course apprend les arrivées et les abandons sans que la
+session ait besoin de la connaître (pas de cycle d'imports).
+
 ## 9 quater. Ce que le joueur voit
 
 Trois surfaces, et chacune a son rôle :
@@ -760,6 +817,13 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   redémarre (mêmes collines, même base, mémoire du monde vide) **retrouve son
   emplacement et ne re-génère pas son sol** ; un lobby oublie les maps attrapées
   les plus anciennes au-delà de `maxLobbyMaps`, et les oubliées sortent de Play.
+- `tests/race.test.js` (8 cas) : la salle d'attente (ouverture annoncée, deux
+  joueurs, départ groupé avec une balle et un kit chacun), les items (le coureur
+  juste devant est touché, la victime est prévenue, l'exemplaire est décompté),
+  un item **non consommé** quand on est seul, les items **invisibles** hors
+  course, les arrivées avec leur place puis la table qui ferme la course, l'Ice
+  Cube qui remet la vitesse à zéro, le Fog Horn qui efface puis redessine la
+  flèche, et la recharge automatique au bout de 30 s.
 - `tests/shop.test.js` (23 cas) : charge le bundle, vérifie que le Shop a ses
   **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
   en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
@@ -788,7 +852,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   suivant). Un cas vérifie le **contrôle de complétude** : le banc d'essai
   « perd » les 60 premiers rectangles (`rectsToDrop`), et le test exige qu'il
   ne reste **aucune** colonne sans sol dans toute la zone. D'autres vérifient
-  le Shop lui-même : deux catégories (plus de Clubhouse ni de Tuning), le seed
+  le Shop lui-même : trois catégories (Play, Create, Race — plus de Clubhouse
+  ni de Tuning), six items de sabotage cachés hors course, le seed
   en premier bouton, plus de bouton d'info ni de « New map », et le nombre de
   coups tapé au clavier au lieu d'une liste, « Bring my ball » refusé à moins de
   2 blocs du trou (sinon c'est un téléport vers le drapeau), et « Bring my ball » caché sans

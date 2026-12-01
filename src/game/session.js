@@ -49,9 +49,32 @@ function report(error) {
  * donc son article dans Play. `session` ne connaît pas `shop` (ce serait un
  * cycle d'imports) — c'est `shop` qui vient s'inscrire. */
 let finishHook = null;
+/* D'autres modules s'inscrivent aussi (la course, pour les arrivées et les
+ * abandons). Un seul `finishHook` ne suffisait plus : une liste, appelée dans
+ * l'ordre d'inscription. */
+let finishListeners = [];
+let stopListeners = [];
+/* Des morceaux à ajouter au sous-titre de la balle (la course y met la place
+ * du coureur : « Hole 3/14 · 2 strokes · 2/4 »). */
+let labelHooks = [];
 
 export function setFinishHook(fn) {
   finishHook = typeof fn === "function" ? fn : null;
+}
+
+/** S'inscrire aux arrivées (`fn(session, totaux)`). */
+export function addFinishHook(fn) {
+  if (typeof fn === "function" && finishListeners.indexOf(fn) < 0) finishListeners.push(fn);
+}
+
+/** S'inscrire aux abandons (`fn(session)`), avant que la balle ne parte. */
+export function addStopHook(fn) {
+  if (typeof fn === "function" && stopListeners.indexOf(fn) < 0) stopListeners.push(fn);
+}
+
+/** S'inscrire au sous-titre de la balle (`fn(session)` → texte ou ""). */
+export function addLabelHook(fn) {
+  if (typeof fn === "function" && labelHooks.indexOf(fn) < 0) labelHooks.push(fn);
 }
 
 export function settings() {
@@ -116,6 +139,9 @@ export function start(playerId, courseRef, nowMs, options) {
     tutorial: !!(options && options.tutorial),
     /* Manche de validation : elle fixe le par de la map en la jouant. */
     validation: !!(options && options.validation),
+    /* La course dont cette manche fait partie (`race.js`), 0 sinon : c'est ce
+     * qui permet de rattacher une arrivée à son classement. */
+    race: options && options.raceId ? Number(options.raceId) : 0,
     /* La balle est-elle en vol ? Sert à repérer l'atterrissage (fairway). */
     airborne: true,
     startedAt: nowMs,
@@ -141,6 +167,13 @@ export function stop(playerId) {
   if (!session) return false;
   sessions.delete(playerId);
   session.state = "stopped";
+  /* La course apprend l'abandon avant que la balle ne disparaisse : elle a
+   * encore besoin de savoir qui c'était. */
+  for (let i = 0; i < stopListeners.length; i++) {
+    try {
+      stopListeners[i](session);
+    } catch (_) {}
+  }
   if (session.ballId) balls.despawn(session.ballId);
   session.ballId = null;
   /* Hors partie, pas de clubs : l'inventaire redevient celui du constructeur. */
@@ -230,7 +263,18 @@ function labelOf(session) {
   const hole = currentHole(session.round, session.course);
   const count = holeCount(session.course);
   const strokes = session.round.current;
-  const subtitle = "Hole " + (session.round.holeIndex + 1) + "/" + count + " · " + strokes + " stroke" + (strokes === 1 ? "" : "s");
+  let subtitle = "Hole " + (session.round.holeIndex + 1) + "/" + count + " · " + strokes + " stroke" + (strokes === 1 ? "" : "s");
+  /* Chaque module inscrit peut ajouter son morceau (une course y met la
+   * place). Un hook qui casse ne casse pas l'étiquette. */
+  for (let i = 0; i < labelHooks.length; i++) {
+    let part = "";
+    try {
+      part = labelHooks[i](session) || "";
+    } catch (_) {
+      part = "";
+    }
+    if (part) subtitle += " · " + part;
+  }
   return { name: playerName(session.playerId), subtitle };
 }
 
@@ -846,6 +890,11 @@ function finish(session) {
   if (finishHook) {
     try {
       finishHook(session, sum);
+    } catch (_) {}
+  }
+  for (let i = 0; i < finishListeners.length; i++) {
+    try {
+      finishListeners[i](session, sum);
     } catch (_) {}
   }
 }

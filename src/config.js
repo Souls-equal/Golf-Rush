@@ -123,6 +123,129 @@ export const CLUBS = [
 export const DEFAULT_CLUB = "iron";
 
 /* ------------------------------------------------------------------ *
+ * La course entre joueurs
+ * ------------------------------------------------------------------ *
+ * Un joueur lance une course, les autres la rejoignent : tout le monde part
+ * en même temps, sur le même trou, et le premier au dernier trou gagne. La
+ * salle d'attente se referme toute seule au bout de `countdownMs` — personne
+ * n'attend indéfiniment, et un joueur seul part quand même (c'est un chrono).
+ */
+export const RACE = {
+  /* Temps d'ouverture de la salle d'attente, en ms. */
+  countdownMs: 15000,
+  /* Un item rendu à chaque coureur toutes les `refillMs`, jusqu'à `maxPerItem`. */
+  refillMs: 30000,
+  maxPerItem: 2,
+  /* Durées des effets, en ms. */
+  freezeMs: 3000,
+  tarMs: 4000,
+  fogMs: 8000,
+  /* Chiffres des effets : vitesse du coup de vent (blocs/s), recul du gopher,
+   * avance du nuage, en blocs. */
+  pushSpeed: 14,
+  pushLift: 4,
+  /* Goudron : ce que la balle garde de sa vitesse par tick, au sol. */
+  tarDrag: 0.86,
+  pullBlocks: 12,
+  liftBlocks: 8,
+};
+
+/* ------------------------------------------------------------------ *
+ * Les items de sabotage
+ * ------------------------------------------------------------------ *
+ * Deux familles :
+ *
+ *   - les items NATIFS de Bloxd, qu'on se contente de donner (et de renommer
+ *     pour qu'ils portent leur description) : la potion jetable qui bouscule
+ *     ce qu'elle touche, et le Snowdash qui fait faire un bond au joueur.
+ *     Le moteur fait le travail, on ne fait que les rendre disponibles ;
+ *   - les items de CE jeu, qui n'existent pas dans Bloxd : un article de Shop
+ *     dans la catégorie Race, avec un effet appliqué à la balle du joueur
+ *     visé. Pas de hasard : on vise TOUJOURS le coureur juste devant soi (ou
+ *     celui qui suit, quand on est en tête), sinon un item serait une loterie.
+ *
+ *   effect  push | pull | freeze | fog | tar | lift (lift = sur SA propre balle)
+ *   verb    ce que la victime s'entend dire (« Alice gusted your ball. »)
+ */
+export const RACE_ITEMS = [
+  {
+    id: "push",
+    image: "Stick",
+    name: "Gust Fan",
+    description: "Blow the ball of the player ahead away from the hole.",
+    buy: "Gust",
+    effect: "push",
+    verb: "gusted",
+  },
+  {
+    id: "pull",
+    image: "Iron Spade",
+    name: "Gopher Grab",
+    description: "Drag the ball of the player ahead back towards their tee.",
+    buy: "Grab",
+    effect: "pull",
+    verb: "grabbed",
+  },
+  {
+    id: "freeze",
+    image: "White Wool",
+    name: "Ice Cube",
+    description: "Freeze their ball in place for 3 s.",
+    buy: "Freeze",
+    effect: "freeze",
+    verb: "froze",
+  },
+  {
+    id: "fog",
+    image: "Compass",
+    name: "Fog Horn",
+    description: "Hide their arrow to the hole for 8 s.",
+    buy: "Fog",
+    effect: "fog",
+    verb: "blinded",
+  },
+  {
+    id: "tar",
+    image: "Bedrock",
+    name: "Tar Bomb",
+    description: "Their ball drags on the ground for 4 s.",
+    buy: "Tar",
+    effect: "tar",
+    verb: "tarred",
+  },
+  {
+    id: "lift",
+    image: "Homing Beacon",
+    name: "Cloud Lift",
+    description: "Lift YOUR ball 8 blocks towards the hole.",
+    buy: "Lift",
+    effect: "lift",
+    verb: "lifted",
+  },
+];
+
+/**
+ * Les deux items natifs de la course. `item` est le nom exact dans Bloxd ;
+ * `name`/`description` sont ce que le joueur lit (on les renomme à la
+ * distribution, comme les clubs). Ils ne coûtent rien : ils reviennent tout
+ * seuls quand le joueur les a utilisés.
+ */
+export const RACE_NATIVES = [
+  {
+    id: "potion",
+    item: "Splash Knockback Potion",
+    name: "Splash Knockback Potion",
+    description: "Throw it: whoever it splashes is knocked back.",
+  },
+  {
+    id: "dash",
+    item: "Snowdash",
+    name: "Snowdash",
+    description: "Dash forward, right over the rough.",
+  },
+];
+
+/* ------------------------------------------------------------------ *
  * Game tuning (defaults)
  * ------------------------------------------------------------------ *
  * Every key can be changed in game with Shop → Tuning (one button per key).

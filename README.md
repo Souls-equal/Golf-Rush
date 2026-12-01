@@ -35,13 +35,14 @@ sur le bloc de départ du trou 1 et la course commence.
 
 ## Le Shop : toute l'interface
 
-Plus une commande à taper. Le Shop du monde tient en **deux catégories**, et
+Plus une commande à taper. Le Shop du monde tient en **trois catégories**, et
 chaque case est un **bouton** (aucun prix, rien n'est débité) :
 
 | Catégorie | Boutons |
 | --- | --- |
-| **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
+| **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. **Refusé à moins de 2 blocs du trou** (`bringMinHoleDistance`) : sans ça, marcher jusqu'au drapeau et presser le bouton était un téléport gratuit vers le trou. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
+| **Race** · « Start together, sabotage each other, first to the last hole wins. » | Les **six items de sabotage** — **Gust Fan**, **Gopher Grab**, **Ice Cube**, **Fog Horn**, **Tar Bomb**, **Cloud Lift** — avec, dans chaque description, ce qu'il en reste (« 2 left · … »). Ils n'apparaissent **que pendant une course** : hors course, ils n'existent pas. Voir [Courir à plusieurs](#courir-à-plusieurs) |
 | **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
@@ -126,6 +127,38 @@ propriétaire, par la console (aucune aide affichée, aucune commande joueur) :
 **Rien ne pousse tout seul** : le monde refuse tout mob qui n'est pas la balle
 (`onWorldAttemptSpawnMob` → `preventSpawn`). Ni vache, ni zombie, ni projectile
 naturel — la balle est un `NPC`, c'est le seul type autorisé.
+
+## Courir à plusieurs
+
+**Play → Race** ouvre une salle d'attente de 15 s : elle s'annonce dans le chat
+(« Alice opens a race · Sunset Links · join from the Shop »), chacun clique
+**Race** pour entrer, et au bout du compte à rebours **tout le monde part en même
+temps**, sur le même trou — 3, 2, 1 en plein écran, puis « Go! ». Un joueur seul
+part quand même : c'est alors un chrono.
+
+C'est une course sur le parcours entier : **le premier au dernier trou gagne**.
+Chaque arrivée est annoncée avec sa place et son temps
+(« Alice finishes 1/2 · 1:24 · 9 strokes »), et la dernière arrivée ferme la
+course sur une table.
+
+| Item | Où le prendre | Effet |
+| --- | --- | --- |
+| **Splash Knockback Potion** | inventaire | item natif de Bloxd : jetée, elle bouscule ce qu'elle touche |
+| **Snowdash** | inventaire | item natif de Bloxd : un bond en avant |
+| **Gust Fan** | Race | pousse la balle du coureur devant, à l'écart du trou |
+| **Gopher Grab** | Race | ramène sa balle de 12 blocs vers son départ |
+| **Ice Cube** | Race | cloue sa balle sur place 3 s |
+| **Fog Horn** | Race | lui cache sa flèche vers le trou pendant 8 s |
+| **Tar Bomb** | Race | sa balle colle au sol 4 s : elle freine à chaque tick |
+| **Cloud Lift** | Race | porte **ta** balle 8 blocs vers le trou |
+
+Deux exemplaires de chaque au départ, et **un rendu toutes les 30 s** (jusqu'à
+deux) : une course ne s'essouffle pas. On vise **le coureur juste devant soi**
+(celui qui suit, quand on mène) : pas de hasard, donc jamais de loterie — c'est
+le bon joueur qui trinque. Seul dans la course, un item n'est **pas** consommé.
+
+Les deux items natifs sont donnés au départ avec leur nom et leur description
+(comme les clubs) et retirés à la fin de la course.
 
 ## Les clubs
 
@@ -664,7 +697,12 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 
 5. **les chunks** : `api.getBlock` déclenche bien le chargement, et le chunk est
    prêt au tick suivant. Si une zone générée arrive vide, c'est là qu'il faut
-   regarder (`src/game/chunks.js`, réglage `retryTicks`).
+   regarder (`src/game/chunks.js`, réglage `retryTicks`) ;
+6. **les deux items natifs** de la course : `Splash Knockback Potion` et
+   `Snowdash`, donnés par `api.giveItem` avec un `customDisplayName`. Si ton
+   Bloxd ne connaît pas ces noms, l'item n'arrive pas (aucune erreur) — il suffit
+   alors de corriger les noms dans `RACE_NATIVES` (`src/config.js`). Les six
+   items de sabotage, eux, ne dépendent d'aucun item : ce sont des boutons.
 
 Signale ce qui se comporte mal : chaque bouton du Shop fait une chose précise,
 c'est facile à pointer.
