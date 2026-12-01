@@ -62,12 +62,14 @@
  * `tests/shop.test.js` vérifie que chaque image existe vraiment dans ces listes.
  */
 
-import { GEN } from "../config.js";
+import { GEN, RACE_ITEMS } from "../config.js";
 import { text } from "../utils/text.js";
 import * as actions from "./actions.js";
 import * as balls from "./ball.js";
 import * as course from "./course.js";
 import * as hud from "./hud.js";
+import * as items from "./items.js";
+import * as race from "./race.js";
 import * as session from "./session.js";
 import { DEFAULT_PATH_MODE, PATH_MODES, pathLabel, pathMode } from "../core/gen.js";
 import * as store from "./store.js";
@@ -77,6 +79,10 @@ export const CREATE = "golf.create";
 /* La catégorie « utilitaires » de Bloxd : on y pose un article, on ne la
  * configure pas — elle garde son titre, sa description et son icône. */
 export const UTIL = "classicGame:utilities";
+/* La catégorie de la course : la salle d'attente, puis les items de sabotage.
+ * Une troisième catégorie, et c'est tout : Play et Create ne changent pas. */
+export const RACE_CAT = "golf.race";
+const RACE_ITEM_PREFIX = "race.item.";
 
 const MAIN_ID = "main";
 const SIZES = [48, 64, 96, 128, 192];
@@ -273,10 +279,12 @@ export function boot() {
 
   category(PLAY, "Play", "The 14 holes, practice where you stand, or a player's map.", 400);
   category(CREATE, "Create", "You can build your own courses here.", 300);
+  category(RACE_CAT, "Race", "Start together, sabotage each other, first to the last hole wins.", 350);
 
   buildHoles();
   buildPlay();
   buildCreate();
+  buildRace();
   /* Global et caché : `refresh(joueur)` le montre à ceux qui ont une balle. */
   put(UTIL, "util.ball", ballSpec(false));
 }
@@ -303,6 +311,64 @@ function hasBall(playerId) {
   const current = session.get(playerId);
   if (!current || !current.ballId) return false;
   return balls.exists(current.ballId);
+}
+
+/* ------------------------------------------------------------------ *
+ * La course
+ * ------------------------------------------------------------------ */
+
+/**
+ * L'article qui ouvre la salle d'attente (dans Play). Il bascule en
+ * « Leave the gate » quand le joueur y est déjà, et n'a pas de prix : c'est un
+ * bouton, comme les autres.
+ *
+ * @param {object|null} state ce que `race.gateState` répond pour ce joueur
+ * @param {Array<object>} maps les maps jouables (la même liste que Play)
+ */
+function raceJoinSpec(state, maps) {
+  if (state && state.waiting) {
+    return {
+      image: "Snowball",
+      title: "Leave the gate",
+      description: "Starts in " + state.seconds + "s · " + state.players + " player" + (state.players > 1 ? "s" : "") + " · " + state.name,
+      buy: "Leave",
+      priority: 900,
+    };
+  }
+  const waiting = state && !state.waiting ? "Racing in " + state.seconds + "s · " + state.name : "";
+  const spec = {
+    image: "Snowball",
+    title: "Race",
+    description: waiting || "Everyone who joins starts together. First to the last hole wins.",
+    buy: "Join",
+    priority: 900,
+  };
+  /* La map se choisit comme dans Play : le premier arrivé décide de la course,
+   * les suivants courent la même. */
+  if (maps && maps.length) spec.userInput = mapInput(maps, null);
+  return spec;
+}
+
+/** Un item de sabotage : un clic, un effet sur le coureur juste devant. */
+function raceItemSpec(item, ammo, inRace) {
+  const spec = {
+    image: item.image,
+    title: item.name,
+    description: String(ammo) + " left · " + item.description,
+    buy: item.buy,
+    priority: 800 - RACE_ITEMS.indexOf(item),
+    canBuy: ammo > 0,
+  };
+  /* Hors course, les items n'ont aucun sens : ils n'existent pas. */
+  if (!inRace) spec.hidden = true;
+  return spec;
+}
+
+/** Les six items, dans leur catégorie (version globale : tous cachés). */
+function buildRace() {
+  for (let i = 0; i < RACE_ITEMS.length; i++) {
+    put(RACE_CAT, RACE_ITEM_PREFIX + RACE_ITEMS[i].id, raceItemSpec(RACE_ITEMS[i], 0, false));
+  }
 }
 
 function buildHoles() {
@@ -343,6 +409,7 @@ function buildPlay() {
     priority: 2000,
     canBuy: holes.length > 0,
   });
+  put(PLAY, "race.join", raceJoinSpec(null, null));
   put(PLAY, "play.practice", {
     image: "Pine Grass",
     title: "Practice here",
@@ -551,6 +618,16 @@ export function refresh(playerId) {
     hidden: !inRound,
   });
 
+  /* --- Race : la salle d'attente et les items de la manche --- */
+  const gateState = race.gateState(playerId);
+  putFor(playerId, PLAY, "race.join", raceJoinSpec(gateState, maps));
+  const inRace = !!race.raceOfPlayer(playerId);
+  const ammo = items.ammoOf(playerId);
+  for (let i = 0; i < RACE_ITEMS.length; i++) {
+    const entry = RACE_ITEMS[i];
+    putFor(playerId, RACE_CAT, RACE_ITEM_PREFIX + entry.id, raceItemSpec(entry, Number(ammo[entry.id]) || 0, inRace));
+  }
+
   /* --- Create : pour TOUT LE MONDE, chacun sur ses maps --- */
   writeCreate(playerId);
 
@@ -583,7 +660,25 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     return true;
   }
 
+  /* Les items de la course : une clé par item, un effet par clic. */
+  if (key.indexOf(RACE_ITEM_PREFIX) === 0) {
+    race.useItem(playerId, key.slice(RACE_ITEM_PREFIX.length));
+    refresh(playerId);
+    return true;
+  }
+
   switch (key) {
+    case "race.join": {
+      /* Le premier joueur choisit la map ; les suivants rejoignent la sienne,
+       * même s'ils en demandaient une autre. */
+      const joined = race.join(playerId, input ? courseIdFromOption(input) : null);
+      if (!joined.ok) {
+        if (joined.reason === "round") hud.shopError(playerId, [text("Finish or leave the round first.", hud.COLOURS.bad)]);
+        else if (joined.reason === "map") hud.shopError(playerId, [text("That map has no hole.", hud.COLOURS.bad)]);
+      }
+      refresh(playerId);
+      return true;
+    }
     case "play.main": {
       const main = mainCourse();
       if (!main) {
@@ -675,6 +770,10 @@ session.setFinishHook(function (finished) {
   refresh(finished.playerId);
   rebuild();
 });
+
+/* La salle d'attente et la course changent sans clic (le compte à rebours
+ * tombe, un coureur sort) : le Shop se réécrit pour le joueur concerné. */
+race.setChangeHook(refresh);
 
 export function rebuild() {
   if (!built) return;

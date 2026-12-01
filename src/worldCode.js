@@ -18,6 +18,8 @@ import * as actions from "./game/actions.js";
 import * as commands from "./game/commands.js";
 import * as hud from "./game/hud.js";
 import * as identity from "./game/identity.js";
+import * as items from "./game/items.js";
+import * as race from "./game/race.js";
 import * as session from "./game/session.js";
 import * as shop from "./game/shop.js";
 import * as store from "./game/store.js";
@@ -96,6 +98,12 @@ tick = () => {
      * partie (autour d'un spectateur, ce serait du bruit). */
     wind.onTick(now, session.playingPlayerIds());
     session.onTick(now);
+    /* Les items passent APRÈS la physique : un gel qui remet la vitesse à zéro
+     * doit tenir jusqu'au tick suivant, pas être annulé par lui. */
+    items.onTick(now);
+    /* La salle d'attente qui se referme, les recharges d'items, les coureurs
+     * qui sortent (voir `src/game/race.js`). */
+    race.onTick(now);
     charge.onTick(now);
   } catch (error) {
     reportError("tick", error);
@@ -133,6 +141,10 @@ onPlayerJoin = (playerId) => {
 onPlayerLeave = (playerId) => {
   try {
     charge.forget(playerId);
+    /* La course d'abord : elle a besoin de la session encore vivante pour
+     * savoir qui abandonne. */
+    race.forget(playerId);
+    items.forget(playerId);
     hud.clearRightInfo(playerId);
     hud.setShopOpen(playerId, false);
     session.stop(playerId);
