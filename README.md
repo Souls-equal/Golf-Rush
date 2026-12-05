@@ -959,14 +959,27 @@ drapeaux et de l'herbe.
 Une colonne ne dépend que de ses coordonnées et du seed (`OPEN.seed`,
 `src/openworld/config.js`) : deux joueurs voient exactement le même monde,
 aujourd'hui comme demain, et rien n'est stocké nulle part. Il sort **par chunks
-de 32 × 32 colonnes autour des joueurs**, quelques centaines de blocs par tick :
-le terrain arrive devant soi à mesure qu'on marche.
+de 32 × 32 colonnes**, quelques centaines de blocs par tick.
+
+**La carte se construit toute seule : personne n'a besoin de marcher.** Les
+1 024 chunks du monde sont mis en file une fois (du spawn vers le bord), et
+chacun est demandé au moteur par une simple lecture (`api.getBlock(x, y, z)`
+dans le chunk, qui le charge) avant d'être écrit — exactement la méthode du jeu
+pour bâtir une map au loin. Les chunks **autour des joueurs** passent devant :
+on voit toujours son propre coin se remplir en premier, puis la carte continue
+sans personne.
+
+**Et c'est toujours exactement la même carte.** L'ordre de construction ne
+change rien : chaque chunk est écrit une seule fois, à partir de fonctions
+pures de `(x, z)` et du seed. Un monde construit par un joueur qui reste au
+spawn et un monde construit par un joueur qui se balade au loin donnent les
+mêmes blocs, au bloc près — c'est vérifié par un test.
 
 | Ce qui est chargé | Taille |
 | --- | --- |
-| **Autour d'un joueur** (toujours construit) | `7 × 7` chunks = **224 × 224 blocs**, soit 50 176 colonnes et ~275 000 blocs |
-| **Temps pour le remplir** de zéro | ~260 ticks, soit **13 secondes** |
-| **Le monde entier**, si on le parcourt | 1 000 × 1 000 = **1 000 000 de colonnes**, ~5,6 millions de blocs |
+| **Un chunk** | 32 × 32 colonnes, ~5 000 blocs, 4 à 5 ticks |
+| **Autour d'un joueur** (construit en premier) | `7 × 7` chunks = **224 × 224 blocs**, soit 50 176 colonnes et ~275 000 blocs — **13 secondes** |
+| **La carte entière** | **1 024 chunks** = 1 000 × 1 000 blocs, 1 million de colonnes, **~5,5 millions de blocs** — ~4 minutes à 1 200 blocs par tick |
 | **Mémoire du monde** (`keepChunks`) | 4 096 chunks = 4 194 304 colonnes — au-delà, les plus anciens sont oubliés (et se reforment si on y retourne) |
 | **Débit** | 1 200 blocs par tick = 24 000 blocs/s ≈ 4 chunks/s, pour une marche à 6 blocs/s |
 
@@ -992,11 +1005,11 @@ Elle dit tout ce que fait la génération, et où est le trou le plus proche :
 
 ```
 Open World
-[#####-----] 48%              ← ce qui est construit autour de toi
+[#####-----] 48%              ← la carte entière
 Ground · chunk 55%            ← la phase, et le chunk en cours
-24 / 49 chunks around you
+491 / 1,024 chunks · 49 around you
 1.2k blocks/tick · 24k/s      ← le débit
-Queue 25 · ~6s to fill        ← ce qui reste, et combien de temps
+Queue 533 · ~2m 10s to fill   ← ce qui reste, et combien de temps
 Session 24 chunks · 135k blocks
 Memory 24 / 4.1k chunks
 1,000 × 1,000 · 96 courses    ← le monde, et ses parcours
