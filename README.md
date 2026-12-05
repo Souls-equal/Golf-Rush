@@ -11,11 +11,12 @@ et s'arrête toute seule. La balle ne change **jamais** de couleur : les joueurs
 se reconnaissent à leur **nametag** (nom, trou, coups, bordure colorée) et à la
 **flèche au sol** qui pointe vers leur balle, dans leur couleur.
 
-Le code **n'écrit aucun bloc**, nulle part : ni pour jouer, ni pour le tutoriel.
-Le parcours est celui que tu construis. Tout le texte vu en jeu est en anglais.
-
-**Le parcours livré fait 14 trous** (par 63), déjà dans `src/config.js` : marche
-sur le bloc de départ du trou 1 et la course commence.
+**Toute la map est générée par le code.** Il n'y a pas un seul bloc écrit à la
+main, pas une seule coordonnée de terrain dans `src/config.js` : le bouton
+**Play** tire un seed et taille un terrain de **256 × 256** — des collines, des
+lacs de sable et d'eau, des bunkers autour des greens, et trois trous reliés par
+de longues routes qui serpentent. C'est ce qui rend le jeu exportable : le World
+Code fait tout, le monde peut être vide. Tout le texte vu en jeu est en anglais.
 
 ---
 
@@ -24,9 +25,11 @@ sur le bloc de départ du trou 1 et la course commence.
 1. Ouvre le **World Code** (`F8` par défaut) dans ton monde.
 2. Colle l'intégralité de [`world-code/worldCode.js`](world-code/worldCode.js).
 3. Sauvegarde, entre dans le monde et **ouvre le Shop** : tout se joue là.
-4. Pour tester tout de suite **sans rien construire** : `Play → Practice here`.
-   Une balle apparaît à côté de toi, une flèche la pointe, et rien n'est
-   construit : la pratique utilise le sol que tu as sous les pieds.
+4. Pour jouer tout de suite : **`Play`**. Une map entière se génère à la
+   demande (compte une quinzaine de secondes pour un terrain de 256 × 256), puis
+   la manche démarre au départ du trou 1. Pour essayer un seul coup sans map :
+   `Play → Practice here` — une balle apparaît à côté de toi, sur le sol que tu
+   as sous les pieds, et rien n'est construit.
 
 > Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
 > à la main : `npm run build` l'écrase.
@@ -40,7 +43,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 
 | Catégorie | Boutons |
 | --- | --- |
-| **Play** | **The main course** (les 14 trous d'affilée), **Hole 1 → 14** (le parcours principal : un bouton par trou, la partie démarre à ce trou), **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here**, **A player's map** (liste déroulante de toutes les maps faites ici), **Play again**, **Leave the round** |
+| **Play** | **Play** — *« Play in a generated map »* : **le** parcours du jeu. Un clic génère un terrain de 256 × 256 (collines, lacs, bunkers, trois trous et leurs routes) et lance la manche. Pas de trous écrits à la main, pas de map à exporter. Puis **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here** (*« Spawn a ball at your feet »*), **A player's map** (liste déroulante des maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. **Refusé à moins de 2 blocs du trou** (`bringMinHoleDistance`) : sans ça, marcher jusqu'au drapeau et presser le bouton était un téléport gratuit vers le trou. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
 | **Race** · « Start together, sabotage each other, first to the last hole wins. » | Les **six items de sabotage** — **Gust Fan**, **Gopher Grab**, **Ice Cube**, **Fog Horn**, **Tar Bomb**, **Cloud Lift** — avec, dans chaque description, ce qu'il en reste (« 2 left · … »). Ils n'apparaissent **que pendant une course** : hors course, ils n'existent pas. Voir [Courir à plusieurs](#courir-à-plusieurs) |
 | **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
@@ -255,12 +258,56 @@ ligne annonce seulement le score.
 
 ---
 
-## Zones procédurales (`Create → Generate a zone`)
+## Le parcours généré (`Play`)
 
-Le bouton construit une zone **très loin** des parcours construits à la main,
-pour que deux parcours ne puissent jamais se superposer. La liste déroulante
-choisit la taille (`GEN.size`, 128 par défaut, 48 → 192) ; la zone ne se génère
-qu'en appuyant sur **Generate**.
+Un clic sur **Play**, et il n'y a rien à construire, rien à exporter :
+
+1. **un seed** (`actions.mapSeed`) et **une taille** : 256 × 256 (`GEN.playSize`) ;
+2. **le terrain** : collines, lacs de sable et d'eau (`src/core/gen.js`) ;
+3. **les trous** (`layoutForPlan`) : trois départs sur un anneau à 68 % de la
+   demi-taille, les greens 20 blocs en dedans — le départ d'un trou tombe donc à
+   côté du green du précédent, comme sur un vrai parcours. Un point noyé est
+   ramené sur la terre ferme (`drySpot`) ;
+4. **les routes** (`routePoints`) : **4 à 6 virages alternés**, d'amplitude
+   variable (20 → 30 % de la longueur du trou), reliés par une **spline de
+   Catmull-Rom** — de grandes courbes, pas des angles. Un trou de 133 blocs se
+   joue sur une route de **170 à 280 blocs** : de vrais détours, pas deux
+   courbes. Chaque trou a la sienne, et elle ne dépend que de ses deux
+   positions — elle n'est **pas** enregistrée, donc une map transportée dans un
+   autre lobby voit ses trous se décaler et sa route suivre ;
+5. **les bunkers** (`marks.bunkerOperations`) : deux à quatre disques de sable
+   autour du green, chacun **un bloc plus bas** que l'herbe — bord visible, balle
+   plus basse ;
+6. **la manche** démarre au trou 1, et le joueur reçoit une seule ligne :
+   `Hole 1/3 · par 5 · 133 blocks · Generated map`.
+
+Le **par** vient de la longueur de la route (`parForLength`), pas de la ligne
+droite. La forêt évite l'eau et les plages.
+
+![Une map générée, vue de dessus](docs/generated-map-preview.png)
+
+*Le seed 2, vu du ciel : trois trous, leurs routes, leurs greens, les bunkers de
+sable, un lac et sa plage. Image rendue depuis `src/core/gen.js` — elle n'est pas
+peinte à la main, comme le terrain.*
+
+Un joueur n'a qu'**une map générée à la fois** : un nouveau clic retire la
+précédente (ses blocs restent dans un coin perdu du monde) et en taille une
+autre. Rien n'entre dans la liste des maps des autres joueurs, et rien dans la
+sauvegarde personnelle du joueur.
+
+---
+
+## Zones procédurales (`Play`, et `Create → Generate a zone`)
+
+**Play** est un cas particulier de la même machine : un seed, une taille de
+**256 × 256** (`GEN.playSize`), une génération, trois trous et leurs routes, et
+la manche démarre. `Create → Generate a zone` fait la même chose **sans trous** :
+une zone nue, que le joueur marque lui-même.
+
+Le bouton construit une zone **très loin** de toutes les autres (X et Z dans
+±100 000) : deux zones ne peuvent pas se superposer. La liste déroulante de
+Create choisit la taille (`GEN.size`, 128 par défaut, 48 → 256) ; la zone ne se
+génère qu'en appuyant sur **Generate**.
 
 **Tout vient du seed.** Une map, c'est un **seed**, une **taille**, et les deux
 positions que le joueur marque (départ, trou). Rien n'est tiré au sort :
@@ -283,9 +330,19 @@ le vérifie (`tests/gen.test.js`).
 
 **Au départ, une zone n'est rien d'autre que des collines de fairway** :
 
-- **Des collines basiques** : `GEN.hills.waves` collines en travers de la zone,
-  0 → `GEN.hills.amplitude` blocs (4). Deux cases voisines ne diffèrent jamais
-  de plus d'un bloc : c'est un terrain qu'on marche, pas une falaise.
+- **Des collines** : `GEN.hills.waves` collines en travers de la zone, 0 →
+  `GEN.hills.amplitude` blocs. L'amplitude suit la taille du terrain
+  (`reliefShape`) : 4 blocs sur une zone de 128, **8 sur celle de 256** — deux
+  fois plus hautes et deux fois plus larges, donc la même pente douce. Deux
+  cases voisines ne diffèrent jamais de plus d'un bloc : c'est un terrain qu'on
+  marche, pas une falaise.
+- **Parfois un lac** (`GEN.lakes`, une zone sur deux) : la surface de l'eau est
+  posée un bloc **sous le point le plus bas du rivage** — elle ne peut pas
+  déborder —, le lit descend de `depth` blocs, et **tout ce qui est sous l'eau
+  est du sable** (`Sand` sur toute la colonne immergée, pas seulement la
+  dernière couche). Une plage de deux blocs fait le tour du lac : une marche
+  d'un bloc au bord, jamais une falaise. Pas de lac dans une zone de test
+  (48/64/96) ni sur le point d'arrivée du joueur.
 - **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
   (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
   ni couloir, ni green : la forme du parcours vient après.
@@ -295,13 +352,16 @@ le vérifie (`tests/gen.test.js`).
   collines pendant trente blocs ; une balle qui *roule* ensuite n'est plus
   freinée. Le green et le gazon simple ne changent rien.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
-  900 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas.
+  1 500 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas. Une
+  zone de 256 × 256 fait ~200 000 blocs : une dizaine de secondes.
 - **Le sol est vérifié avant ton arrivée** : une fois la zone posée, la
   génération **relit ses colonnes** — une sur quatre d'abord, puis **toutes** —
   et repose immédiatement toute colonne vide, avec ses huit voisines. Une zone
   n'est jamais laissée trouée, et le joueur reçoit une ligne :
   `Zone ready · Procedural Zone 1 · mark the tee, then the hole.`
-  `GEN.budget.verifyPerTick` (900) règle le nombre de colonnes relues par tick.
+  `GEN.budget.verifyPerTick` (1 500) règle le nombre de colonnes relues par
+  tick. Un lac est vérifié comme le reste : le sable du lit **et** l'eau
+  au-dessus.
 - **Pas un arbre à ce moment-là** : la forêt se plante après, quand ton herbe
   est posée (voir plus bas).
 - **Le joueur est téléporté au milieu de la zone à la fin**, pas pendant : il
@@ -423,8 +483,9 @@ sens) et le style s'annonce en clair : « straight path », « curved path » ou
 **Le relief ne bouge jamais** : marquer un départ ou un trou lit le bloc de
 surface de chaque colonne et l'**échange** — rien n'est ajouté, rien n'est
 creusé, rien n'est rehaussé (`src/game/paint.js`). Les disques sont organiques
-(rayon modulé par deux cosinus, semé par la position) et se peignent par paquets de 150 colonnes par
-tick (`GEN.budget.paintPerTick`), toujours dans des chunks chargés. Le
+(rayon modulé par deux cosinus, semé par la position) et se peignent par paquets
+de 200 colonnes par tick (`GEN.budget.paintPerTick`), toujours dans des chunks
+chargés. Le
 `Block of Gold` et le `Finish Block` sont posés **en dernier**, après les
 tabliers, sinon ils seraient recouverts — et **reposés** après la peinture du
 chemin : la bande naît sur le départ, donc elle aurait repeint la colonne du
@@ -443,6 +504,10 @@ posé par `src/game/generator.js`, et les marques par `src/game/paint.js`.
 ---
 
 ## Construire un parcours
+
+> **Plus besoin de construire pour jouer** : `Play` génère tout (voir
+> [Le parcours généré](#le-parcours-généré-play)). Ce qui suit sert à tailler
+> une map à la main, avec les boutons de Create.
 
 Une map est une liste de trous ; un trou est **deux blocs et un par** :
 
@@ -576,24 +641,16 @@ d'avant, `/gr autopar` (console du propriétaire) recalcule chaque par à partir
 par = 2 + ceil(distance / shotEstimate), borné 3 → 7
 ```
 
-Les 14 pars livrés viennent de ce calcul (42 blocs → par 3, 400 blocs → par 7).
-Une fois `maxSpeed` calibré en jeu, relance `/gr autopar` puis `/gr dump` si tu
-veux figer la table dans `src/config.js`.
+Les pars d'un parcours généré viennent de la **longueur de la route**, pas de la
+ligne droite : `2 + longueur / shotEstimate` (90 blocs, la portée d'un coup
+plein), borné 3 → 7 (`parForLength`). Une route qui serpente fait 1,3 à 1,8 fois
+la distance directe, donc un trou de 133 blocs joue **par 4 ou 5**.
 
 ### À la main
 
-```js
-export const COURSES = [
-  {
-    id: "meadow",
-    name: "Meadow Run",
-    holes: [
-      { tee: [12, 21, 8], hole: [46, 21, 30], par: 3 },
-      { tee: [48, 21, 34], hole: [90, 21, 12], par: 4 },
-    ],
-  },
-];
-```
+`COURSES` est **vide, et le reste** : aucune coordonnée de terrain n'est écrite
+dans `src/config.js`. Une map se génère (`Play`), et le bouton Create sert à en
+tailler une soi-même (une zone nue, puis on marque départ et trou en marchant).
 
 Le trou est détecté dans un rayon de `captureRadius` (1.8 bloc par défaut)
 autour du **centre** du bloc marqué, et seulement si la balle arrive à moins de
@@ -698,7 +755,10 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 5. **les chunks** : `api.getBlock` déclenche bien le chargement, et le chunk est
    prêt au tick suivant. Si une zone générée arrive vide, c'est là qu'il faut
    regarder (`src/game/chunks.js`, réglage `retryTicks`) ;
-6. **les deux items natifs** de la course : `Splash Knockback Potion` et
+6. **le temps de génération d'une map de 256 × 256** (~200 000 blocs à
+   1 500 blocs/tick) : si le serveur saccade pendant le clic `Play`, baisse
+   `GEN.budget.blocksPerTick` — le terrain sortira plus lentement, sans trou ;
+7. **les deux items natifs** de la course : `Splash Knockback Potion` et
    `Snowdash`, donnés par `api.giveItem` avec un `customDisplayName`. Si ton
    Bloxd ne connaît pas ces noms, l'item n'arrive pas (aucune erreur) — il suffit
    alors de corriger les noms dans `RACE_NATIVES` (`src/config.js`). Les six

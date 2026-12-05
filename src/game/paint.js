@@ -80,8 +80,11 @@ function setBlock(x, y, z, name) {
  *
  * @returns {{ready:boolean, y?:number|null}}
  */
-function surfaceAt(x, z, centreY) {
-  const top = Math.round(centreY) + Math.max(1, Number(GEN.hills.amplitude) || 1) + 3;
+function surfaceAt(x, z, centreY, span) {
+  /* La portée vient de l'opération (voir `marks.js:spanFor`) : sur un terrain
+   * de 256 blocs, les collines montent de huit blocs, pas de quatre. */
+  const reach = Math.max(1, Number(span) || Number(GEN.hills.amplitude) || 1) + 3;
+  const top = Math.round(centreY) + reach;
   const bottom = Math.round(centreY) - 8;
   for (let y = top; y >= bottom; y--) {
     const name = blockAt(x, y, z);
@@ -95,8 +98,8 @@ function surfaceAt(x, z, centreY) {
 }
 
 /** Peint une colonne (surface lue, végétation au-dessus retirée). */
-function paintCell(x, z, centreY, block) {
-  const found = surfaceAt(x, z, centreY);
+function paintCell(x, z, centreY, block, span) {
+  const found = surfaceAt(x, z, centreY, span);
   if (!found.ready) return "retry";
   if (found.y === undefined || found.y === null) return "skip";
   /* La plante au-dessus de la surface est retirée : le bloc doit se voir. */
@@ -111,8 +114,8 @@ function paintCell(x, z, centreY, block) {
 }
 
 /** Remet la végétation au-dessus du sol d'une colonne (effacement d'un chemin). */
-function plantCell(x, z, centreY, block) {
-  const found = surfaceAt(x, z, centreY);
+function plantCell(x, z, centreY, block, span) {
+  const found = surfaceAt(x, z, centreY, span);
   if (!found.ready) return "retry";
   if (found.y === undefined || found.y === null) return "skip";
   const above = blockAt(x, found.y + 1, z);
@@ -121,6 +124,27 @@ function plantCell(x, z, centreY, block) {
    * pas. */
   if (above !== "Air") return "skip";
   setBlock(x, found.y + 1, z, block);
+  return "painted";
+}
+
+/**
+ * Un bunker : la case descend d'UN bloc. Le sable est posé un cran plus bas, la
+ * case du dessus est vidée — le bord se voit, et la balle y repose plus bas que
+ * sur l'herbe.
+ *
+ * Une colonne déjà en sable est laissée telle quelle (deuxième passe) : un
+ * bunker ne se creuse pas deux fois.
+ */
+function digCell(x, z, centreY, block, span) {
+  const found = surfaceAt(x, z, centreY, span);
+  if (!found.ready) return "retry";
+  if (found.y === undefined || found.y === null) return "skip";
+  const current = blockAt(x, found.y, z);
+  if (current === "Unloaded" || current === null) return "retry";
+  if (current === block) return "skip";
+  setBlock(x, found.y, z, "Air");
+  if (!setBlock(x, found.y - 1, z, block)) return "retry";
+  setBlock(x, found.y + 1, z, "Air");
   return "painted";
 }
 
@@ -136,6 +160,7 @@ function normalize(operations) {
         index: 0,
         block: op.block,
         centreY: op.centreY,
+        span: op.span,
       });
     } else if (op.kind === "cells") {
       /* Une bande déjà calculée (le chemin du départ au green). */
@@ -146,6 +171,18 @@ function normalize(operations) {
         index: 0,
         block: op.block,
         centreY: op.centreY,
+        span: op.span,
+      });
+    } else if (op.kind === "bunker") {
+      /* Une case creusée d'un bloc et remplie de sable (voir `digCell`). */
+      list.push({
+        kind: "dig",
+        cells: Array.isArray(op.cells) ? op.cells : [],
+        retry: [],
+        index: 0,
+        block: op.block,
+        centreY: op.centreY,
+        span: op.span,
       });
     } else if (op.kind === "plants") {
       /* La végétation au-dessus d'une bande : effacer un ancien parcours. */
@@ -157,6 +194,7 @@ function normalize(operations) {
         index: 0,
         block: op.block,
         centreY: op.centreY,
+        span: op.span,
       });
     } else if (op.kind === "marker") {
       list.push({ kind: "marker", x: Math.floor(op.x), y: Math.floor(op.y), z: Math.floor(op.z), block: op.block });
@@ -256,7 +294,11 @@ function step() {
         op.retry.push(cell);
         continue;
       }
-      const result = op.plants ? plantCell(cell[0], cell[1], op.centreY, op.block) : paintCell(cell[0], cell[1], op.centreY, op.block);
+      const result = op.plants
+        ? plantCell(cell[0], cell[1], op.centreY, op.block, op.span)
+        : op.kind === "dig"
+          ? digCell(cell[0], cell[1], op.centreY, op.block, op.span)
+          : paintCell(cell[0], cell[1], op.centreY, op.block, op.span);
       if (result === "retry") op.retry.push(cell);
       else if (result === "painted") {
         painted++;

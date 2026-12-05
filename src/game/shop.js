@@ -1,9 +1,10 @@
 /* Le Shop : toute l'interface du joueur.
  *
- * Plus une commande à taper. Deux catégories, et c'est tout :
+ * Plus une commande à taper. Trois catégories :
  *
- *   Play     les 14 trous du parcours principal, la pratique sur place et les
- *            maps des joueurs (une liste déroulante) ;
+ *   Play     le bouton Play (une map ENTIÈREMENT générée, 256 × 256, jouée au
+ *            clic), la pratique sur place et les maps des joueurs (une liste
+ *            déroulante) ;
  *   Create   le seed, la génération d'une zone, le départ et le trou marqués en
  *            marchant, la publication de la map sous son nom, puis de quoi la
  *            supprimer. Un seul chantier, sans liste : la DERNIÈRE map du
@@ -66,7 +67,6 @@ import { GEN, RACE_ITEMS } from "../config.js";
 import { text } from "../utils/text.js";
 import * as actions from "./actions.js";
 import * as balls from "./ball.js";
-import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as items from "./items.js";
 import * as race from "./race.js";
@@ -84,12 +84,10 @@ export const UTIL = "classicGame:utilities";
 export const RACE_CAT = "golf.race";
 const RACE_ITEM_PREFIX = "race.item.";
 
-const MAIN_ID = "main";
-const SIZES = [48, 64, 96, 128, 192];
+const SIZES = [48, 64, 96, 128, 192, 256];
 /* Le nombre de coups d'un trou se tape au clavier : on borne quand même. */
 
 let built = false;
-let holeItems = 0;
 let lastError = "";
 
 function report(error) {
@@ -165,12 +163,7 @@ function category(key, title, description, priority) {
  * Ce qu'il faut savoir sur les maps
  * ------------------------------------------------------------------ */
 
-/** Le parcours principal (les 14 trous construits à la main). */
-export function mainCourse() {
-  return store.findCourse(MAIN_ID) || null;
-}
-
-/** Toutes les maps éditables (vides comprises), sans la principale. */
+/** Toutes les maps éditables (vides comprises). */
 export function editableCourses() {
   return actions.editableCourses();
 }
@@ -182,7 +175,9 @@ export function editableCourses() {
  */
 export function playerCourses(playerId) {
   return store.playableCourses(playerId).filter(function (entry) {
-    return entry && entry.id !== MAIN_ID;
+    /* La map du bouton Play n'est pas une map « d'un joueur » : elle se refait à
+     * chaque clic et ne s'invite pas dans la liste. */
+    return entry && entry.kind !== "generated";
   });
 }
 
@@ -277,11 +272,10 @@ export function boot() {
   built = true;
   if (typeof api.createShopItem !== "function") return;
 
-  category(PLAY, "Play", "The 14 holes, practice where you stand, or a player's map.", 400);
+  category(PLAY, "Play", "A generated map, practice where you stand, or a player's map.", 400);
   category(CREATE, "Create", "You can build your own courses here.", 300);
   category(RACE_CAT, "Race", "Start together, sabotage each other, first to the last hole wins.", 350);
 
-  buildHoles();
   buildPlay();
   buildCreate();
   buildRace();
@@ -371,44 +365,8 @@ function buildRace() {
   }
 }
 
-function buildHoles() {
-  const main = mainCourse();
-  const holes = main && main.holes ? main.holes : [];
-  for (let i = 0; i < holes.length; i++) {
-    const hole = holes[i];
-    const distance = Math.round(course.holeDistance(hole));
-    put(PLAY, "play.hole." + (i + 1), {
-      image: "White Wool",
-      title: "Hole " + (i + 1),
-      description: "Par " + hole.par + " · " + distance + " blocks · " + (main.name || "Main Course"),
-      buy: "Play",
-      amount: i + 1,
-      priority: 1000 - i,
-    });
-  }
-  /* Un trou supprimé ne doit pas laisser un bouton fantôme. */
-  for (let i = holes.length + 1; i <= holeItems; i++) {
-    try {
-      api.deleteShopItem(PLAY, "play.hole." + i);
-    } catch (_) {}
-  }
-  holeItems = holes.length;
-}
-
 function buildPlay() {
-  const main = mainCourse();
-  const holes = main && main.holes ? main.holes : [];
-  const par = holes.reduce(function (sum, hole) {
-    return sum + (Number(hole.par) || 0);
-  }, 0);
-  put(PLAY, "play.main", {
-    image: "Homing Beacon",
-    title: "The main course",
-    description: holes.length + " holes · par " + par + ".",
-    buy: "Play",
-    priority: 2000,
-    canBuy: holes.length > 0,
-  });
+  put(PLAY, "play.generated", generatedSpec());
   put(PLAY, "race.join", raceJoinSpec(null, null));
   put(PLAY, "play.practice", {
     image: "Pine Grass",
@@ -548,6 +506,21 @@ function buildCreate() {
   writeCreate(null);
 }
 
+/**
+ * Le bouton `Play` : **une map entièrement générée**, tirée au clic. C'est le
+ * seul parcours du jeu — il n'y a plus de trous écrits à la main, donc plus
+ * rien à exporter.
+ */
+function generatedSpec() {
+  return {
+    image: "Homing Beacon",
+    title: "Play",
+    description: "Play in a generated map",
+    buy: "Play",
+    priority: 2000,
+  };
+}
+
 /** Le bouton « A player's map » : liste déroulante + Play. Global et par
  * joueur passent par ici, pour que les deux ne divergent jamais. */
 function playMapSpec(list) {
@@ -587,19 +560,7 @@ export function refresh(playerId) {
   const inRound = playing(playerId);
 
   /* --- Play --- */
-  const main = mainCourse();
-  const mainHoles = main && main.holes ? main.holes : [];
-  const mainPar = mainHoles.reduce(function (sum, hole) {
-    return sum + (Number(hole.par) || 0);
-  }, 0);
-  putFor(playerId, PLAY, "play.main", {
-    image: "Homing Beacon",
-    title: "The main course",
-    description: mainHoles.length + " holes · par " + mainPar + ".",
-    buy: "Play",
-    priority: 2000,
-    canBuy: mainHoles.length > 0,
-  });
+  putFor(playerId, PLAY, "play.generated", generatedSpec());
   putFor(playerId, PLAY, "play.map", playMapSpec(maps));
   putFor(playerId, PLAY, "play.again", {
     image: "Iron Hoe",
@@ -647,19 +608,6 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
   const key = String(itemKey || "");
   const input = purchaseInput === undefined || purchaseInput === null ? "" : String(purchaseInput);
 
-  if (key.indexOf("play.hole.") === 0) {
-    const index = Math.round(Number(key.slice("play.hole.".length)));
-    if (!Number.isFinite(index) || index < 1) return false;
-    const main = mainCourse();
-    if (!main) {
-      hud.shopError(playerId, [text("The main course is gone.", hud.COLOURS.bad)]);
-      return true;
-    }
-    actions.startCourse(playerId, main.id, { holeIndex: index - 1 });
-    refresh(playerId);
-    return true;
-  }
-
   /* Les items de la course : une clé par item, un effet par clic. */
   if (key.indexOf(RACE_ITEM_PREFIX) === 0) {
     race.useItem(playerId, key.slice(RACE_ITEM_PREFIX.length));
@@ -679,15 +627,11 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       refresh(playerId);
       return true;
     }
-    case "play.main": {
-      const main = mainCourse();
-      if (!main) {
-        hud.shopError(playerId, [text("The main course is gone.", hud.COLOURS.bad)]);
-        break;
-      }
-      actions.startCourse(playerId, main.id);
+    case "play.generated":
+      /* Un clic = un terrain neuf, et la manche démarre dessus. */
+      actions.playGenerated(playerId);
+      refresh(playerId);
       break;
-    }
     case "play.practice":
       actions.practice(playerId);
       break;
@@ -764,6 +708,12 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
  * nous rappelle ici, sans dépendre de `shop`. */
 actions.setChangeHook(refresh);
 
+/* Une manche démarre — parfois loin du clic qui l'a demandée (le terrain d'une
+ * map générée se construit d'abord) : le Shop se réécrit pour ce joueur. */
+session.addStartHook(function (started) {
+  refresh(started.playerId);
+});
+
 /* Une manche de validation vient de fixer le par d'une map : la liste de Play
  * l'affiche, elle doit être réécrite. */
 session.setFinishHook(function (finished) {
@@ -777,7 +727,6 @@ race.setChangeHook(refresh);
 
 export function rebuild() {
   if (!built) return;
-  buildHoles();
   if (typeof api.createShopItem !== "function") return;
   put(PLAY, "play.map", playMapSpec(playerCourses()));
   /* Les listes de Create suivent les maps : une map créée ou supprimée doit
@@ -789,6 +738,5 @@ export function rebuild() {
 /** Remise à zéro (tests). */
 export function reset() {
   built = false;
-  holeItems = 0;
   lastError = "";
 }

@@ -26,7 +26,7 @@
  */
 
 import { GEN } from "../config.js";
-import { createStream, heightAt, normalizeSeed, planForSeed } from "../core/gen.js";
+import { cellAt, createStream, heightAt, normalizeSeed, planForSeed } from "../core/gen.js";
 import { clamp } from "../utils/math.js";
 import { afterTicks } from "../utils/scheduler.js";
 import { text } from "../utils/text.js";
@@ -116,11 +116,12 @@ export function start(playerId, options) {
   zoneCounter++;
 
   const rebuilding = !!job.course;
-  /* Une seule ligne : ce qui se passe, et le seed pour s'y retrouver. */
-  hud.overShop(
-    playerId,
-    text(rebuilding ? job.label + "…" : "Generating a " + size + "×" + size + " zone · seed " + seed + "…", hud.COLOURS.info),
-  );
+  /* Une seule ligne : ce qui se passe, et le seed pour s'y retrouver. Une
+   * reconstruction l'a déjà annoncée au clic (`rebuild.ensure`) : on ne la
+   * répète pas. */
+  if (!rebuilding) {
+    hud.overShop(playerId, text("Generating a " + size + "×" + size + " zone · seed " + seed + "…", hud.COLOURS.info));
+  }
   schedule();
   return { ok: true, plan };
 }
@@ -157,7 +158,11 @@ const MAX_VERIFY_WAITS = 4000;
  */
 function repairColumn(current, x, z) {
   const plan = current.plan;
-  const y = heightAt(plan, x, z);
+  /* La case dit TOUT : la hauteur du sol, sa matière (de l'herbe, ou le sable
+   * d'un lit de lac) et le niveau de l'eau. Une colonne n'est pas réparée
+   * « en fairway » : elle est réparée dans ce qu'elle doit être. */
+  const cell = cellAt(plan, x, z);
+  const y = cell.y;
   if (!current.loader.ensure(x, y, z)) return 0;
   let block = null;
   try {
@@ -166,22 +171,34 @@ function repairColumn(current, x, z) {
     report(error);
     return 0;
   }
-  if (block === GEN.blocks.fairway) return 0;
   if (block === "Unloaded") return 0;
   const thick = Math.max(1, Math.round(Number(GEN.thick) || 1));
   let placed = 0;
   try {
-    if (typeof api.setBlockRect === "function") {
-      api.setBlockRect([x, y - thick + 1, z], [x, y, z], GEN.blocks.fairway);
-      placed += thick;
-    } else {
-      for (let level = y - thick + 1; level <= y; level++) {
-        api.setBlock(x, level, z, GEN.blocks.fairway);
+    if (block !== cell.block) {
+      if (typeof api.setBlockRect === "function") {
+        api.setBlockRect([x, y - thick + 1, z], [x, y, z], cell.block);
+        placed += thick;
+      } else {
+        for (let level = y - thick + 1; level <= y; level++) {
+          api.setBlock(x, level, z, cell.block);
+          placed++;
+        }
+      }
+      if (cell.vegetation) {
+        api.setBlock(x, y + 1, z, GEN.blocks.vegetation);
         placed++;
       }
     }
-    api.setBlock(x, y + 1, z, GEN.blocks.vegetation);
-    placed++;
+    /* L'eau du lac : elle manque aussi quand le sol, lui, est là. */
+    if (cell.water > y) {
+      const water = GEN.blocks.water || "Water";
+      for (let level = y + 1; level <= cell.water; level++) {
+        if (api.getBlock(x, level, z) === water) continue;
+        api.setBlock(x, level, z, water);
+        placed++;
+      }
+    }
   } catch (error) {
     report(error);
   }
@@ -189,8 +206,9 @@ function repairColumn(current, x, z) {
 }
 
 /**
- * Une passe de contrôle : on relit la colonne de `heightAt` et, si elle est
- * vide, on la repose avec ses huit voisines **tout de suite**.
+ * Une passe de contrôle : on relit la colonne de la case (`cellAt` : le sol,
+ * ou le sable d'un lac) et, si elle est vide, on la repose avec ses huit
+ * voisines **tout de suite**.
  *
  * `stride` 2 = une colonne sur quatre (le premier passage, rapide) ; `stride`
  * 1 = **toutes** les colonnes (le passage qui garantit la complétude).
@@ -226,7 +244,8 @@ function verifyStep() {
       cursor.z += cursor.stride;
     }
 
-    const y = heightAt(plan, x, z);
+    const cell = cellAt(plan, x, z);
+    const y = cell.y;
     /* Le chunk n'est pas là : on le demande et on continue, la passe suivante
      * (ou la passe complète) repassera sur cette colonne. */
     if (!current.loader.ensure(x, y, z)) {
@@ -241,7 +260,8 @@ function verifyStep() {
       report(error);
       continue;
     }
-    if (block === GEN.blocks.fairway) continue;
+    /* Bon sol ET bonne eau : c'est la colonne attendue. */
+    if (block === cell.block && (cell.water <= y || api.getBlock(x, cell.water, z) === (GEN.blocks.water || "Water"))) continue;
     if (block === "Unloaded") {
       current.verifyWaits++;
       continue;
@@ -274,7 +294,9 @@ function verifyStep() {
 function warmPoints(plan) {
   const points = [];
   const low = plan.baseY + 1;
-  const high = plan.baseY + Math.max(1, Number(GEN.hills.amplitude) || 1);
+  /* Le point haut couvre le relief ET l'eau des lacs : le chunk vertical n'est
+   * pas le même à huit blocs au-dessus du pied des collines. */
+  const high = plan.baseY + Math.max(1, Number(plan.amplitude) || Number(GEN.hills.amplitude) || 1) + 2;
   for (let x = plan.minX; x <= plan.maxX + 32; x += 32) {
     for (let z = plan.minZ; z <= plan.maxZ + 32; z += 32) {
       points.push([x, low, z]);
@@ -457,13 +479,16 @@ function finish() {
     }
   }
 
-  /* Le strict nécessaire : la map est prête, et pour une map toute neuve,
-   * quoi faire ensuite. Une map reconstruite a déjà ses trous. */
-  const readyName = courseRef ? courseRef.name : current.label || "Zone";
-  hud.overShop(
-    current.playerId,
-    text("Zone ready · " + readyName + (courseRef && !current.course ? " · mark the tee, then the hole." : ""), hud.COLOURS.info),
-  );
+  /* Le strict nécessaire : pour une map TOUTE NEUVE, la map est prête et il
+   * reste à marquer le départ. Une map reconstruite a déjà ses trous (et sa
+   * manche va démarrer) : rien à dire. */
+  if (!current.course) {
+    const readyName = courseRef ? courseRef.name : current.label || "Zone";
+    hud.overShop(
+      current.playerId,
+      text("Zone ready · " + readyName + (courseRef ? " · mark the tee, then the hole." : ""), hud.COLOURS.info),
+    );
+  }
 
   /* Le moteur peut refuser des blocs hors de sa hauteur maximale — et la plage
    * de Y demandée monte à 100 000. Mieux vaut un message clair qu'un joueur

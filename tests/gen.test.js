@@ -22,7 +22,11 @@ import {
   pathCells,
   pathStyle,
   planForSeed,
+  polylineLength,
   reliefAt,
+  reliefShape,
+  routeCells,
+  routePoints,
   rowRects,
   seedFromText,
   spotForMap,
@@ -63,10 +67,11 @@ test("toute la zone est du fairway, végétation comprise", () => {
       reliefs.add(cell.y - PLAN.baseY);
     }
   }
-  /* Il y a bien du relief, et il reste dans les bornes demandées. */
-  assert.ok(reliefs.size > 2, "collines plates");
+  /* Il y a bien du relief, et il reste dans les bornes du PLAN : l'amplitude
+   * suit la taille de la zone (voir `reliefShape`). */
+  assert.ok(reliefs.size > 1, "collines plates");
   for (const relief of reliefs) {
-    assert.ok(relief >= 0 && relief <= GEN.hills.amplitude, "relief hors bornes: " + relief);
+    assert.ok(relief >= 0 && relief <= PLAN.amplitude, "relief hors bornes: " + relief);
   }
 });
 
@@ -405,4 +410,99 @@ test("deux zones se marchent dessus si leurs carrés se recouvrent", () => {
   assert.equal(spotTooClose([0, 1000, 0], [{ spot: [10, 5000, 10], size: 48 }], 32), true);
   assert.equal(spotTooClose([0, 1000, 0], [{ spot: [400, 5000, 400], size: 48 }], 32), false);
   assert.equal(spotTooClose([0, 1000, 0], [], 32), false);
+});
+
+test("une zone de 256 a de vraies collines, et des pentes douces", () => {
+  const big = createPlan({ seed: 4242, centre: [0, 80, 0], size: 256 });
+  assert.equal(big.amplitude, GEN.hills.amplitude * 2, "the big map must have twice the hills");
+  let top = 0;
+  for (let z = big.minZ; z <= big.maxZ; z += 4) {
+    for (let x = big.minX; x <= big.maxX; x += 4) top = Math.max(top, reliefAt(big, x, z));
+  }
+  assert.ok(top >= big.amplitude - 2, "the hills are flat: " + top);
+
+  /* Jamais de falaise, même sur le grand terrain. */
+  for (let z = big.minZ; z <= big.maxZ; z += 3) {
+    for (let x = big.minX; x < big.maxX; x++) {
+      const step = Math.abs(reliefAt(big, x + 1, z) - reliefAt(big, x, z));
+      assert.ok(step <= 1, "falaise en " + x + "," + z + ": " + step);
+    }
+  }
+});
+
+/** Un seed qui a un lac : le tirage est sur le seed, la chance est de 1 sur 2. */
+function planWithLake(size = 256) {
+  for (let seed = 1; seed < 200; seed++) {
+    const plan = createPlan({ seed: seed, centre: [0, 80, 0], size: size });
+    if (plan.lakes.length) return plan;
+  }
+  throw new Error("aucun lake trouve");
+}
+
+test("un lac : du sable sous TOUS les blocs d'eau", () => {
+  const plan = planWithLake();
+  const lake = plan.lakes[0];
+  const middle = cellAt(plan, lake.x, lake.z);
+  assert.equal(middle.kind, "water");
+  assert.equal(middle.block, GEN.blocks.sand, "le lit d'un lac doit etre du sable");
+  assert.ok(middle.water > middle.y, "le lac n'a pas d'eau");
+
+  /* La colonne, de bas en haut : du sable jusqu'au lit, puis de l'eau jusqu'au
+   * niveau, et rien qui deborde. */
+  const rects = rowRects(plan, lake.z);
+  const sand = rects.filter((rect) => rect.block === GEN.blocks.sand);
+  const water = rects.filter((rect) => rect.block === "Water");
+  assert.ok(sand.length, "pas de sable dans la ligne du lac");
+  assert.ok(water.length, "pas d'eau dans la ligne du lac");
+  for (const rect of water) {
+    /* Chaque bloc d'eau a du sable juste en dessous. */
+    for (let x = rect.p1[0]; x <= rect.p2[0]; x++) {
+      const cell = cellAt(plan, x, lake.z);
+      assert.equal(cell.block, GEN.blocks.sand, "de l'eau sans sable dessous en " + x);
+      assert.ok(cell.water >= rect.p1[1], "l'eau flotte au-dessus du sable");
+    }
+  }
+
+  /* Le centre du terrain reste au sec : c'est là que le joueur arrive. */
+  assert.equal(cellAt(plan, plan.centre[0], plan.centre[2]).water, 0, "le joueur arriverait dans l'eau");
+
+  /* Pas d'arbre dans l'eau. */
+  const trees = treesInPlan(plan);
+  for (const tree of trees) {
+    const cell = cellAt(plan, tree.x, tree.z);
+    assert.equal(cell.water, 0, "un arbre pousse dans le lac");
+  }
+});
+
+test("une zone de test reste seche : les lacs sont pour les grands terrains", () => {
+  for (let seed = 1; seed < 40; seed++) {
+    const plan = createPlan({ seed: seed, centre: [0, 80, 0], size: 48 });
+    assert.equal(plan.lakes.length, 0, "un lac dans une zone de 48 blocs");
+  }
+});
+
+test("la route d'un trou serpente, et ne laisse aucun trou dans le chemin", () => {
+  const from = [0, -60];
+  const to = [40, 55];
+  const points = routePoints(from, to, 99);
+  assert.ok(points.length > 8, "la route n'est qu'une ligne droite");
+  const straight = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const length = polylineLength(points);
+  assert.ok(length > straight * 1.4, "la route ne serpente pas: " + Math.round(length) + " pour " + Math.round(straight));
+  /* Elle part du départ et arrive au trou. */
+  assert.deepEqual(points[0], from);
+  assert.deepEqual(points[points.length - 1], to);
+
+  /* Chaque point de la route est couvert par une colonne peinte : pas de
+   * pointillé. */
+  const cells = routeCells(points, 4);
+  const painted = new Set(cells.map((cell) => cell.join(",")));
+  for (let i = 0; i < points.length; i++) {
+    const x = Math.round(points[i][0]);
+    const z = Math.round(points[i][1]);
+    assert.ok(painted.has(x + "," + z), "un trou dans le chemin en " + x + "," + z);
+  }
+  /* Deux trous, deux routes : le seed change le trace. */
+  const other = routePoints(from, to, 100);
+  assert.notDeepEqual(points.map((point) => point.map(Math.round)), other.map((point) => point.map(Math.round)));
 });

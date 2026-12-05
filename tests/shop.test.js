@@ -14,7 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN, MESSAGES } from "../src/config.js";
-import { heightAt, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
+import { cellAt, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
  * recopiés de `Bloxdy/code-api/BLOCK_NAMES.txt` et `ITEM_NAMES.txt`. Une seule
@@ -81,7 +81,7 @@ function join(world, id, pos) {
   world.tick(2);
 }
 
-test("the shop has three categories, fourteen holes and free buttons", () => {
+test("the shop has three categories, one Play button and free buttons", () => {
   const world = createWorld();
   world.tick(1);
 
@@ -93,9 +93,13 @@ test("the shop has three categories, fourteen holes and free buttons", () => {
   assert.equal(world.state.categories.get("golf.create").description, "You can build your own courses here.");
   for (const key of categories) assert.ok(world.state.categories.get(key).customTitle, "no title for " + key);
 
+  /* Plus UN SEUL trou écrit à la main : le bouton Play génère sa map. */
   const holes = Array.from(world.state.shop.values()).filter((entry) => entry.key.indexOf("play.hole.") === 0);
-  assert.equal(holes.length, 14, "one button per hole of the main course");
-  assert.equal(holes[0].time, undefined);
+  assert.equal(holes.length, 0, "the hand-built holes are still in the shop");
+  const play = world.state.shop.get("golf.play/play.generated");
+  assert.ok(play, "no Play button");
+  assert.equal(play.customTitle, "Play");
+  assert.equal(play.description, "Play in a generated map");
 
   /* Aucun article n'a de prix : ce sont des boutons, rien n'est débité. */
   for (const entry of world.state.shop.values()) {
@@ -105,9 +109,9 @@ test("the shop has three categories, fourteen holes and free buttons", () => {
   const zone = world.state.shop.get("golf.create/create.zone");
   assert.ok(zone, "no zone generator button");
   assert.equal(zone.userInput.type, "dropdown");
-  assert.equal(Array.from(zone.userInput.dropdownOptions).join(","), "48,64,96,128,192");
+  assert.equal(Array.from(zone.userInput.dropdownOptions).join(","), "48,64,96,128,192,256");
 
-  assert.ok(world.state.shop.get("golf.play/play.main"), "no full-course button");
+  assert.equal(world.state.shop.get("golf.play/play.main"), undefined, "the hand-built course is still there");
   assert.ok(world.state.shop.get("golf.play/play.practice"));
 
   /* La course : le bouton qui ouvre la salle d'attente, et les six items de
@@ -164,17 +168,28 @@ test("every shop image is a real block or item name", () => {
   assert.ok(seen.size >= 8, "only " + seen.size + " different images");
 });
 
-test("buying a hole starts the round on that hole", () => {
+test("Play generates a whole map and starts the round on it", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass");
   join(world);
+  world.simulateChunks();
 
   assert.equal(world.ballOf("p1"), null);
-  world.buy("p1", "play.hole.3");
+  world.buy("p1", "play.generated");
+  /* Le terrain fait 256 × 256 : il se construit par paquets, quelques milliers
+   * de ticks. On attend la manche, pas un nombre de ticks. */
+  for (let i = 0; i < 6000 && !/Hole 1\/\d/.test(world.text()); i++) world.tick(1);
   world.tick(5);
+  assert.match(world.text(), /Hole 1\/\d/);
+  assert.ok(world.ballOf("p1"), "the generated map did not spawn a ball");
 
-  assert.match(world.text(), /Hole 3\/14/);
-  assert.ok(world.ballOf("p1"), "the hole did not spawn a ball");
+  /* La map générée : trois trous, un seed, et le genre qui va avec. */
+  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const generated = saved.filter((entry) => entry.kind === "generated");
+  assert.equal(generated.length, 1, "expected exactly one generated map");
+  assert.equal(generated[0].holes.length, 3, "the generated map must have three holes");
+  assert.ok(generated[0].seed >= 1);
+  assert.equal(generated[0].size, 256, "the generated map is 256 × 256");
 
   /* Le bouton « Leave » n'apparaît qu'en partie, et il arrête le chrono. */
   assert.equal(world.shopItem("p1", "play.stop").hidden, undefined);
@@ -183,10 +198,74 @@ test("buying a hole starts the round on that hole", () => {
   assert.equal(world.ballOf("p1"), null);
   assert.equal(world.shopItem("p1", "play.stop").hidden, true);
 
-  /* Le bouton « The main course » démarre au trou 1. */
-  world.buy("p1", "play.main");
+  /* Un deuxième clic : une AUTRE map (le seed avance) et une seule map
+   * générée à la fois. */
+  world.buy("p1", "play.generated");
+  for (let i = 0; i < 6000 && !/Hole 1\/\d/.test(world.text().slice(world.text().indexOf("Round left"))); i++) world.tick(1);
   world.tick(5);
-  assert.match(world.text(), /Hole 1\/14/);
+  const after = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.kind === "generated");
+  assert.equal(after.length, 1, "a player must have a single generated map");
+  assert.notEqual(after[0].seed, generated[0].seed, "Play must deal a new map each time");
+});
+
+test("a generated map has its lakes of sand, and its bunkers around the greens", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  join(world);
+  world.simulateChunks();
+
+  /* Le seed 2 porte un lac : c'est le seed qui décide, pas nous. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "create.seed", "2");
+  world.buy("p1", "play.generated");
+  for (let i = 0; i < 8000 && !/Hole 1\/\d/.test(world.text()); i++) world.tick(1);
+  /* L'herbe des trous passe après le sol, la forêt après l'herbe. */
+  world.tick(400);
+
+  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.kind === "generated");
+  assert.equal(saved.length, 1);
+  const course = saved[0];
+  const plan = planForSeed(course.seed, course.size, course.spot);
+  assert.equal(plan.lakes.length, 1, "the seed 2 map must have a lake");
+
+  const block = (x, y, z) => world.api.getBlock(x, y, z);
+  /* Sous TOUS les blocs d'eau : du sable. */
+  const lake = plan.lakes[0];
+  let cells = 0;
+  for (let x = lake.x - lake.radius; x <= lake.x + lake.radius; x++) {
+    for (let z = lake.z - lake.radius; z <= lake.z + lake.radius; z++) {
+      const cell = cellAt(plan, x, z);
+      if (!cell.water) continue;
+      cells++;
+      assert.equal(block(x, cell.y, z), GEN.blocks.sand, "no sand under the water at " + x + "," + z);
+      for (let y = cell.y + 1; y <= cell.water; y++) {
+        assert.equal(block(x, y, z), "Water", "missing water at " + x + "," + y + "," + z);
+      }
+    }
+  }
+  assert.ok(cells > 100, "the lake is empty: " + cells + " columns of water");
+
+  /* Les bunkers : du sable UN BLOC PLUS BAS que l'herbe, autour du green. */
+  const hole = course.holes[0];
+  let bunker = 0;
+  for (let dx = -16; dx <= 16; dx++) {
+    for (let dz = -16; dz <= 16; dz++) {
+      const distance = Math.hypot(dx, dz);
+      if (distance < GEN.pads.greenRadius + 1 || distance > 15) continue;
+      const x = hole.hole[0] + dx;
+      const z = hole.hole[2] + dz;
+      const y = hole.hole[1];
+      if (block(x, y - 1, z) !== GEN.blocks.sand) continue;
+      /* Le sable est un cran plus bas : la case au-dessus est vide. */
+      assert.equal(block(x, y, z), "Air", "the bunker is not one block down at " + x + "," + z);
+      bunker++;
+    }
+  }
+  assert.ok(bunker >= 4, "no bunker around the green: " + bunker);
+
+  /* Les marques du parcours sont là : le départ en or, le trou en Finish. */
+  assert.equal(block(hole.tee[0], hole.tee[1], hole.tee[2]), GEN.blocks.tee);
+  assert.equal(block(hole.hole[0], hole.hole[1], hole.hole[2]), GEN.blocks.finish);
 });
 
 test("practice from the shop writes no block and drops a real ball", () => {
@@ -292,9 +371,9 @@ test("every player builds their own map, and only their own", () => {
     world.tick(1);
   }
   const all = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
-  assert.equal(all.length, 3, "the second player's map was not created");
-  assert.equal(all[2].owner, "db-p2", "the second map must belong to the second player");
-  assert.notEqual(all[2].seed, zone.seed, "two players must not build on the same ground");
+  assert.equal(all.length, 2, "the second player's map was not created");
+  assert.equal(all[1].owner, "db-p2", "the second map must belong to the second player");
+  assert.notEqual(all[1].seed, zone.seed, "two players must not build on the same ground");
 });
 
 test("two players build at the same time, each on their own ground", () => {
@@ -808,13 +887,14 @@ test("the ground of a generated zone is complete: missing columns are rebuilt", 
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.droppedWrites >= 60, "the test did not lose any rect: " + world.state.droppedWrites);
 
-  /* Chaque colonne de la zone a du sol : pas un trou, pas une case d'air. */
+  /* Chaque colonne de la zone a du sol : pas un trou, pas une case d'air. Le
+   * sol attendu vient de la CASE (de l'herbe, ou le sable d'un lit de lac). */
   const plan = planForSeed(1, 48);
   let missing = 0;
   for (let x = plan.minX; x <= plan.maxX; x++) {
     for (let z = plan.minZ; z <= plan.maxZ; z++) {
-      const y = heightAt(plan, x, z);
-      if (world.api.getBlock(x, y, z) !== GEN.blocks.fairway) missing++;
+      const cell = cellAt(plan, x, z);
+      if (world.api.getBlock(x, cell.y, z) !== cell.block) missing++;
     }
   }
   assert.equal(missing, 0, missing + " columns of the zone have no ground");

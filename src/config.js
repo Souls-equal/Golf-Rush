@@ -366,7 +366,10 @@ export const GEN = {
   },
   size: 128,
   minSize: 48,
-  maxSize: 192,
+  maxSize: 256,
+  /* La taille du terrain du bouton Play : 256 × 256, généré à la demande.
+   * Rien n'est construit à la main, donc rien à exporter. */
+  playSize: 256,
   /* Marge entre deux zones d'un même lobby, en blocs : une map qui arrive dans
    * un lobby où elle n'a jamais été construite se pose au large des autres
    * (voir `core/gen.js: spotForMap`). */
@@ -383,6 +386,13 @@ export const GEN = {
      * default: the tee, the path and the green ring read as one ribbon. */
     path: "Overgrown Grass Block",
     green: "Overgrown Jungle Grass Block",
+    /* Le sable : le lit des lacs (sur toute la colonne immergée) et les
+     * bunkers autour des greens. « Sand » est déjà un bunker pour la physique
+     * du monde (`PALETTE`) : `sandDrag` ralentit la balle. */
+    sand: "Sand",
+    /* L'eau des lacs. « Water » est déjà un obstacle pour la physique du monde
+     * (`PALETTE`) : la balle y coule et se replace. */
+    water: "Water",
     /* The two markers the player places by marking a spot. */
     tee: "Block of Gold",
     finish: "Finish Block",
@@ -391,12 +401,54 @@ export const GEN = {
   /* Basic hills: `waves` hills across the zone, 0 → `amplitude` blocks above
    * the chosen Y. Nothing else — no corridor, no cliff, no shoulder. A
    * one-block step is the steepest slope two neighbouring columns can take,
-   * whatever the size of the zone (`waves` is divided by the size, so a small
-   * zone and a big one have the same number of hills, just wider). */
+   * whatever the size of the zone.
+   *
+   * `amplitude` and `waves` below are for a 128 zone; `createPlan` multiplies
+   * both by `size / 128`. Both at once keeps the SLOPE identical while giving
+   * a 256 map twice the height and twice the number of hills: the big
+   * generated map gets real hills, a small test zone keeps a low ground. */
   hills: {
     amplitude: 4,
     waves: 2.2,
     octaves: 2,
+  },
+
+  /* Les lacs. Un terrain sur deux en reçoit un (ou deux), creusés dans le
+   * relief : la surface de l'eau est posée un bloc SOUS le point le plus bas
+   * du rivage, le lit descend `depth` blocs plus bas, et tout ce qui est sous
+   * l'eau est du `blocks.sand`. */
+  lakes: {
+    chance: 0.5,
+    max: 2,
+    radius: [14, 30],
+    depth: 2,
+    /* Largeur de la plage de sable/herbe qui fait le tour du lac, à la hauteur
+     * de l'eau : c'est ce qui évite une falaise au bord. */
+    shore: 2,
+  },
+
+  /* Le parcours généré (bouton Play) : `holes` trous posés sur un anneau de
+   * `ring` × la demi-taille du terrain, chacun relié au suivant par sa propre
+   * route (voir `layoutForPlan` / `routeCells` dans `core/gen.js`). */
+  course: {
+    holes: 3,
+    ring: 0.68,
+    /* Le green se pose `inset` blocs en dedans de l'anneau : le départ du trou
+     * suivant tombe ainsi à côté du green du précédent, comme sur un vrai
+     * parcours, sans se marcher dessus. */
+    inset: 20,
+    /* Distance de référence d'un coup plein, en blocs : sert à estimer le par
+     * (la même que `store.settings().shotEstimate`, voir README). */
+    shotEstimate: 90,
+    /* Virages d'une route, et amplitude des zigzags (× la longueur du trou).
+     * Beaucoup de virages et une bonne amplitude : une route de trou, pas deux
+     * courbes. La route d'un trou de 150 blocs fait ainsi plus de 200 blocs. */
+    turns: [4, 6],
+    sway: [0.2, 0.3],
+    /* Demi-largeur du chemin : `normal` pour une route, `large` pour une
+     * autoroute. Le chemin est une suite de disques, une demi-largeur de 8
+     * donne donc 17 blocs de large. */
+    halfWidth: 4,
   },
 
   /* Aprons painted on the surface the zone already has. Radius in blocks;
@@ -415,6 +467,17 @@ export const GEN = {
     pathHalfWidth: 4,
     pathHalfWidthNarrow: 2,
     pathHalfWidthLarge: 8,
+  },
+
+  /* Les bunkers : `count` disques de sable autour du green, à `ring` blocs du
+   * trou, d'un rayon de `radius[0]` à `radius[1]`. Chaque case du bunker
+   * descend d'UN bloc (le sable est posé un cran plus bas, la case au-dessus
+   * est vidée) : le bord se voit et la balle y est plus basse. */
+  bunkers: {
+    count: [2, 4],
+    radius: [2, 4],
+    ring: 10,
+    wobble: 0.3,
   },
 
   /* Les arbres du fairway. Une grille de `spacing` blocs, un candidat par
@@ -447,15 +510,17 @@ export const GEN = {
    * `verifyPerTick` = nombre de colonnes relues après la construction pour
    * vérifier que le sol est complet (une lecture de bloc par colonne). */
   budget: {
-    rectsPerTick: 60,
-    blocksPerTick: 900,
+    rectsPerTick: 90,
+    blocksPerTick: 1500,
     buffer: 256,
     maxRectBlocks: 360,
-    paintPerTick: 150,
-    verifyPerTick: 900,
+    paintPerTick: 200,
+    verifyPerTick: 1500,
     /* Arbres plantés par tick, une fois le sol vérifié (chaque arbre est une
-     * poignée de rectangles : tronc, feuilles, croix). */
-    treesPerTick: 20,
+     * poignée de rectangles : tronc, feuilles, croix). Une zone de 256 × 256
+     * en porte plus de deux mille : à 40 par tick, la forêt pousse en quelques
+     * secondes. */
+    treesPerTick: 40,
   },
 };
 
@@ -498,46 +563,24 @@ export const WIND = {
 /* ------------------------------------------------------------------ *
  * Courses
  * ------------------------------------------------------------------ *
- * A course is a list of holes. A hole is two blocks and a par:
+ * Une map n'est plus écrite ici : elle est **entièrement générée par le code**
+ * (voir `src/core/gen.js`). Le bouton `Play` du Shop tire un seed, taille un
+ * terrain de 256 × 256 (collines, lacs, sable), y pose des trous et leurs
+ * routes, puis lance la manche.
+ *
+ * Un trou reste deux blocs et un par :
  *
  *   tee   the block the player stands ON at the start. The player is
  *         teleported one block above it, and the ball appears in a small
  *         circle around it (see `ballSpawnRadius`).
- *   hole  the block of the hole: the cell where the ball must stop. Nothing
- *         is dug or built by the code — it is your build. Only the centre of
- *         that block matters.
+ *   hole  the block of the hole: the cell where the ball must stop.
  *   par   expected number of strokes.
  *
- * Pars below are estimates (`2 + distance / shotEstimate`, clamped 3→7) from
- * the real distances below, with the default 55 blocks/s launch speed. Once
- * you have calibrated the shot in game, run `Create → Recompute the pars` and
- * then `Create → Export the map table` to paste the table back here.
- *
- * Walking on the FIRST hole's tee starts the round (like the difficulty pads
- * in Dungeon Break).
+ * Ce tableau ne sert plus qu'aux mondes qui auraient encore des maps à la main :
+ * il est vide, et le restera. Aucune coordonnée de terrain n'est écrite dans ce
+ * fichier — c'est ce qui rend le jeu exportable.
  */
-export const COURSES = [
-  {
-    id: "main",
-    name: "Main Course",
-    holes: [
-      { tee: [1040, 69, 1710], hole: [1053, 66, 1751], par: 3 }, // 42 blocks
-      { tee: [1106, 70, 1775], hole: [1188, 67, 1751], par: 3 }, // 85 blocks
-      { tee: [1238, 68, 1721], hole: [1330, 76, 1689], par: 4 }, // 97 blocks
-      { tee: [1466, 77, 1693], hole: [1539, 66, 1660], par: 3 }, // 80 blocks
-      { tee: [1637, 64, 1706], hole: [1729, 61, 1572], par: 4 }, // 163 blocks
-      { tee: [1632, 62, 1555], hole: [1754, 74, 1403], par: 5 }, // 195 blocks
-      { tee: [1555, 64, 1498], hole: [1625, 75, 1378], par: 4 }, // 139 blocks
-      { tee: [1747, 72, 1275], hole: [1689, 68, 1049], par: 5 }, // 234 blocks
-      { tee: [1635, 65, 1041], hole: [1526, 61, 1250], par: 5 }, // 236 blocks
-      { tee: [1535, 69, 1364], hole: [1296, 62, 1305], par: 5 }, // 247 blocks
-      { tee: [1349, 63, 1370], hole: [1284, 72, 1621], par: 5 }, // 259 blocks
-      { tee: [1177, 64, 1451], hole: [1051, 63, 1263], par: 5 }, // 227 blocks
-      { tee: [1046, 62, 1094], hole: [1446, 66, 1102], par: 7 }, // 400 blocks
-      { tee: [1661, 66, 1290], hole: [1536, 68, 1053], par: 5 }, // 268 blocks
-    ],
-  },
-];
+export const COURSES = [];
 
 /* Shared message prefix and colours. */
 export const MESSAGES = {

@@ -26,6 +26,7 @@
  * arbres. Le terrain, lui, est au bloc près.
  */
 
+import { GEN } from "../config.js";
 import { planForSeed } from "../core/gen.js";
 import { afterTicks } from "../utils/scheduler.js";
 import { text } from "../utils/text.js";
@@ -102,9 +103,23 @@ export function ensure(course, options) {
   }
 
   waiters.push({ course, playerId, done, stalls: 0 });
-  hud.overShop(playerId, text("Rebuilding " + course.name + "…", hud.COLOURS.info));
+  /* Une seule ligne, tout de suite au clic : c'est long (une map de 256 × 256
+   * se taille en une dizaine de secondes), et le joueur doit voir que ça
+   * travaille. `generator.start` ne la répète pas pour une reconstruction. */
+  hud.overShop(playerId, text(labelFor(course) + "…", hud.COLOURS.info));
   afterTicks(step, 1);
   return { ok: true, rebuilt: true };
+}
+
+/**
+ * Ce que le joueur lit pendant qu'on refait sa map. Le strict nécessaire : sur
+ * une map du bouton Play, ce qui se passe (un terrain de 256 × 256 se taille),
+ * pas le nom d'un brouillon.
+ */
+function labelFor(course) {
+  const size = Math.round(Number(course && course.size) || Number(GEN.size) || 128);
+  if (course && course.kind === "generated") return "Generating a " + size + "×" + size + " map";
+  return "Rebuilding " + (course ? course.name : "the map");
 }
 
 function next() {
@@ -149,7 +164,7 @@ function step() {
        * ce que ses trous attendent. */
       spot: store.courseSpot(course),
       teleport: false,
-      label: "Rebuilding " + course.name,
+      label: labelFor(course),
       onCourse: function () {
         afterTicks(step, 1);
       },
@@ -183,14 +198,29 @@ function step() {
  */
 function dress(course, playerId) {
   const seed = Number(course.seed);
+  const size = Number(course.size) || Number(GEN.size) || 128;
+  const generated = course.kind === "generated";
   const ops = [];
+  /* Les marques (le bloc de départ, le trou) passent à la TOUTE fin : le
+   * tablier d'un trou peut mordre sur le green du précédent, et il ne doit pas
+   * repeindre sa marque. */
+  const markers = [];
   const holes = Array.isArray(course.holes) ? course.holes : [];
+  const plan = generated ? planForSeed(seed, size, store.courseSpot(course)) : null;
   for (let i = 0; i < holes.length; i++) {
     const hole = holes[i];
     if (!hole || !hole.tee || !hole.hole) continue;
-    const list = marks.holeOperations(seed, hole.tee, hole.hole, course.mode);
-    for (let j = 0; j < list.length; j++) ops.push(list[j]);
+    const list = marks.holeOperations(seed, hole.tee, hole.hole, course.mode, {
+      size: size,
+      generated: generated,
+      plan: plan,
+    });
+    for (let j = 0; j < list.length; j++) {
+      if (list[j].kind === "marker") markers.push(list[j]);
+      else ops.push(list[j]);
+    }
   }
+  for (let i = 0; i < markers.length; i++) ops.push(markers[i]);
 
   if (!ops.length) {
     /* Aucun trou à peindre : la map est prête telle quelle. */
@@ -205,8 +235,7 @@ function dress(course, playerId) {
     quiet: true,
     then: function () {
       zones.markDressed(course);
-      const plan = planForSeed(seed, Number(course.size) || 128, store.courseSpot(course));
-      forest.refresh(plan, { playerId: playerId, plant: true });
+      forest.refresh(plan || planForSeed(seed, size, store.courseSpot(course)), { playerId: playerId, plant: true });
       afterTicks(step, 1);
     },
   });

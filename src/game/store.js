@@ -86,6 +86,11 @@ function cloneCourses(list) {
     /* Le mode du parcours (`PATH_MODES`) : c'est lui qui décide de la forme et
      * de la largeur du chemin, trou après trou. */
     if (course.mode) entry.mode = String(course.mode);
+    /* Une map entièrement générée (`kind: "generated"`) : ses trous sont reliés
+     * par de vraies routes, pas par la bande droite d'un trou marqué à la main.
+     * Le genre fait donc partie de la map, sinon elle changerait d'allure en
+     * changeant de serveur. */
+    if (course.kind) entry.kind = String(course.kind);
     /* L'endroit où CE lobby a construit la zone (`courseSpot`) : les trous sont
      * en coordonnées absolues de ce cadre-là. C'est lui qui permet de retrouver
      * le terrain après un redémarrage, et de déplacer la map dans un autre
@@ -344,6 +349,9 @@ export function addCourse(id, name, extra) {
     /* Une map neuve est un brouillon : elle n'entre dans Play qu'une fois
      * publiée (`publishCourse`). */
     if (extra.published === false) course.published = false;
+    /* Le genre de la map : `generated` = la carte du bouton Play, dont les
+     * trous sont reliés par de longues routes. */
+    if (extra.kind) course.kind = String(extra.kind);
   }
   courses.push(course);
   saveCourses();
@@ -572,6 +580,9 @@ export function saveOwnMaps(playerId) {
   const live = {};
   for (let i = 0; i < courses.length; i++) {
     if (courses[i].owner !== owner) continue;
+    /* La map du bouton Play n'est pas une map « à soi » : elle se refait à
+     * chaque clic, elle n'a rien à faire dans la sauvegarde d'un joueur. */
+    if (courses[i].kind === "generated") continue;
     mine.push(courses[i]);
     live[courses[i].id] = true;
   }
