@@ -541,8 +541,12 @@ test("le parcours se calcule en morceaux, et le résultat est celui d'un seul co
    * tick du moteur, qui coupe alors le code du monde (« World code tick:
    * internalError: Interrupted »). `layoutSteps` le découpe : même parcours,
    * mais un peu de travail par appel. */
-  for (const seed of [1, 4, 11]) {
+  /* Les seeds avec un lac : c'est là que le placement des trous doit faire
+   * tourner le parcours (une quinzaine de pas). Sans lac, une map se trace en
+   * deux pas — le découpage reste, il ne coûte simplement plus rien. */
+  for (const seed of [2, 4, 11]) {
     const plan = planForSeed(seed, 256);
+    assert.ok(plan.lakes.length > 0, "seed " + seed + ": le lac est le sujet du test");
     const job = layoutSteps(plan);
     let ticks = 0;
     let state = null;
@@ -613,7 +617,10 @@ test("les routes d'une même map ne se croisent JAMAIS", () => {
         const gap = polylineDistance(hole.route, layout[j].route);
         /* Deux bandes de 9 blocs de large : moins de `2 × 4` blocs entre les
          * axes, et elles se touchent. */
-        assert.ok(gap >= GEN.course.halfWidth * 2 + 2, "seed " + seed + ": routes " + i + " et " + j + " à " + gap.toFixed(1) + " blocs");
+        /* Deux parcours opposés ne se contentent pas de ne pas se toucher : ils
+         * restent à bonne distance l'un de l'autre (une soixantaine de blocs au
+         * plus près), chacun sur son côté de la carte. */
+        assert.ok(gap >= 40, "seed " + seed + ": routes " + i + " et " + j + " à " + gap.toFixed(1) + " blocs");
       }
       /* Et aucune route ne traverse le green d'un autre trou. */
       for (let j = 0; j < layout.length; j++) {

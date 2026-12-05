@@ -188,6 +188,23 @@ export function bunkerOperations(seed, hole, options) {
   const wobble = Number(settings.wobble === undefined ? 0.3 : settings.wobble);
   const base = mixSeeds(seed, hole[0], hole[2], 1, 93) % 628 / 100;
   const plan = (options && options.plan) || null;
+  /* Un bunker au bord de l'eau : la berge descend de deux ou trois blocs sous
+   * le sable, et le bunker pend au-dessus du vide. On refuse le disque entier
+   * dès qu'une de ses cases touche l'eau ou la plage, et on essaie l'angle
+   * suivant — quitte à ce que ce trou n'ait pas de bunker de ce côté. */
+  const nearWater = function (cells) {
+    if (!plan) return false;
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      for (let k = 0; k < 4; k++) {
+        const x = cell[0] + (k === 0 ? 1 : k === 1 ? -1 : 0);
+        const z = cell[1] + (k === 2 ? 1 : k === 3 ? -1 : 0);
+        const here = cellAt(plan, x, z);
+        if (here.water || here.kind === "shore") return true;
+      }
+    }
+    return false;
+  };
   const ops = [];
   for (let i = 0; i < count; i++) {
     const radius = smallRadius + Math.floor(((mixSeeds(seed, i, 13, 17, 101) % 100) / 100) * (bigRadius - smallRadius + 1));
@@ -218,6 +235,7 @@ export function bunkerOperations(seed, hole, options) {
        * d'air entre le sable et l'herbe. */
       const cells = plan ? raw.map((cell) => [cell[0], cell[1], cellAt(plan, cell[0], cell[1]).y]) : raw;
       if (!cells.length) continue;
+      if (nearWater(cells)) continue;
       const dry = dryCells(plan, cells);
       if (!best || dry > best.dry) best = { cells: cells, dry: dry };
       if (dry >= cells.length * BUNKER_DRY) break;
@@ -276,7 +294,16 @@ export function styleKind(style) {
  */
 export function holeOperations(seed, tee, hole, mode, options) {
   const span = (options && options.span) || spanFor(options && options.size);
-  const settings = { span: span, generated: !!(options && options.generated), plan: options && options.plan };
+  /* `holes` part avec le plan : c'est lui qui permet à `linkOperations` de
+   * retrouver la route que le plan a choisie (`routeForHole`). Sans lui, la
+   * peinture retombait sur un tracé tiré du seed — joli, mais libre de couper
+   * la route voisine, et c'est exactement ce qu'on voyait sur les maps. */
+  const settings = {
+    span: span,
+    generated: !!(options && options.generated),
+    plan: options && options.plan,
+    holes: options && options.holes,
+  };
   const ops = [];
   const add = function (list) {
     for (let i = 0; i < list.length; i++) if (list[i]) ops.push(list[i]);

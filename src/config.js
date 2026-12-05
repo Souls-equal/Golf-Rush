@@ -442,13 +442,14 @@ export const GEN = {
    * route (voir `layoutForPlan` / `routeCells` dans `core/gen.js`). */
   course: {
     holes: 3,
-    /* Les départs se posent sur un anneau à `ring` × la demi-taille (0.80 :
-     * près du bord, la place est au milieu). Le green, lui, se pose à
-     * `insetShare` de l'anneau en dedans : le départ du trou suivant tombe
-     * ainsi à côté du green du précédent, comme sur un vrai parcours, sans se
-     * marcher dessus — même avec un tablier de 20 blocs. */
-    ring: 0.8,
-    insetShare: 0.45,
+    /* Les départs se posent sur un anneau à `ring` × la demi-taille (0.84 :
+     * près du bord), les greens un peu en dedans (`insetShare` de l'anneau).
+     * Chaque trou garde **son tiers de la carte** : les trois parcours sont
+     * opposés, séparés par un vide de chaque côté de leurs frontières, et le
+     * milieu du terrain reste libre — un vrai trou de golf fait le tour de son
+     * côté, il ne coupe pas la carte en deux. */
+    ring: 0.84,
+    insetShare: 0.26,
     /* Distance de référence d'un coup plein, en blocs : sert à estimer le par
      * (la même que `store.settings().shotEstimate`, voir README). */
     shotEstimate: 90,
