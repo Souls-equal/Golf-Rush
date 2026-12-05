@@ -71,4 +71,10 @@ export const OPEN = {
   /* Les chunks déjà construits, en mémoire : au-delà, on oublie les plus
    * anciens (ils se referont si quelqu'un y retourne). */
   keepChunks: 4096,
+
+  /* Le panneau de droite : à quelle fréquence il se réécrit, en ticks. À 20
+   * ticks par seconde, 4 = cinq fois par seconde — assez pour voir le chiffre
+   * bouger, assez peu pour ne pas noyer le client de messages. Le panneau
+   * n'est réécrit que si quelque chose a changé. */
+  panelEveryTicks: 4,
 };

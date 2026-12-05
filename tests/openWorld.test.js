@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 
 import { OPEN } from "../src/openworld/config.js";
 import { columnAt, heightAt, treeBlocks, treesNear } from "../src/openworld/terrain.js";
+import { bar, compact, etaSeconds, percent, render, text } from "../src/openworld/panel.js";
 import { createOpenWorld } from "./support/harness.js";
 
 /** Le bloc solide du dessus d'une colonne, dans le monde simulé. */
@@ -194,6 +195,138 @@ test("the world is built around the players, and never in an unloaded chunk", ()
   assert.ok(world.state.blocks.size > before, "nothing was built further away");
   const far = topAt(world, 220, 20);
   assert.ok(far !== "Air" && far !== "Unloaded", "no ground 200 blocks away: " + far);
+});
+
+/* ------------------------------------------------------------------ *\
+ * Le panneau de droite
+ * ------------------------------------------------------------------ */
+
+/** L'état d'un panneau à un instant donné, tel que le joueur le lit. */
+function panelText(world, playerId) {
+  const all = world.state.clientOptions.filter((option) => option[1] === "RightInfoText" && option[0] === playerId);
+  const last = all[all.length - 1];
+  if (!last) return null;
+  const parts = last[2];
+  if (typeof parts === "string") return parts;
+  return parts.map((piece) => piece.str).join("\n");
+}
+
+/** Le pourcentage lu dans le panneau (« [####------] 43% »). */
+function panelPercent(textOfPanel) {
+  const found = /(\d+)%/.exec(textOfPanel || "");
+  return found ? Number(found[1]) : -1;
+}
+
+test("the panel: numbers, bar and speed read right", () => {
+  /* Un compteur court : le panneau est étroit. */
+  assert.equal(compact(0), "0");
+  assert.equal(compact(982), "982");
+  assert.equal(compact(4100), "4.1k");
+  assert.equal(compact(24000), "24k");
+  assert.equal(compact(2300000), "2.3M");
+
+  /* Un pourcentage ne dit « 100 % » que quand c'est fini. */
+  assert.equal(percent(0, 49), 0);
+  assert.equal(percent(24, 49), 48);
+  assert.equal(percent(49, 49), 100);
+  assert.equal(percent(48, 49), 97);
+  assert.equal(percent(3, 0), 100);
+
+  /* La barre : dix cases, remplies à proportion. */
+  assert.equal(bar(0, 10), "[----------]");
+  assert.equal(bar(5, 10), "[#####-----]");
+  assert.equal(bar(10, 10), "[##########]");
+  assert.equal(bar(1, 3), "[###-------]");
+
+  /* L'estimation : les chunks qui restent, à la taille moyenne mesurée. */
+  assert.equal(etaSeconds(10, { perSecond: 20000, sessionChunks: 20, sessionBlocks: 100000 }), 3);
+  assert.equal(etaSeconds(0, { perSecond: 20000, sessionChunks: 20, sessionBlocks: 100000 }), 0);
+  assert.equal(etaSeconds(10, { perSecond: 0, sessionChunks: 0, sessionBlocks: 0 }), 0);
+
+  /* Le rendu complet, avec tout ce qu'il faut comme information. */
+  const panel = text({
+    phase: "ground",
+    done: 24,
+    wanted: 49,
+    chunkPercent: 55,
+    perTick: 1200,
+    perSecond: 24000,
+    sessionChunks: 24,
+    sessionBlocks: 135000,
+    queue: 25,
+    memory: 24,
+    keep: 4096,
+    position: [312, 14, -88],
+    ground: 13,
+    biome: "forest",
+    players: 2,
+    error: "",
+  });
+  assert.match(panel, /Open World/);
+  assert.match(panel, /\[#####-----\] 48%/);
+  assert.match(panel, /Ground · chunk 55%/);
+  assert.match(panel, /24 \/ 49 chunks around you/);
+  assert.match(panel, /1\.2k blocks\/tick · 24k\/s/);
+  assert.match(panel, /Queue 25 · ~\d+s to fill/);
+  assert.match(panel, /Session 24 chunks · 135k blocks/);
+  assert.match(panel, /Memory 24 \/ 4\.1k chunks/);
+  assert.match(panel, /312, 14, -88 · forest · ground 13/);
+  assert.match(panel, /2 players/);
+
+  /* À l'arrêt : la vue est complète, et la phase le dit. */
+  const idle = text({ phase: "idle", done: 49, wanted: 49, queue: 0, memory: 49, keep: 4096, position: [20, 10, 20], ground: 9, biome: "plain" });
+  assert.match(idle, /\[##########\] 100%/);
+  assert.match(idle, /Idle · chunk -/);
+  assert.match(idle, /View complete · queue 0/);
+
+  /* Une erreur prend la dernière ligne, et rien d'autre ne la remplace. */
+  const broken = render({ phase: "idle", done: 1, wanted: 49, position: [0, 0, 0], error: "Interrupted" });
+  assert.equal(broken.lines[broken.lines.length - 1], "Interrupted");
+});
+
+test("the panel says where the construction is, and keeps moving", () => {
+  const world = createOpenWorld();
+  world.simulateChunks();
+  world.addPlayer("p1", "Alice", [20, 10, 20]);
+  world.callbacks.onPlayerJoin("p1");
+
+  /* À l'arrivée, avant même le premier tick : le panneau est là. */
+  const first = panelText(world, "p1");
+  assert.ok(first, "no panel when the player arrives");
+  assert.match(first, /Open World/);
+  assert.match(first, /chunks around you/);
+  assert.match(first, /20, 10, 20 · /);
+  assert.equal(panelPercent(first), 0, "the view is complete before anything is built: " + first);
+
+  /* Il se rafraîchit souvent, mais pas à chaque tick : cinq fois par seconde
+   * (`OPEN.panelEveryTicks`), et seulement si le texte change. */
+  const sentBefore = world.state.clientOptions.filter((option) => option[1] === "RightInfoText").length;
+  world.tick(80);
+  const sent = world.state.clientOptions.filter((option) => option[1] === "RightInfoText").length - sentBefore;
+  assert.ok(sent > 5, "the panel never refreshed: " + sent);
+  assert.ok(sent <= Math.ceil(80 / OPEN.panelEveryTicks), "the panel spams the client: " + sent);
+
+  /* Le pourcentage monte, et il monte sans mentir. */
+  const middle = panelPercent(panelText(world, "p1"));
+  assert.ok(middle > 0 && middle < 100, "the panel does not progress: " + panelText(world, "p1"));
+  assert.match(panelText(world, "p1"), /Ground|Trees|Waiting for a chunk/);
+
+  world.tick(400);
+  const finished = panelText(world, "p1");
+  assert.match(finished, /\[##########\] 100%/);
+  assert.match(finished, /49 \/ 49 chunks around you/);
+  assert.match(finished, /View complete/);
+
+  /* Le panneau suit le joueur : il annonce le biome et le sol SOUS lui. */
+  world.api.setPosition("p1", 20 + 200, 40, 20);
+  world.tick(12);
+  const moved = panelText(world, "p1");
+  assert.match(moved, /220, 40, 20 · /);
+  assert.notEqual(panelPercent(moved), 100, "the new place is already built: " + moved);
+
+  /* Et il disparaît quand le joueur s'en va. */
+  world.callbacks.onPlayerLeave("p1");
+  assert.equal(panelText(world, "p1"), "");
 });
 
 test("the same seed builds the same world, twice", () => {

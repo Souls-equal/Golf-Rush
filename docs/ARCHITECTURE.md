@@ -237,8 +237,10 @@ src/utils/               scheduler en ticks, maths, texte
 src/openworld/config.js  le monde ouvert : seed, spawn, relief, eau, forêt, budget
 src/openworld/terrain.js le terrain du monde ouvert, PUR (aucune api) : hauteur,
                          colonne (bloc, eau, plante), arbres et leur découpage
+src/openworld/panel.js   le panneau de droite du monde ouvert, PUR : barre,
+                         pourcentage, débit, estimation, texte stylé
 src/openworld/openWorld.js  ses callbacks Bloxd : chunks autour des joueurs,
-                         plancher du spawn, sauvetage des chutes
+                         plancher du spawn, panneau, sauvetage des chutes
 ```
 
 **Deux World Codes, deux entrées.** `npm run build` en produit deux fichiers
@@ -1047,6 +1049,9 @@ terrain.js   heightAt(x, z)      ─► le Y du bloc de surface (plaine du spawn
              columnAt(x, z)      ─► { y, top, water, plant } : bloc, eau, végétation
              treesNear(x0, z0, x1, z1) ─► les arbres dont le feuillage peut toucher
              treeBlocks(arbre, rect)   ─► ses blocs, DÉCOUPÉS au rectangle
+openWorld.js panel.js     render(état)       ─► { parts, lines } : le panneau de droite
+             percent, bar, compact, etaSeconds ─► les nombres du panneau
+             (pur : aucune api, donc testable sans monde)
 openWorld.js tick / onPlayerJoin / onPlayerLeave / onPlayerAttemptChangeBlock
 ```
 
@@ -1102,6 +1107,29 @@ mémoire               `built` retient les clés « cx,cz » déjà construites 
    on ne tente l'écriture qu'une fois le chunk là ;
 3. `held` le retient quelques ticks (re-téléportation s'il tombe), et
    `rescueFalling` ramène au spawn quiconque passe sous y = −8.
+
+**Le panneau de droite dit ce qui se passe.** Une génération qui travaille en
+silence est une boîte noire : `panel.js` transforme l'état de la boucle en huit
+lignes, réécrites cinq fois par seconde (`OPEN.panelEveryTicks` = 4) et
+**seulement si le texte a changé** (`lastPanel`), ce qui évite d'inonder le
+client.
+
+```
+[#####-----] 48%                done / wanted, sur le carré de radiusChunks
+Ground · chunk 55%              phase (spawn, ground, trees, waiting, idle)
+24 / 49 chunks around you       les chunks de la vue
+1.2k blocks/tick · 24k/s        counters.perTick / perSecond
+Queue 25 · ~6s to fill          queue.length, et l'estimation
+Session 24 chunks · 135k blocks counters.sessionChunks / sessionBlocks
+Memory 24 / 4.1k chunks         built.size / OPEN.keepChunks
+312, 14, -88 · forest · ground 13   position, biome et sol calculés
+```
+
+Le pourcentage est celui de la **vue du joueur**, pas du monde (le monde n'a pas
+de total) : 49 chunks à construire, `percent` plafonne à 99 tant qu'il en manque
+un. Le débit par seconde est une moyenne glissante de 40 ticks, et l'estimation
+(`etaSeconds`) divise les chunks restants par la taille moyenne d'un chunk dans
+la session — elle compte donc déjà les attentes de chunks.
 
 **On ne perce pas le décor** : le sol est une coquille de `fill` (3) blocs, et
 `onPlayerAttemptChangeBlock` répond `preventChange`. Sans ça, un joueur qui
@@ -1238,7 +1266,7 @@ creuse sous lui disparaît dans le vide.
   qui **efface** l'ancien chemin (ses colonnes redeviennent du rough avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/openWorld.test.js` (8 cas) : le monde ouvert, à part. Le terrain pur
+- `tests/openWorld.test.js` (10 cas) : le monde ouvert, à part. Le terrain pur
   (le spawn est **exactement** plat en [20, 10, 20] et le bloc du sol en y = 9,
   le raccord ne fait pas de marche, deux lectures d'une colonne sont identiques,
   le monde n'est pas plat, l'eau ne dépasse jamais son niveau, rien ne pousse
@@ -1250,7 +1278,11 @@ creuse sous lui disparaît dans le vide.
   écriture perdue** dans un chunk non chargé, le monde continue de se
   construire à 200 blocs, deux mondes du même seed sont identiques au bloc
   près, le décor refuse d'être creusé et un joueur passé sous le monde revient
-  au spawn).
+  au spawn), et le **panneau de droite** (les nombres du panneau : pourcentage
+  qui ne dit 100 qu'à la fin, barre de dix cases, compteurs courts, estimation ;
+  puis, dans le bundle : un panneau dès l'arrivée à 0 %, qui progresse sans
+  mentir, qui se réécrit souvent mais pas à chaque tick, qui suit le joueur
+  jusqu'à 200 blocs et qui s'efface quand il part).
 - `tests/world.test.js` (28 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique

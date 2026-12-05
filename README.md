@@ -927,6 +927,23 @@ sommets       de la roche sur les pentes, de la neige au-dessus de 21 blocs
 spawn         [20, 10, 20] — pile, sur une plaine parfaitement plate
 ```
 
+### Quelle taille fait ce monde ?
+
+**Il n'a pas de bord, et pas de taille : il est infini.** Il n'y a pas de
+fichier de map, pas de limite, pas de mur invisible — on marche dans une
+direction, le terrain se construit devant, et on peut continuer aussi longtemps
+qu'on veut. Ce qui a une taille, c'est ce qui est chargé :
+
+| Ce qui est chargé | Taille |
+| --- | --- |
+| **Autour d'un joueur** (toujours construit) | `7 × 7` chunks = **224 × 224 blocs**, soit 50 176 colonnes et ~275 000 blocs |
+| **Temps pour le remplir** de zéro | ~260 ticks, soit **13 secondes** |
+| **Mémoire du monde** (`keepChunks`) | 4 096 chunks = 4 194 304 colonnes, ~23 millions de blocs — au-delà, les plus anciens sont oubliés (et se reforment si on y retourne) |
+| **Débit** | 1 200 blocs par tick = 24 000 blocs/s ≈ 4 chunks/s, pour une marche à 6 blocs/s : on ne rattrape jamais le générateur |
+
+Agrandir la vue d'un cran (`radiusChunks: 4`) fait `9 × 9` chunks = 288 × 288
+blocs ; c'est un réglage, pas une reconstruction.
+
 **Le monde n'est pas construit d'avance : il est CALCULÉ.** Une colonne ne
 dépend que de ses coordonnées et du seed (`OPEN.seed`, `src/openworld/config.js`) :
 deux joueurs voient exactement le même monde, aujourd'hui comme demain, et rien
@@ -945,6 +962,30 @@ seconde de calcul d'un coup (le moteur coupe un tick trop long).
 | `rock`, `snow` | où la roche commence, où la neige prend |
 | `treeGap`, `forestFrom`, `treeChance`, `trunk` | la forêt : densité, bosquets, hauteur des troncs |
 | `radiusChunks`, `blocksPerTick` | ce qui reste construit autour de chaque joueur, et le budget par tick |
+| `panelEveryTicks` | à quelle fréquence la sidebar se réécrit (4 ticks = 5 fois par seconde) |
+
+### Le panneau de droite : la construction en direct
+
+Le monde ouvert n'a qu'une interface : la **sidebar** de Bloxd, réécrite cinq
+fois par seconde (`panelEveryTicks`), et seulement quand quelque chose change.
+Elle dit tout ce que fait la génération, sans jamais ouvrir une fenêtre :
+
+```
+Open World
+[#####-----] 48%              ← ce qui est construit autour de toi
+Ground · chunk 55%            ← la phase, et le chunk en cours
+24 / 49 chunks around you
+1.2k blocks/tick · 24k/s      ← le débit
+Queue 25 · ~6s to fill        ← ce qui reste, et combien de temps
+Session 24 chunks · 135k blocks
+Memory 24 / 4.1k chunks
+312, 14, -88 · forest · ground 13
+```
+
+La phase est l'une de celles-ci : `Spawn pad` (le plancher d'arrivée),
+`Ground` (les colonnes du chunk), `Trees` (les arbres), `Waiting for a chunk`
+(Bloxd n'a pas encore livré le chunk demandé) ou `Idle` (tout est là autour de
+toi). Une erreur, s'il y en a une, remplace la dernière ligne et passe en rouge.
 
 **Le spawn est [20, 10, 20], exactement** : le bloc du sol est en `y = 9`, la
 plaine est plate dans un rayon de 18 blocs (puis rejoint le relief en douceur,
@@ -960,9 +1001,10 @@ chute dans le vide. Un joueur passé sous le monde (téléportation ratée, trou
 dans une version précédente) revient au spawn tout seul.
 
 > Le fichier est généré depuis `src/openworld/` (`npm run build`, comme
-> `worldCode.js` — les deux sortent ensemble). `src/openworld/terrain.js` est
-> **pur** : il ne touche à aucune `api`, et c'est lui que les tests vérifient
-> (hauteurs, eau, arbres, spawn plat).
+> `worldCode.js` — les deux sortent ensemble). `src/openworld/terrain.js` et
+> `src/openworld/panel.js` sont **purs** : ils ne touchent à aucune `api`, et
+> c'est eux que les tests vérifient (hauteurs, eau, arbres, spawn plat, contenu
+> du panneau).
 
 ---
 
