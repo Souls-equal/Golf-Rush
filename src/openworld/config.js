@@ -13,6 +13,56 @@ export const OPEN = {
    * « réglage » du monde, et il n'a pas besoin d'être joli. */
   seed: 918273,
 
+  /* LE MONDE EST BORNÉ : un carré de `size` blocs de côté, centré sur
+   * l'origine — donc de -500 à +499. Au-delà, il n'y a rien à construire, et
+   * les `wall` derniers blocs montent en falaise (`wallHeight`) : on ne sort
+   * pas du monde, et on le voit de loin. */
+  world: {
+    size: 1000,
+    wall: 30,
+    wallHeight: 54,
+  },
+
+  /* LES PARCOURS. Le monde est un complexe de golf : une centaine de greens
+   * avec un trou et un drapeau, de toutes tailles — plus petits au milieu,
+   * de plus en plus grands à mesure qu'on s'éloigne. **Il n'y a pas de
+   * départ** : on joue avec la balle de practice, d'où l'on veut.
+   *
+   *   from / to / step   les anneaux de parcours, autour du milieu du monde
+   *   minRadius / maxRadius   le rayon d'un parcours, du plus petit au plus grand
+   *   corners            les quatre coins : les plus grands parcours du monde
+   *   gap                l'herbe laissée entre deux parcours
+   *   blend              la distance sur laquelle le plateau rejoint le relief
+   *   greenRatio         le green, en proportion du parcours (min. `minGreen`)
+   *
+   * Le vrai nombre de parcours sort du placement (~100) : deux parcours ne se
+   * chevauchent jamais, et rien ne pousse dans un rayon de `clear` autour du
+   * spawn. */
+  courses: {
+    seed: 4242,
+    clear: 60,
+    from: 86,
+    to: 470,
+    step: 19,
+    minRadius: 9,
+    maxRadius: 50,
+    corners: 360,
+    cornerRadius: 72,
+    gap: 6,
+    blend: 10,
+    greenRatio: 0.42,
+    minGreen: 4,
+    bunkers: 3,
+    /* Les blocs : le tablier tondu, le green (l'herbe de jungle, comme dans le
+     * jeu), le sable des bunkers, le trou et son drapeau. */
+    plate: "Overgrown Grass Block",
+    green: "Overgrown Jungle Grass Block",
+    sand: "Sand",
+    hole: "Finish Block",
+    pole: "Maple Fence",
+    flag: "Red Wool",
+  },
+
   /* Le point de spawn, exactement : le bloc du SOL est en `groundY`, donc le
    * joueur se tient en `spawn` = [20, 10, 20]. La plaine du spawn est plate,
    * sinon on apparaît dans une pente. */

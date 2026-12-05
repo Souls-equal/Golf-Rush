@@ -1,9 +1,13 @@
 /* Le Monde ouvert — un World Code À PART, à coller dans un monde à part.
  *
- * Ce fichier n'a rien à voir avec le golf : il ne sert qu'à faire un terrain.
- * Un monde vide, ce code collé dedans, et les joueurs peuvent se balader dans
- * un paysage classique — des collines, des lacs, des plages, des forêts, des
- * sommets enneigés — aussi loin qu'ils veulent dans une direction.
+ * Un monde vide, ce code collé dedans, et les joueurs arrivent dans un
+ * **complexe de golf** : une map de 1 000 × 1 000 blocs, entourée de montagnes,
+ * remplie d'une centaine de parcours de toutes tailles — des greens avec un
+ * trou, un drapeau et des bunkers, au milieu d'un paysage de collines, de lacs
+ * et de forêts. **Plus on s'éloigne du milieu, plus les parcours sont grands.**
+ *
+ * Il n'y a **pas de départ** : on ne joue pas un parcours du tee au trou. On
+ * pose sa balle de practice où on veut, on regarde le drapeau, et on joue.
  *
  * COMMENT IL EST CONSTRUIT
  *
@@ -11,10 +15,16 @@
  *     ne dépend que de ses coordonnées et du seed (`OPEN.seed`), donc deux
  *     joueurs voient exactement le même monde, aujourd'hui comme demain, et
  *     rien n'est écrit dans la base du lobby.
+ *   - Le monde est BORNÉ : un carré de 1 000 × 1 000 blocs, entouré d'une
+ *     montagne infranchissable (`OPEN.world`). On ne le quitte pas.
+ *   - Il est rempli de PARCOURS : une centaine de greens avec un trou, un
+ *     drapeau et des bunkers, de toutes tailles — ~30 blocs de diamètre autour
+ *     du spawn, ~100 au bord, 144 aux quatre coins. Plus on s'éloigne du
+ *     milieu, plus ils sont grands (`courses.js`). Il n'y a **pas de départ** :
+ *     on y joue avec la balle de practice, d'où l'on veut.
  *   - Il sort par CHUNKS de 32 × 32 colonnes, autour des joueurs, quelques
- *     centaines de blocs par tick : le monde est « ultra grand » sans jamais
- *     coûter une seconde de calcul d'un coup, et personne ne peut atteindre le
- *     bord (il n'y en a pas : on continue à en construire devant).
+ *     centaines de blocs par tick : on voit le monde se construire devant soi
+ *     sans jamais coûter une seconde de calcul d'un coup.
  *   - Un chunk n'est écrit QUE s'il est chargé (`api.getBlock` le demande, il
  *     arrive au tick suivant) : ailleurs, `setBlock` ne fait rien, en silence.
  *   - Le sol est une coquille de `OPEN.fill` blocs ; les blocs sont protégés
@@ -40,6 +50,7 @@
 
 import { OPEN } from "./config.js";
 import { columnAt, treesNear, treeBlocks } from "./terrain.js";
+import { courseAt, courseCount, insideWorld, nearestCourse, worldHalf, worldSize } from "./courses.js";
 import * as panel from "./panel.js";
 
 /* La taille d'un chunk, en colonnes (côté). Bloxd charge le monde par paquets
@@ -187,6 +198,10 @@ function enqueueAround(players) {
       for (let dz = -radius; dz <= radius; dz++) {
         const cx = centreX + dx;
         const cz = centreZ + dz;
+        /* Le monde est borné : au-delà de la montagne du bord, il n'y a rien à
+         * construire, et rien à demander au moteur. */
+        if (cx * CHUNK >= worldHalf() || (cx + 1) * CHUNK <= -worldHalf()) continue;
+        if (cz * CHUNK >= worldHalf() || (cz + 1) * CHUNK <= -worldHalf()) continue;
         const key = keyOf(cx, cz);
         if (built.has(key) || waiting.has(key)) continue;
         waiting.add(key);
@@ -311,6 +326,16 @@ function writeColumn(column) {
       api.setBlock(column.x, column.y + 1, column.z, column.plant);
       blocks++;
     }
+    /* Le drapeau d'un trou : un mât de `OPEN.courses.pole`, puis le fanion.
+     * Il n'existe qu'au centre d'un parcours (`columnAt`), pas ailleurs. */
+    if (column.flag) {
+      for (let i = 0; i < column.flag; i++) {
+        api.setBlock(column.x, column.y + 1 + i, column.z, OPEN.courses.pole);
+        blocks++;
+      }
+      api.setBlock(column.x, column.y + 1 + column.flag, column.z, OPEN.courses.flag);
+      blocks++;
+    }
   } catch (error) {
     report(error);
   }
@@ -326,16 +351,19 @@ function writeColumn(column) {
  */
 function writeTree(tree, current) {
   const cells = treeBlocks(tree, current.minX, current.minZ, current.maxX, current.maxZ);
+  let written = 0;
   for (let i = 0; i < cells.length; i++) {
+    if (!insideWorld(cells[i].x, cells[i].z)) continue;
     try {
       api.setBlock(cells[i].x, cells[i].y, cells[i].z, cells[i].block);
+      written++;
     } catch (error) {
       report(error);
     }
   }
-  counters.tickBlocks += cells.length;
-  counters.sessionBlocks += cells.length;
-  return cells.length;
+  counters.tickBlocks += written;
+  counters.sessionBlocks += written;
+  return written;
 }
 
 /**
@@ -352,10 +380,25 @@ function advance(current, budget) {
     const index = current.i;
     const x = current.minX + (index % CHUNK);
     const z = current.minZ + Math.floor(index / CHUNK);
-    const column = columnAt(x, z);
-    if (!current.loader.ensure(x, column.y, z)) return { blocks, waiting: true };
-    blocks += writeColumn(column);
     current.i++;
+    /* Le dernier chunk du bord dépasse le carré : on ne construit pas la
+     * partie qui est hors du monde, elle n'existe pas. */
+    if (!insideWorld(x, z)) continue;
+    const column = columnAt(x, z);
+    /* On vérifie le HAUT et le BAS de la colonne : une colonne à cheval sur
+     * deux chunks (une falaise, un plateau haut) écrirait sinon une partie de
+     * ses blocs dans un chunk qui n'est pas là — sans erreur, et sans rien
+     * écrire du tout. */
+    const extra = Math.max(
+      column.water - column.y,
+      column.plant ? 1 : 0,
+      column.flag ? column.flag + 1 : 0,
+      0,
+    );
+    if (!current.loader.ensure(x, column.y, z)) return { blocks, waiting: true };
+    if (!current.loader.ensure(x, column.y - OPEN.fill, z)) return { blocks, waiting: true };
+    if (extra > 0 && !current.loader.ensure(x, column.y + extra, z)) return { blocks, waiting: true };
+    blocks += writeColumn(column);
   }
   if (current.i < current.columns) return { blocks, waiting: false };
 
@@ -455,6 +498,11 @@ function clearPanel(playerId) {
 
 /** Le biome sous les pieds : c'est le terrain qui le dit, pas une table. */
 function biomeAt(x, z) {
+  const hit = courseAt(Math.floor(x), Math.floor(z));
+  if (hit && hit.distance <= hit.course.radius) {
+    if (Math.hypot(hit.course.x - x, hit.course.z - z) < 0.6) return "on the hole";
+    return hit.distance <= hit.course.green ? "on a green" : "on a fairway";
+  }
   const column = columnAt(Math.floor(x), Math.floor(z));
   if (column.water > column.y) return "lake";
   if (column.top === "Sand") return "beach";
@@ -499,17 +547,31 @@ function chunkPercentOf() {
 /** L'état complet, tel que `panel.render` l'attend. */
 function panelState(playerId, pos) {
   const area = pos ? areaOf(pos) : { done: 0, wanted: 0 };
-  const column = pos ? columnAt(Math.floor(pos[0]), Math.floor(pos[2])) : null;
   let players = 0;
   try {
     players = (api.getPlayerIds() || []).length;
   } catch (_) {
     players = 0;
   }
+  /* Où est le trou le plus proche, et quelle taille il fait : c'est la seule
+   * information qui compte pour un joueur qui veut jouer. */
+  const near = pos ? nearestCourse(pos[0], pos[2]) : null;
+  const hit = pos ? courseAt(Math.floor(pos[0]), Math.floor(pos[2])) : null;
+  const here = hit && hit.distance <= hit.course.radius ? hit.course : null;
+  let world = null;
+  try {
+    world = { size: worldSize(), courses: courseCount() };
+  } catch (_) {
+    world = null;
+  }
+
   return {
     phase: phase,
     done: area.done,
     wanted: area.wanted,
+    world: world,
+    here: here ? { diameter: here.diameter, green: here.green } : null,
+    nearest: near ? { diameter: near.course.diameter, distance: near.distance } : null,
     chunkPercent: chunkPercentOf(),
     perTick: counters.perTick,
     perSecond: counters.perSecond,
@@ -519,7 +581,6 @@ function panelState(playerId, pos) {
     memory: built.size,
     keep: OPEN.keepChunks,
     position: pos,
-    ground: column ? column.y : 0,
     biome: pos ? biomeAt(pos[0], pos[2]) : "plain",
     players: players,
     error: lastError,
@@ -585,6 +646,26 @@ function keepAtSpawn(players) {
   }
 }
 
+/**
+ * Un joueur hors du monde (téléportation ratée, mur contourné) revient : on le
+ * ramène de quelques blocs à l'intérieur, au sol, sans le renvoyer au spawn.
+ */
+function keepInside(players) {
+  const half = worldHalf() - 2;
+  for (let i = 0; i < players.length; i++) {
+    const pos = positionOf(players[i]);
+    if (!pos) continue;
+    const x = Math.max(-half, Math.min(half, pos[0]));
+    const z = Math.max(-half, Math.min(half, pos[2]));
+    if (x === pos[0] && z === pos[2]) continue;
+    try {
+      api.setPosition(players[i], x, Math.max(pos[1], OPEN.spawn[1]), z);
+    } catch (error) {
+      report(error);
+    }
+  }
+}
+
 /** Un joueur passé sous le monde (trou percé, téléportation ratée) revient. */
 function rescueFalling(players) {
   const spawn = OPEN.spawn;
@@ -616,9 +697,11 @@ tick = () => {
     enqueueAround(players);
     /* 3. Le budget du tick. */
     buildStep();
-    /* 4. Personne sous le monde, personne qui tombe à l'arrivée. */
+    /* 4. Personne sous le monde, personne qui tombe à l'arrivée, personne
+     *    hors du monde. */
     keepAtSpawn(players);
     rescueFalling(players);
+    keepInside(players);
     /* 5. Les compteurs du panneau, puis le panneau lui-même. */
     counters.perTick = counters.tickBlocks;
     recentBlocks.push(counters.tickBlocks);
