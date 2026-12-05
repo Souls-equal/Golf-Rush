@@ -316,13 +316,16 @@ export const DEFAULTS = {
 export const TERRAIN = {
   default: { label: "grass", drag: 1 },
   "Grass": { label: "grass", drag: 1 },
-  /* Le ROUGH : l'herbe du terrain, celle des zones procédurales. La balle y
-   * perd sa puissance d'un coup en atterrissant (`slow` divise sa vitesse
-   * horizontale par 2.5, elle garde 40 %). C'est ce qui l'empêche de dévaler
-   * les collines pendant trente blocs. */
+  /* L'ANCIEN rough, gardé pour les maps d'avant et les sols de test : une
+   * `Grass Block` a de la terre sur les côtés. Le rough des zones procédurales
+   * ne l'utilise plus (voir `GEN.blocks.rough`). */
   "Grass Block": { label: "rough", drag: 1, slow: 2.5 },
-  /* Le FAIRWAY : la bande tondue, du départ au trou. Même freinage que le
-   * rough — ce qui les distingue est la tonte, pas la physique. */
+  /* L'HERBE du terrain : le rough ET le fairway, herbe sur les six faces —
+   * aucune terre apparente. La balle y perd sa puissance d'un coup en
+   * atterrissant (`slow` divise sa vitesse horizontale par 2.5, elle garde
+   * 40 %) : c'est ce qui l'empêche de dévaler les collines. Ce qui distingue
+   * encore le rough du fairway est la tonte, pas la physique : les touffes de
+   * `GEN.blocks.vegetation` poussent sur le rough, le fairway est nu. */
   "Overgrown Grass Block": { label: "fairway", drag: 1, slow: 2.5 },
   "Dirt": { label: "dirt", drag: 0.995 },
   "Stone": { label: "stone", drag: 0.99 },
@@ -351,7 +354,7 @@ export const TERRAIN = {
  * around the hole, a few groves of maple trees, and lakes.
  *
  * Palette, dans les mots du terrain de golf :
- *   rough      l'herbe du terrain (toute la zone), `Grass Block`
+ *   rough      l'herbe du terrain (toute la zone), `Overgrown Grass Block`
  *   vegetation la touffe qui pousse sur le rough, `Grass`
  *   fairway    la bande tondue, `Overgrown Grass Block`
  *   green      le sol autour du trou, `Overgrown Jungle Grass Block`
@@ -378,14 +381,17 @@ export const GEN = {
   blocks: {
     /* Le ROUGH : l'herbe du terrain, celle qui couvre toute la zone. Une zone
      * n'est que du rough — c'est le parcours, une fois marqué, qui y taille un
-     * fairway. */
-    rough: "Grass Block",
+     * fairway. Herbe sur TOUTES les faces (`Overgrown Grass Block`) : pas un
+     * bloc de terre apparent, même dans les pentes et les falaises. C'est le
+     * même bloc que le fairway — la tonte, elle, se voit aux touffes. */
+    rough: "Overgrown Grass Block",
     /* La végétation du rough : une touffe d'herbe sur les cases +1. C'est elle
      * qui distingue le rough du fairway, tondu et donc nu. */
     vegetation: "Grass",
     /* Le FAIRWAY : la bande tondue du départ au green — le tablier du départ,
-     * le chemin qui les relie, l'anneau du green. Même herbe que le rough, sans
-     * les touffes. */
+     * le chemin qui les relie, l'anneau du green. La MÊME herbe que le rough
+     * (`rough`, ci-dessus), sans les touffes : c'est la tonte qui se voit, et
+     * elle seule. */
     fairway: "Overgrown Grass Block",
     green: "Overgrown Jungle Grass Block",
     /* Le sable : le lit des lacs (sur toute la colonne immergée) et les

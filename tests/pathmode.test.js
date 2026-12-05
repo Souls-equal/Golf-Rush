@@ -29,12 +29,20 @@ function floorCourse(world) {
   world.tick(5);
 }
 
-/** Les colonnes de chemin actuellement peintes (le chemin d'une map maison). */
+/**
+ * Les colonnes de chemin actuellement peintes (le chemin d'une map maison).
+ *
+ * Le rough et le fairway sont le MÊME bloc (de l'herbe sur toutes les faces,
+ * sans terre) : une colonne de chemin se reconnaît à sa tonte — elle est nue,
+ * sans la touffe que le rough porte.
+ */
 function pathCellsIn(world) {
   const cells = new Set();
+  const above = (x, y, z) => world.state.blocks.get(x + "," + y + "," + z);
   for (const [k, v] of world.state.blocks) {
     if (v !== GEN.blocks.fairway) continue;
     const parts = k.split(",").map(Number);
+    if (above(parts[0], parts[1] + 1, parts[2]) === GEN.blocks.vegetation) continue;
     /* Le pad du départ et celui du trou partagent le bloc : on ne garde que
      * les colonnes de surface, jamais les pads eux-mêmes. */
     cells.add(parts[0] + "," + parts[2]);

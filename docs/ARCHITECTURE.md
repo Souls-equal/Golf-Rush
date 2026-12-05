@@ -216,6 +216,7 @@ src/game/generator.js    pose la zone par paquets (sol, sable, eau), vérifie, t
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
 src/game/marks.js        les opérations d'un trou (tablier, route, green, bunkers, marques)
 src/game/forest.js       les arbres du rough, plantés une fois l'herbe posée
+src/game/standby.js      une plaque temporaire sous le joueur pendant que sa map se taille
 src/game/zones.js        ce qui existe déjà dans ce monde (sol par emplacement, tabliers)
 src/game/rebuild.js      refaire une map absente du monde, depuis son seed
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
@@ -351,12 +352,22 @@ Chaque marque relance un **rafraîchissement** (`forest.refresh`), en trois
 phases sur la même liste d'arbres :
 
 ```
-clear    un arbre debout dont le tronc n'est plus sur du rough (le joueur a
+clear    un arbre debout qui se retrouve sur une colonne tondue (le joueur a
          peint dessus) est débité bloc par bloc — on relit avant d'écrire, donc
          seuls les blocs de SON essence partent, et l'herbe ne craint rien
 leaves   les arbres prévus qui manquent poussent, houppier d'abord
 trunks   puis leur tronc
 ```
+
+**Où la forêt ne pousse pas** : le rough et le fairway sont désormais **le même
+bloc** (`GEN.blocks.rough` = `GEN.blocks.fairway` = `Overgrown Grass Block`,
+herbe sur les six faces) : une colonne tondue ne se reconnaît plus à son bloc.
+C'est une **liste de colonnes** qui le dit — `marks.mowedColumns(course, seed,
+plan)`, la réunion des opérations peintes en `fairway` de tous les trous,
+passée à `forest.refresh` par les trois appelants (`markTee`, `markHole`,
+`pathmode.apply`, et la reconstruction). `roomFor` répond `skip` sur une de ces
+colonnes, comme sur un bloc qui n'est pas du rough (le sable d'un bunker, le
+bloc d'or, le green).
 
 `Mark the tee` = `plant:false` (retirer seulement : l'herbe n'est pas finie) ;
 `Mark the hole` = les trois phases. Une map se construit donc trou après trou
@@ -475,7 +486,9 @@ pas à l'arrivée : faire attendre tout le monde à l'entrée serait absurde.
               au milieu de la zone : la partie l'emmènera à son départ
 2. herbe    paint.enqueue(marks.holeOperations(seed, tee, hole) pour chaque trou)
             — les mêmes opérations que le joueur avait posées, dans le même ordre
-3. forêt    forest.refresh(plan, {plant:true}) — elle contourne l'herbe fraîche
+3. forêt    forest.refresh(plan, {plant:true, mowed: marks.mowedColumns(...)})
+            — elle contourne l'herbe fraîche (une liste de colonnes : le rough
+              et le fairway sont le même bloc)
 4. partie   actions.startCourse rappelé : la manche démarre sur un terrain prêt
 ```
 
@@ -540,6 +553,20 @@ marqués, ils sortent de `layoutForPlan`, et leur chemin n'est pas la bande de
 `pathCells` mais une **route** (`sectorRoute` : une spirale dans le secteur du
 trou, qui tourne de 120° du départ vers le green, 4 blocs de demi-largeur).
 C'est `course.kind === "generated"` qui le dit à `marks.holeOperations`.
+
+Chaque clic sur **Play** pose une map de **plus** : elle s'appelle `Course N`
+(le plus grand numéro déjà pris dans le lobby, plus un ; `actions.courseNumber`),
+elle reste dans le lobby et dans **Play → A player's map**, et `store.saveOwnMaps`
+l'emporte dans la base de son auteur (les maps `generated` n'en sont plus
+exclues). Aucun plafond.
+
+Le clic est coupé en deux : `actions.newGeneratedCourse` (le seed, le nom,
+l'emplacement — quelques millisecondes) puis `actions.layOutGenerated` (les trois
+tracés, au tick suivant). Entre les deux, `standby.hold` a déjà emmené le joueur
+au milieu de la zone, sur une plaque du bloc du sol posée à la hauteur du futur
+sol : `until` la rend dès que `rebuild.missing` est nul, et la manche le
+téléporte alors à son départ. `hold` le rattrape s'il passe sous la plaque, et
+le repose à son point de départ au bout de 2 400 ticks si la zone ne vient pas.
 
 **Aucune route n'en croise une autre.** `routesForCourse(plan, trous)` découpe le
 disque en trois secteurs angulaires disjoints (un par trou, dans l'ordre du
@@ -917,17 +944,21 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   course, les arrivées avec leur place puis la table qui ferme la course, l'Ice
   Cube qui remet la vitesse à zéro, le Fog Horn qui efface puis redessine la
   flèche, et la recharge automatique au bout de 30 s.
-- `tests/shop.test.js` (25 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (26 cas) : charge le bundle, vérifie que le Shop a ses
   **trois** catégories (Play, Create, Race), le seed en premier bouton, aucun
   bouton d'info ni « New map », **plus un seul bouton de trou** (le parcours est
   généré) et **aucun prix**, que `Play` dit exactement « Play in a generated
-  map », que le clic de Play **ne construit rien** (il répond « Generating a new
-  map… » et programme le travail au tick suivant : le Shop ne doit jamais porter
-  une centaine de millisecondes de calcul, c'est le « InternalError: interrupted »
-  du double clic — un second clic répond « Your map is being built » et laisse
-  une seule map), puis qu'un clic taille une map de 256 × 256 de trois trous et
-  démarre la manche au trou 1 (un second clic donne un AUTRE seed, et il n'y a
-  jamais deux maps générées pour un joueur), qu'une map générée porte bien ses **lacs de
+  map », que le clic de Play **ne taille pas le parcours** (le Shop ne doit
+  jamais porter une centaine de millisecondes de calcul, c'est le
+  « InternalError: interrupted » du double clic : la map est créée et nommée
+  dans le clic, les trous arrivent au tick suivant), qu'il **emmène le joueur
+  sur le chantier tout de suite** (il est au milieu de la zone, debout sur une
+  plaque temporaire, avant que le sol n'existe) — un second clic répond « Your
+  map is being built » et ne lance pas une seconde génération —, puis qu'un clic
+  taille une map de 256 × 256 de trois trous et démarre la manche au trou 1, où
+  le joueur est téléporté pour de bon. **Les maps générées s'accumulent** :
+  deux clics font `Course 1` et `Course 2`, la première garde ses trous et son
+  seed, et chacune part dans la sauvegarde de son auteur. Puis qu'une map générée porte bien ses **lacs de
   sable sous l'eau** et ses **bunkers au ras de l'herbe** (aucun vide, aucun
   sable isolé) autour du green, que la
   pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans

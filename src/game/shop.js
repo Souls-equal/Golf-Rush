@@ -175,11 +175,10 @@ export function editableCourses() {
  * existants (l'ancienne règle « brouillon privé » a disparu).
  */
 export function playerCourses(playerId) {
-  return store.playableCourses(playerId).filter(function (entry) {
-    /* La map du bouton Play n'est pas une map « d'un joueur » : elle se refait à
-     * chaque clic et ne s'invite pas dans la liste. */
-    return entry && entry.kind !== "generated";
-  });
+  /* Les maps du bouton Play y sont : chacune a son nom (« Course 1 »,
+   * « Course 2 »…) et se rejoue comme une autre. Une map sans trou n'y est pas
+   * (`playableCourses`) — donc pas celle qu'on est en train de générer. */
+  return store.playableCourses(playerId);
 }
 
 /**

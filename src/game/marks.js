@@ -290,3 +290,38 @@ export function holeOperations(seed, tee, hole, mode, options) {
   add([markerOf(tee, GEN.blocks.tee), markerOf(hole, GEN.blocks.finish)]);
   return ops;
 }
+
+/**
+ * Les colonnes qu'une map a tondues : tablier du départ, chemin, anneau du
+ * green — tout ce qui est peint en `GEN.blocks.fairway`.
+ *
+ * Depuis que le rough n'a plus de terre, le rough et le fairway sont **le même
+ * bloc** : une colonne tondue ne se reconnaît plus à son bloc. C'est cette
+ * liste — et elle seule — qui le dit. La forêt s'en sert (`forest.refresh`) :
+ * pas d'arbre au milieu du fairway, et celui qui s'y trouvait est débité.
+ *
+ * @param {object} course la map (ses trous, son mode, sa taille)
+ * @param {number} seed son seed
+ * @param {object} [plan] le plan de sa zone, s'il est déjà calculé
+ * @returns {Set<string>} des clés « x:z »
+ */
+export function mowedColumns(course, seed, plan) {
+  const cells = new Set();
+  const holes = Array.isArray(course && course.holes) ? course.holes : [];
+  for (let i = 0; i < holes.length; i++) {
+    const hole = holes[i];
+    if (!hole || !Array.isArray(hole.tee) || !Array.isArray(hole.hole)) continue;
+    const ops = holeOperations(seed, hole.tee, hole.hole, course.mode, {
+      size: course.size,
+      generated: course.kind === "generated",
+      plan: plan,
+      holes: holes,
+    });
+    for (let j = 0; j < ops.length; j++) {
+      const op = ops[j];
+      if (!op || op.kind !== "cells" || op.block !== GEN.blocks.fairway) continue;
+      for (let k = 0; k < op.cells.length; k++) cells.add(op.cells[k][0] + ":" + op.cells[k][1]);
+    }
+  }
+  return cells;
+}

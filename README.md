@@ -43,13 +43,13 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 
 | Catégorie | Boutons |
 | --- | --- |
-| **Play** | **Play** — *« Play in a generated map »* : **le** parcours du jeu. Un clic génère un terrain de 256 × 256 (collines, lacs, bunkers, trois trous et leurs routes) et lance la manche. Pas de trous écrits à la main, pas de map à exporter. Puis **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here** (*« Spawn a ball at your feet »*), **A player's map** (liste déroulante des maps faites ici), **Play again**, **Leave the round** |
+| **Play** | **Play** — *« Play in a generated map »* : **le** parcours du jeu. Un clic taille un terrain de 256 × 256 (collines, lacs, bunkers, trois trous et leurs routes), y téléporte le joueur tout de suite et lance la manche. Chaque clic **ajoute** une map nommée `Course 1`, `Course 2`… — elles s'accumulent dans le lobby, aucune ne remplace l'autre. Pas de trous écrits à la main, pas de map à exporter. Puis **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here** (*« Spawn a ball at your feet »*), **A player's map** (liste déroulante des maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. **Refusé à moins de 2 blocs du trou** (`bringMinHoleDistance`) : sans ça, marcher jusqu'au drapeau et presser le bouton était un téléport gratuit vers le trou. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
 | **Race** · « Start together, sabotage each other, first to the last hole wins. » | Les **six items de sabotage** — **Gust Fan**, **Gopher Grab**, **Ice Cube**, **Fog Horn**, **Tar Bomb**, **Cloud Lift** — avec, dans chaque description, ce qu'il en reste (« 2 left · … »). Ils n'apparaissent **que pendant une course** : hors course, ils n'existent pas. Voir [Courir à plusieurs](#courir-à-plusieurs) |
 | **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Name the map** (le nom se tape, puis `Name` : la map le porte et la manche de validation en tire le par ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
-(`White Wool` pour la balle, `Grass Block` pour le terrain, `Homing Beacon` pour
+(`White Wool` pour la balle, `Overgrown Grass Block` pour le terrain, `Homing Beacon` pour
 jouer, `Compass` pour choisir, `Book` pour publier, `Iron Hoe`/`Iron Hammer` pour
 les clubs, `Wrench` pour retirer, `Bedrock` pour supprimer, `Block of Gold` et
 `Finish Block` pour les marques, `Stick` pour le seed). Une seule famille
@@ -261,13 +261,26 @@ ligne annonce seulement le score.
 ## Le parcours généré (`Play`)
 
 Un clic sur **Play**, et il n'y a rien à construire, rien à exporter. Le clic
-lui-même ne calcule **rien** : il répond `Generating a new map… one moment.` et
-programme le travail au tick suivant (`afterTicks`) — une map coûte une
+lui-même ne calcule **rien** — il ne taille pas le parcours : une map coûte une
 centaine de millisecondes de calcul (plan, trois tracés, tabliers, bunkers), et
 un rappel de Shop qui les passait sur place finissait en
-`InternalError: interrupted` dès qu'on cliquait deux fois. Un second clic
-pendant la construction répond `Your map is being built — one moment.` et ne
-relance rien. Ensuite :
+`InternalError: interrupted` dès qu'on cliquait deux fois. Il fait deux choses,
+et une seule ligne de retour `Course 1 · cutting the ground… stand by, you will
+be taken to the tee.` :
+
+- il **crée la map tout de suite** (un seed, une taille, un nom, un
+  emplacement) et **y téléporte le joueur** — debout sur une **plaque
+  temporaire** au milieu de la zone (`src/game/standby.js`), il voit son terrain
+  se tailler autour de lui au lieu d'attendre dans le Shop. La plaque est posée
+  à la hauteur du futur sol, avec le bloc du sol : le terrain la recouvre en
+  arrivant, il n'en reste rien ;
+- il programme le travail (les trous, puis la manche) au tick suivant
+  (`afterTicks`). Quand la map est jouable, la manche le téléporte **pour de
+  bon** à son départ — même s'il est tombé entre-temps, `standby` le rattrape
+  sur sa plaque.
+
+Un second clic pendant la construction répond `Your map is being built — one
+moment.` et ne relance rien : **une seule map se génère à la fois**. Ensuite :
 
 1. **un seed** (`actions.mapSeed`) et **une taille** : 256 × 256 (`GEN.playSize`) ;
 2. **le terrain** : collines, lacs de sable et d'eau (`src/core/gen.js`) ;
@@ -301,12 +314,16 @@ relance rien. Ensuite :
    le bord se creusait de deux blocs (le trou qu'on voyait entre le sable et
    l'herbe) ;
 6. **la manche** démarre au trou 1, et le joueur reçoit une seule ligne :
-   `Hole 1/3 · par 5 · 133 blocks · Generated map`.
+   `Hole 1/3 · par 5 · 133 blocks · Course 1`.
 
 Le **par** vient de la longueur de la route (`parForLength`), pas de la ligne
-droite. Le rough est de l'herbe normale (`Grass Block`) avec ses touffes
-(`Grass`) ; le fairway est la même herbe, tondue ; le green est de l'herbe de
-jungle. Les bosquets de maple évitent l'eau et les plages.
+droite. Le rough est de l'herbe **sur toutes les faces** (`Overgrown Grass
+Block`) avec ses touffes (`Grass`) : pas un bloc de terre apparent, même dans
+les pentes. Le fairway est **le même bloc**, tondu — c'est la tonte qui se voit,
+et elle seule ; le green est de l'herbe de jungle. Les bosquets de maple évitent
+l'eau et les plages, et ne poussent jamais sur une colonne tondue
+(`marks.mowedColumns` : le rough et le fairway étant le même bloc, c'est une
+liste de colonnes — pas une couleur — qui dit où le parcours passe).
 
 ![Une map générée, vue de dessus](docs/generated-map-preview.png)
 
@@ -315,10 +332,13 @@ bunkers de sable, un lac et sa plage, et les bosquets de maple dans le rough.
 Image rendue depuis `src/core/gen.js` — elle n'est pas peinte à la main, comme le
 terrain.*
 
-Un joueur n'a qu'**une map générée à la fois** : un nouveau clic retire la
-précédente (ses blocs restent dans un coin perdu du monde) et en taille une
-autre. Rien n'entre dans la liste des maps des autres joueurs, et rien dans la
-sauvegarde personnelle du joueur.
+**Les maps générées s'ajoutent, elles ne se remplacent pas.** Chacune est nommée
+`Course 1`, `Course 2`… — le plus grand numéro déjà pris dans le lobby, plus un,
+donc 1 sur un serveur neuf — et reste dans le lobby comme une map bâtie à la
+main : elle apparaît dans **Play → A player's map**, se rejoue à volonté, et
+part avec son auteur dans sa sauvegarde personnelle (`store.saveOwnMaps`), donc
+elle revient avec lui sur un autre serveur. **Aucun maximum** : chaque clic pose
+une map de plus, et leurs blocs restent où ils sont, à 100 000 blocs des autres.
 
 ---
 
@@ -371,7 +391,7 @@ le vérifie (`tests/gen.test.js`).
   qu'un tracé fasse le tour de l'eau sans sortir de son secteur — une zone de
   test (48/64/96) comme une zone de création (128/192) reste donc **sèche**. Et
   jamais de lac sur le point d'arrivée du joueur.
-- **Du rough partout** : de l'herbe normale (`Grass Block`), avec sa
+- **Du rough partout** : de l'herbe sur toutes les faces (`Overgrown Grass Block`), avec sa
   végétation (`Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni
   couloir, ni green : la forme du parcours vient après, et le fairway est la
   même herbe **tondue** — donc sans les touffes.
