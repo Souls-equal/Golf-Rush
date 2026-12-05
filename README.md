@@ -36,7 +36,7 @@ Code fait tout, le monde peut être vide. Tout le texte vu en jeu est en anglais
 > | Fichier | Ce qu'il fait |
 > | --- | --- |
 > | [`world-code/worldCode.js`](world-code/worldCode.js) | **le jeu de golf** : le Shop, les maps, la balle, les compétitions |
-> | [`world-code/openWorld.js`](world-code/openWorld.js) | **le monde ouvert du spawn** : un très grand terrain classique (collines, lacs, forêts, sommets enneigés) où l'on se balade, et rien d'autre — voir [Le monde ouvert](#le-monde-ouvert-spawn) |
+> | [`world-code/openWorld.js`](world-code/openWorld.js) | **le monde ouvert** : une map de 1 000 × 1 000 entourée de montagnes, remplie de parcours de golf de toutes tailles — voir [Le monde ouvert](#le-monde-ouvert--le-complexe-de-golf) |
 >
 > Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
 > à la main : `npm run build` l'écrase.
@@ -911,50 +911,65 @@ database` les relit). Ils reviennent aux valeurs de `src/config.js` par
 
 ---
 
-## Le monde ouvert (spawn)
+## Le monde ouvert : le complexe de golf
 
 Un **second World Code**, à part, pour un **autre** monde :
 [`world-code/openWorld.js`](world-code/openWorld.js). Colle-le dans un monde
-vide, et il n'y a rien d'autre à faire : les joueurs arrivent sur un très grand
-terrain classique et se baladent. Pas de Shop, pas de balle, pas de base de
-données — juste un paysage.
+vide, et il n'y a rien d'autre à faire : les joueurs arrivent au milieu d'une
+grande map de **1 000 × 1 000 blocs** remplie de **parcours de golf**, et se
+baladent de trou en trou.
 
 ```
-collines      des collines larges de 8 blocs, et des crêtes qui montent à 30
-lacs          un sixième du monde sous le niveau de l'eau, avec ses plages
-forêts        des bosquets de Maple et de Jungle, jamais deux fois au même endroit
-sommets       de la roche sur les pentes, de la neige au-dessus de 21 blocs
-spawn         [20, 10, 20] — pile, sur une plaine parfaitement plate
+la taille      1 000 × 1 000 = 1 million de colonnes, entourées de montagnes
+les parcours   ~96 greens de toutes tailles : Ø 30 au milieu, Ø 100 au bord,
+               144 aux quatre coins — plus on s'éloigne du milieu, plus c'est grand
+le trou        un `Finish Block`, un mât, un fanion rouge, et des bunkers de sable
+le spawn       [20, 10, 20], sur une plaine plate de 18 blocs, sans un parcours
+les départs    AUCUN : on pose sa balle de practice où on veut et on joue vers le green
+le bord        une montagne de 54 blocs sur les 30 derniers blocs : infranchissable
 ```
 
-### Quelle taille fait ce monde ?
+**Un parcours, c'est quoi ?** Un plateau parfaitement plat, tondu
+(`Overgrown Grass Block`), avec au centre un **green** plus vert
+(`Overgrown Jungle Grass Block`), au milieu du green le **trou**
+(`Finish Block`) surmonté d'un **mât** et d'un **fanion rouge**, et autour du
+green deux ou trois **bunkers** de sable. Rien n'y pousse, il n'y plonge jamais
+d'eau : un parcours se reconnaît de loin, et il est toujours jouable. Le green
+fait 42 % du parcours : 12 blocs de diamètre sur un petit, 60 sur un parcours
+de coin.
 
-**Il n'a pas de bord, et pas de taille : il est infini.** Il n'y a pas de
-fichier de map, pas de limite, pas de mur invisible — on marche dans une
-direction, le terrain se construit devant, et on peut continuer aussi longtemps
-qu'on veut. Ce qui a une taille, c'est ce qui est chargé :
+**Comment ils sont placés.** Quatre anneaux, du milieu vers le bord, plus les
+quatre coins posés en premier. Un parcours n'est gardé que s'il ne touche
+personne (`gap` blocs d'herbe entre deux), s'il tient entièrement dans le monde
+et s'il ne mord pas sur la plaine du spawn. Le résultat : ~96 parcours, 36 % de
+la surface, et une promenade continue d'un green à l'autre.
+
+**Il n'y a pas de départ.** On ne joue pas un parcours du tee au trou : on pose
+sa balle là où on est (la balle de practice du jeu), on regarde le drapeau, et
+on joue. Le `par` n'existe pas, il n'y a rien à valider : juste des greens, des
+drapeaux et de l'herbe.
+
+### Le monde n'est pas construit d'avance : il est CALCULÉ
+
+Une colonne ne dépend que de ses coordonnées et du seed (`OPEN.seed`,
+`src/openworld/config.js`) : deux joueurs voient exactement le même monde,
+aujourd'hui comme demain, et rien n'est stocké nulle part. Il sort **par chunks
+de 32 × 32 colonnes autour des joueurs**, quelques centaines de blocs par tick :
+le terrain arrive devant soi à mesure qu'on marche.
 
 | Ce qui est chargé | Taille |
 | --- | --- |
 | **Autour d'un joueur** (toujours construit) | `7 × 7` chunks = **224 × 224 blocs**, soit 50 176 colonnes et ~275 000 blocs |
 | **Temps pour le remplir** de zéro | ~260 ticks, soit **13 secondes** |
-| **Mémoire du monde** (`keepChunks`) | 4 096 chunks = 4 194 304 colonnes, ~23 millions de blocs — au-delà, les plus anciens sont oubliés (et se reforment si on y retourne) |
-| **Débit** | 1 200 blocs par tick = 24 000 blocs/s ≈ 4 chunks/s, pour une marche à 6 blocs/s : on ne rattrape jamais le générateur |
-
-Agrandir la vue d'un cran (`radiusChunks: 4`) fait `9 × 9` chunks = 288 × 288
-blocs ; c'est un réglage, pas une reconstruction.
-
-**Le monde n'est pas construit d'avance : il est CALCULÉ.** Une colonne ne
-dépend que de ses coordonnées et du seed (`OPEN.seed`, `src/openworld/config.js`) :
-deux joueurs voient exactement le même monde, aujourd'hui comme demain, et rien
-n'est stocké nulle part. Il sort **par chunks de 32 × 32 colonnes autour des
-joueurs**, quelques centaines de blocs par tick : le terrain arrive devant soi à
-mesure qu'on marche, aussi loin qu'on veuille aller, sans jamais coûter une
-seconde de calcul d'un coup (le moteur coupe un tick trop long).
+| **Le monde entier**, si on le parcourt | 1 000 × 1 000 = **1 000 000 de colonnes**, ~5,6 millions de blocs |
+| **Mémoire du monde** (`keepChunks`) | 4 096 chunks = 4 194 304 colonnes — au-delà, les plus anciens sont oubliés (et se reforment si on y retourne) |
+| **Débit** | 1 200 blocs par tick = 24 000 blocs/s ≈ 4 chunks/s, pour une marche à 6 blocs/s |
 
 | Réglage (`src/openworld/config.js`) | Ce qu'il fait |
 | --- | --- |
 | `seed` | **tout** le terrain — le seul vrai réglage |
+| `world.size` | le côté du carré (1 000), et `wall`/`wallHeight` la montagne du bord |
+| `courses.*` | les parcours : rayons mini/maxi, anneaux, coins, écart, green, bunkers, blocs |
 | `spawn`, `groundY` | le point d'arrivée, et le bloc du sol sous ses pieds |
 | `flat`, `blend` | la plaine du spawn, puis la distance sur laquelle elle rejoint le relief |
 | `amplitude`, `peak`, `peakFrom`, `scale` | les collines, et la hauteur des crêtes |
@@ -968,7 +983,7 @@ seconde de calcul d'un coup (le moteur coupe un tick trop long).
 
 Le monde ouvert n'a qu'une interface : la **sidebar** de Bloxd, réécrite cinq
 fois par seconde (`panelEveryTicks`), et seulement quand quelque chose change.
-Elle dit tout ce que fait la génération, sans jamais ouvrir une fenêtre :
+Elle dit tout ce que fait la génération, et où est le trou le plus proche :
 
 ```
 Open World
@@ -979,8 +994,14 @@ Ground · chunk 55%            ← la phase, et le chunk en cours
 Queue 25 · ~6s to fill        ← ce qui reste, et combien de temps
 Session 24 chunks · 135k blocks
 Memory 24 / 4.1k chunks
-312, 14, -88 · forest · ground 13
+1,000 × 1,000 · 96 courses    ← le monde, et ses parcours
+312, 14, -88 · forest · nearest 64 wide, 22 away
 ```
+
+La dernière ligne dit où tu es : `on a green`, `on a fairway`, `forest`,
+`lake`, `snow`… et, si tu n'es sur aucun parcours, la taille du plus proche et
+sa distance. Sur un parcours, c'est **sa** taille qui s'affiche :
+`360, 10, 360 · on a green, 144 wide`.
 
 La phase est l'une de celles-ci : `Spawn pad` (le plancher d'arrivée),
 `Ground` (les colonnes du chunk), `Trees` (les arbres), `Waiting for a chunk`
@@ -998,13 +1019,14 @@ sol soit écrit sous ses pieds.
 **On ne perce pas le décor** : le sol est une coquille de quatre blocs, et
 `onPlayerAttemptChangeBlock` refuse de la modifier — un trou dedans serait une
 chute dans le vide. Un joueur passé sous le monde (téléportation ratée, trou
-dans une version précédente) revient au spawn tout seul.
+dans une version précédente) revient au spawn tout seul, et un joueur sorti du
+carré est ramené dedans.
 
 > Le fichier est généré depuis `src/openworld/` (`npm run build`, comme
-> `worldCode.js` — les deux sortent ensemble). `src/openworld/terrain.js` et
-> `src/openworld/panel.js` sont **purs** : ils ne touchent à aucune `api`, et
-> c'est eux que les tests vérifient (hauteurs, eau, arbres, spawn plat, contenu
-> du panneau).
+> `worldCode.js` — les deux sortent ensemble). `terrain.js`, `courses.js` et
+> `panel.js` sont **purs** : ils ne touchent à aucune `api`, et c'est eux que
+> les tests vérifient (hauteurs, eau, arbres, spawn plat, parcours, montagne du
+> bord, contenu du panneau).
 
 ---
 
@@ -1051,7 +1073,9 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 7. **le monde ouvert** (`openWorld.js`) : la vitesse de génération est réglée
    par `blocksPerTick` (1 200) et sa portée par `radiusChunks` (3 chunks). Si
    le terrain arrive derrière le joueur qui court, monte les deux — chaque
-   chunk coûte environ 5 000 blocs, donc 4 à 5 ticks ;
+   chunk coûte environ 5 000 blocs, donc 4 à 5 ticks. Si la **montagne du bord**
+   s'avère franchissable en sautant, augmente `wall.wallHeight` (54) ou réduis
+   `wall` (30) pour la rendre verticale ;
 8. **les deux items natifs** de la course : `Splash Knockback Potion` et
    `Snowdash`, donnés par `api.giveItem` avec un `customDisplayName`. Si ton
    Bloxd ne connaît pas ces noms, l'item n'arrive pas (aucune erreur) — il suffit

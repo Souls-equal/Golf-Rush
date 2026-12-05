@@ -18,7 +18,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { OPEN } from "../src/openworld/config.js";
-import { columnAt, heightAt, treeBlocks, treesNear } from "../src/openworld/terrain.js";
+import { courseAt, courseCount, courses, insideWorld, nearestCourse, worldHalf, worldSize } from "../src/openworld/courses.js";
+import { baseHeight, columnAt, heightAt, treeBlocks, treesNear, wallLift } from "../src/openworld/terrain.js";
 import { bar, compact, etaSeconds, percent, render, text } from "../src/openworld/panel.js";
 import { createOpenWorld } from "./support/harness.js";
 
@@ -179,7 +180,7 @@ test("the world is built around the players, and never in an unloaded chunk", ()
   assert.equal(names.has("Air"), false, "a column has no ground: " + Array.from(names).join(","));
   for (const name of names) {
     assert.ok(
-      ["Grass Block", "Dirt", "Sand", "Stone", "Snowy Messy Stone", "Water", "Maple Log", "Jungle Log", "Maple Leaves", "Jungle Leaves", "Grass", "Tall Grass", "Dandelion", "Poppy", "Azure Bluet"].includes(name),
+      ["Grass Block", "Dirt", "Sand", "Stone", "Snowy Messy Stone", "Water", "Maple Log", "Jungle Log", "Maple Leaves", "Jungle Leaves", "Grass", "Tall Grass", "Dandelion", "Poppy", "Azure Bluet", "Overgrown Grass Block", "Overgrown Jungle Grass Block", "Finish Block", "Maple Fence", "Red Wool"].includes(name),
       "an unknown block was written: " + name,
     );
   }
@@ -195,6 +196,209 @@ test("the world is built around the players, and never in an unloaded chunk", ()
   assert.ok(world.state.blocks.size > before, "nothing was built further away");
   const far = topAt(world, 220, 20);
   assert.ok(far !== "Air" && far !== "Unloaded", "no ground 200 blocks away: " + far);
+});
+
+/* ------------------------------------------------------------------ *\
+ * Le monde borné, et ses parcours
+ * ------------------------------------------------------------------ */
+
+test("the world is a 1,000 × 1,000 square, with about a hundred courses", () => {
+  assert.equal(worldSize(), 1000, "the world is not 1 000 blocks wide");
+  assert.equal(worldHalf(), 500);
+  assert.equal(insideWorld(499, -499), true);
+  assert.equal(insideWorld(500, 0), false, "the world has no x = 500");
+  assert.equal(insideWorld(0, -500), true, "the world starts at -500");
+  assert.equal(insideWorld(0, 500), false, "the world stops at 500");
+
+  const all = courses();
+  assert.ok(all.length >= 80 && all.length <= 120, "unexpected number of courses: " + all.length);
+  assert.equal(courseCount(), all.length);
+
+  /* La montagne du bord reste libre, et le spawn reste une plaine nette. */
+  const limit = worldHalf() - OPEN.world.wall - OPEN.courses.blend;
+  for (const course of all) {
+    assert.ok(Math.abs(course.x) + course.radius <= limit, "a course reaches the border mountain: " + [course.x, course.z]);
+    assert.ok(Math.abs(course.z) + course.radius <= limit, "a course reaches the border mountain: " + [course.x, course.z]);
+    const toSpawn = Math.hypot(course.x - OPEN.spawn[0], course.z - OPEN.spawn[2]);
+    assert.ok(toSpawn >= OPEN.courses.clear + course.radius, "a course sits on the spawn: " + [course.x, course.z]);
+    assert.ok(course.green >= OPEN.courses.minGreen && course.green <= course.radius, "a green does not fit its course");
+    assert.ok(course.diameter === course.radius * 2);
+  }
+
+  /* Deux parcours ne se chevauchent jamais : il reste de l'herbe entre eux. */
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      const apart = Math.hypot(all[i].x - all[j].x, all[i].z - all[j].z);
+      assert.ok(apart >= all[i].radius + all[j].radius, "two courses overlap: " + i + " and " + j);
+    }
+  }
+
+  /* Le placement est CALCULÉ : le même seed donne les mêmes parcours. */
+  const again = courses();
+  for (let i = 0; i < all.length; i++) {
+    assert.equal(again[i].x, all[i].x);
+    assert.equal(again[i].z, all[i].z);
+    assert.equal(again[i].radius, all[i].radius);
+  }
+});
+
+test("courses grow the farther they are from the middle", () => {
+  const all = courses();
+  const distanceOf = (course) => Math.hypot(course.x, course.z);
+
+  /* La règle du monde : 60 blocs plus loin, c'est plus grand. */
+  for (const a of all) {
+    for (const b of all) {
+      if (distanceOf(a) + 60 >= distanceOf(b)) continue;
+      assert.ok(a.radius < b.radius, "a course closer to the middle is bigger: " + [a.x, a.z, a.radius, ">", b.x, b.z, b.radius]);
+    }
+  }
+
+  /* Les quatre coins sont les plus grands parcours du monde. */
+  const corner = OPEN.courses.corners;
+  const corners = all.filter((c) => Math.abs(c.x) === corner && Math.abs(c.z) === corner);
+  assert.equal(corners.length, 4, "the four corners have no course");
+  const biggest = Math.max.apply(null, all.map((c) => c.radius));
+  for (const one of corners) assert.equal(one.radius, biggest);
+
+  /* Et la moyenne monte d'une bande à l'autre, du milieu vers le bord. */
+  const bands = [0, 100, 200, 300, 400, 600];
+  let previous = 0;
+  for (let i = 0; i + 1 < bands.length; i++) {
+    const inBand = all.filter((c) => distanceOf(c) >= bands[i] && distanceOf(c) < bands[i + 1]);
+    assert.ok(inBand.length > 0, "no course between " + bands[i] + " and " + bands[i + 1]);
+    const average = inBand.reduce((sum, c) => sum + c.diameter, 0) / inBand.length;
+    assert.ok(average > previous, "the courses do not grow with the distance: " + average + " <= " + previous);
+    previous = average;
+  }
+});
+
+test("a course is a flat green with a hole, a flag and bunkers", () => {
+  const course = courses().find((c) => c.radius >= 30);
+
+  /* Le trou, une seule colonne, au centre : un `Finish Block` et un mât. */
+  const centre = columnAt(course.x, course.z);
+  assert.equal(centre.top, OPEN.courses.hole);
+  assert.equal(centre.flag, 3);
+
+  /* Le plateau est PLAT : aucune bosse sous les pieds, sur tout le parcours. */
+  const height = heightAt(course.x, course.z);
+  assert.ok(height > OPEN.sea, "the course is under water: " + height);
+  for (let dx = -course.radius; dx <= course.radius; dx += 3) {
+    for (let dz = -course.radius; dz <= course.radius; dz += 3) {
+      if (Math.hypot(dx, dz) > course.radius) continue;
+      assert.equal(heightAt(course.x + dx, course.z + dz), height, "the course is not flat at " + [dx, dz]);
+    }
+  }
+
+  /* Le green, puis le tablier tondu, puis l'herbe du monde. */
+  assert.equal(columnAt(course.x + course.green - 1, course.z).top, OPEN.courses.green);
+  assert.equal(columnAt(course.x + course.green + 2, course.z).top, OPEN.courses.plate);
+  assert.equal(columnAt(course.x + course.radius + 20, course.z).top, "Grass Block");
+
+  /* Les bunkers sont du sable. */
+  for (const bunker of course.bunkers) {
+    assert.equal(columnAt(bunker.x, bunker.z).top, OPEN.courses.sand);
+  }
+
+  /* Rien ne pousse et il n'y a pas d'eau sur un parcours. */
+  for (let dx = -course.radius; dx <= course.radius; dx += 2) {
+    for (let dz = -course.radius; dz <= course.radius; dz += 2) {
+      if (Math.hypot(dx, dz) > course.radius) continue;
+      const column = columnAt(course.x + dx, course.z + dz);
+      assert.equal(column.plant, null, "a plant grows on a course at " + [dx, dz]);
+      assert.equal(column.water, 0, "water on a course at " + [dx, dz]);
+    }
+  }
+  /* Aucun arbre SUR le parcours (le raccord, lui, peut en porter : c'est de
+   * l'herbe du monde, pas du tablier). */
+  const trees = treesNear(course.x - course.radius, course.z - course.radius, course.x + course.radius, course.z + course.radius);
+  for (const tree of trees) {
+    const under = courseAt(tree.x, tree.z);
+    assert.ok(!under || under.distance > under.course.radius, "a tree grows on the fairway: " + [tree.x, tree.z]);
+    /* Et un arbre ne pousse que sur de l'herbe du monde. */
+    assert.equal(columnAt(tree.x, tree.z).top, "Grass Block", "a tree grows on " + columnAt(tree.x, tree.z).top);
+  }
+
+  /* Le raccord au relief ne fait pas de falaise : deux blocs au plus entre
+   * deux colonnes voisines, tout autour du parcours. */
+  for (let angle = 0; angle < 360; angle += 5) {
+    const radians = (angle * Math.PI) / 180;
+    for (let r = course.radius - 2; r < course.radius + OPEN.courses.blend + 6; r++) {
+      const x = Math.round(course.x + Math.cos(radians) * r);
+      const z = Math.round(course.z + Math.sin(radians) * r);
+      assert.ok(Math.abs(heightAt(x + 1, z) - heightAt(x, z)) <= 2, "a cliff at the edge of a course: " + [x, z]);
+    }
+  }
+
+  /* Et `courseAt` répond juste : sur le parcours, à côté, et loin. */
+  assert.ok(courseAt(course.x, course.z));
+  assert.equal(courseAt(course.x + course.radius + OPEN.courses.blend + 40, course.z), null);
+  const near = nearestCourse(course.x + 5, course.z + 5);
+  assert.equal(near.course.id, course.id, "the nearest course is the wrong one");
+});
+
+test("the border is a mountain you cannot climb", () => {
+  const half = worldHalf();
+  assert.equal(wallLift(0, 0), 0, "the middle of the world is lifted");
+
+  /* Le bord monte, et de plus en plus raide : on ne le franchit pas à pied. */
+  assert.ok(heightAt(half - 1, 0) > heightAt(half - 30, 0) + 20, "the border is not a mountain");
+  const steps = [];
+  for (let x = half - 14; x < half - 1; x++) steps.push(Math.abs(heightAt(x + 1, 7) - heightAt(x, 7)));
+  assert.ok(Math.max.apply(null, steps) >= 2, "the border is walkable: " + steps.join(","));
+
+  /* La montagne est de la roche puis de la neige, pas de l'herbe. */
+  assert.equal(columnAt(half - 2, 0).rock, true, "the border mountain is not rock");
+
+  /* Le bord est hors du monde : rien n'y est calculé. */
+  assert.equal(insideWorld(half, 0), false);
+  assert.equal(insideWorld(-half - 1, 0), false);
+  assert.equal(baseHeight(0, 0) > 0, true);
+});
+
+test("a course is built with its flag, and nothing outside the world", () => {
+  const world = createOpenWorld();
+  world.simulateChunks();
+  world.addPlayer("p1", "Alice", [20, 10, 20]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(20);
+
+  const course = courses().find((c) => c.radius >= 30);
+  const ground = heightAt(course.x, course.z);
+  world.api.setPosition("p1", course.x, ground + 2, course.z);
+  world.tick(320);
+
+  /* Le trou est là, avec son mât et son fanion. */
+  assert.equal(world.api.getBlock(course.x, ground, course.z), OPEN.courses.hole, "no hole at the centre of a course");
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(world.api.getBlock(course.x, ground + i, course.z), OPEN.courses.pole, "no flag pole at " + i);
+  }
+  assert.equal(world.api.getBlock(course.x, ground + 4, course.z), OPEN.courses.flag, "no flag on the pole");
+
+  /* Le green au sol, et le sable du bunker. */
+  assert.equal(world.api.getBlock(course.x + 2, ground, course.z), OPEN.courses.green, "no green around the hole");
+  const bunker = course.bunkers[0];
+  const bunkerY = heightAt(bunker.x, bunker.z);
+  assert.equal(world.api.getBlock(bunker.x, bunkerY, bunker.z), OPEN.courses.sand, "no sand in the bunker");
+
+  /* Le monde est borné : on peut aller au bord, mais rien n'est construit
+   * au-delà. */
+  world.api.setPosition("p1", worldHalf() - 40, heightAt(worldHalf() - 40, 40) + 2, 40);
+  world.tick(320);
+  let outside = 0;
+  for (const key of world.state.blocks.keys()) {
+    const parts = key.split(",");
+    const x = Number(parts[0]);
+    const z = Number(parts[2]);
+    if (x >= worldHalf() || x < -worldHalf() || z >= worldHalf() || z < -worldHalf()) outside++;
+  }
+  assert.equal(outside, 0, "blocks were built outside the world");
+  assert.equal(world.state.lostWrites, 0, "writes were lost in unloaded chunks: " + world.state.lostWrites);
+
+  /* La montagne est bien là, sous le joueur, à quelques blocs du bord. */
+  const wall = wallLift(worldHalf() - 5, 0);
+  assert.ok(wall > 20, "no mountain at the border: " + wall);
 });
 
 /* ------------------------------------------------------------------ *\
@@ -259,6 +463,8 @@ test("the panel: numbers, bar and speed read right", () => {
     position: [312, 14, -88],
     ground: 13,
     biome: "forest",
+    world: { size: 1000, courses: 96 },
+    nearest: { diameter: 64, distance: 22 },
     players: 2,
     error: "",
   });
@@ -270,8 +476,13 @@ test("the panel: numbers, bar and speed read right", () => {
   assert.match(panel, /Queue 25 · ~\d+s to fill/);
   assert.match(panel, /Session 24 chunks · 135k blocks/);
   assert.match(panel, /Memory 24 \/ 4\.1k chunks/);
-  assert.match(panel, /312, 14, -88 · forest · ground 13/);
+  assert.match(panel, /1,000 × 1,000 · 96 courses/);
+  assert.match(panel, /312, 14, -88 · forest · nearest 64 wide, 22 away/);
   assert.match(panel, /2 players/);
+
+  /* Sur un parcours : c'est sa taille qui s'affiche, pas celle du voisin. */
+  const onCourse = text({ phase: "idle", done: 49, wanted: 49, queue: 0, memory: 49, position: [360, 10, 360], biome: "on a green", world: { size: 1000, courses: 96 }, here: { diameter: 144, green: 30 } });
+  assert.match(onCourse, /360, 10, 360 · on a green, 144 wide/);
 
   /* À l'arrêt : la vue est complète, et la phase le dit. */
   const idle = text({ phase: "idle", done: 49, wanted: 49, queue: 0, memory: 49, keep: 4096, position: [20, 10, 20], ground: 9, biome: "plain" });

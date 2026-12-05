@@ -20,6 +20,7 @@
 
 import { fractalNoise, hash2D, smoothNoise } from "../core/gen.js";
 import { OPEN } from "./config.js";
+import { courseAt, worldHalf } from "./courses.js";
 
 /* Les essences d'arbre : deux, pour que la forêt ne soit pas monochrome. */
 const SPECIES = [
@@ -81,7 +82,11 @@ export function spawnDistance(x, z) {
  * rejoint le relief naturel jusqu'à `OPEN.blend`, en douceur (smoothstep) —
  * une marche d'escalier au milieu de la plaine se verrait tout de suite.
  */
-export function heightAt(x, z) {
+/**
+ * Le relief NATUREL, plaine du spawn comprise : ce que serait le monde sans
+ * un seul parcours. C'est la base sur laquelle un parcours pose son plateau.
+ */
+export function baseHeight(x, z) {
   const natural = rawHeight(x, z);
   const distance = spawnDistance(x, z);
   if (distance <= OPEN.flat) return OPEN.groundY;
@@ -89,6 +94,57 @@ export function heightAt(x, z) {
   const t = (distance - OPEN.flat) / Math.max(1, OPEN.blend - OPEN.flat);
   const eased = t * t * (3 - 2 * t);
   return Math.round(OPEN.groundY + (natural - OPEN.groundY) * eased);
+}
+
+/**
+ * La montagne du bord : les `wall` derniers blocs montent en falaise. C'est ce
+ * qui borne le monde — on ne sort pas d'un carré de 1 000 × 1 000, et on le
+ * voit de loin. La montée est en `t²`, donc de plus en plus raide : plus de
+ * trois blocs par colonne au bord, infranchissable à pied.
+ */
+export function wallLift(x, z) {
+  const wall = Math.max(1, Math.round(OPEN.world.wall));
+  const half = worldHalf();
+  const edge = Math.min(half - Math.abs(x), half - Math.abs(z));
+  if (edge >= wall) return 0;
+  const t = 1 - Math.max(0, edge) / wall;
+  return Math.round(t * t * OPEN.world.wallHeight);
+}
+
+/* La hauteur du plateau de chaque parcours : le relief à son centre, jamais
+ * sous l'eau (un green ne se noie pas). Calculée une fois par parcours. */
+const plateaus = new Map();
+
+function plateauOf(course) {
+  let height = plateaus.get(course.id);
+  if (height === undefined) {
+    height = Math.max(OPEN.sea + 2, baseHeight(course.x, course.z));
+    plateaus.set(course.id, height);
+  }
+  return height;
+}
+
+/**
+ * La hauteur du sol : le relief naturel, le plateau des parcours (plat, puis
+ * raccordé en douceur) et la montagne du bord.
+ *
+ * `found` est le résultat de `courseAt(x, z)`, quand l'appelant l'a déjà : une
+ * colonne le demande une fois, et s'en sert pour sa hauteur ET pour son bloc.
+ */
+export function heightAt(x, z, found) {
+  const base = baseHeight(x, z);
+  const hit = found === undefined ? courseAt(x, z) : found;
+  if (hit) {
+    const height = plateauOf(hit.course);
+    const radius = hit.course.radius;
+    if (hit.distance <= radius) return height;
+    /* Le raccord : un smoothstep sur `blend` blocs, donc jamais de marche. */
+    const blend = Math.max(1, Number(OPEN.courses.blend) || 1);
+    const t = Math.min(1, (hit.distance - radius) / blend);
+    const eased = t * t * (3 - 2 * t);
+    return Math.round(height + (base - height) * eased);
+  }
+  return base + wallLift(x, z);
 }
 
 /**
@@ -105,7 +161,30 @@ export function heightAt(x, z) {
  *   plant:string|null, rock:boolean}}
  */
 export function columnAt(x, z) {
-  const y = heightAt(x, z);
+  const hit = courseAt(x, z);
+  const y = heightAt(x, z, hit);
+
+  /* --- Les parcours ------------------------------------------------ *
+   * Un plateau tondu, un green, un trou avec son drapeau, des bunkers.
+   * Rien n'y pousse et il n'y pleut jamais : pas d'eau, pas de plante. */
+  if (hit && hit.distance <= hit.course.radius) {
+    const course = hit.course;
+    /* Le trou : une seule colonne, au centre exact du parcours. */
+    if (x === course.x && z === course.z) {
+      return { x, z, y, top: OPEN.courses.hole, water: 0, plant: null, rock: false, flag: 3, course: course.id };
+    }
+    /* Les bunkers mordent le green, comme sur un vrai. */
+    for (let i = 0; i < course.bunkers.length; i++) {
+      const bunker = course.bunkers[i];
+      if (Math.hypot(bunker.x - x, bunker.z - z) <= bunker.r) {
+        return { x, z, y, top: OPEN.courses.sand, water: 0, plant: null, rock: false, flag: 0, course: course.id };
+      }
+    }
+    /* Le green, puis le tablier tondu. */
+    const top = hit.distance <= course.green ? OPEN.courses.green : OPEN.courses.plate;
+    return { x, z, y, top, water: 0, plant: null, rock: false, flag: 0, course: course.id };
+  }
+
   const wet = y <= OPEN.sea;
 
   /* Sous l'eau, et sur la plage : du sable. On ne plante rien là. */

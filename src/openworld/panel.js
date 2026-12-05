@@ -67,6 +67,12 @@ export function compact(n) {
   return (value / 1000000).toFixed(1) + "M";
 }
 
+/** Un grand nombre groupé : `1000` → `1,000`. Pour la taille du monde. */
+export function group(n) {
+  const value = Math.max(0, Math.round(Number(n) || 0));
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
 /** Un pourcentage entier, borné : 0 → 100, et 100 seulement si tout est fait. */
 export function percent(done, total) {
   if (!(total > 0)) return 100;
@@ -107,8 +113,10 @@ export function bar(done, total, cells) {
  *     queue,                        // chunks encore dans la file
  *     memory, keep,                 // chunks retenus en mémoire / maximum
  *     position,                     // [x, y, z] du joueur
- *     ground,                       // hauteur du sol sous ses pieds
- *     biome,                        // « lake » | « beach » | « snow » | « rock » | « plain » | « forest »
+ *     biome,                        // « on a fairway » | « lake » | « forest » | …
+ *     world,                        // { size, courses } : le carré et ses parcours
+ *     here,                         // { diameter, green } si le joueur est sur un parcours
+ *     nearest,                      // { diameter, distance } du trou le plus proche
  *     players,                      // nombre de joueurs
  *     error,                        // dernier message d'erreur, ou ""
  *   }
@@ -162,12 +170,22 @@ export function render(state) {
   push("Session " + compact(s.sessionChunks) + " chunks · " + compact(s.sessionBlocks) + " blocks", C_DIM, DETAIL_SIZE);
   push("Memory " + compact(s.memory) + " / " + compact(s.keep) + " chunks", C_DIM, DETAIL_SIZE);
 
-  /* 7. Où l'on est, et sur quoi : le panneau reste utile même à l'arrêt. */
+  /* 7. Le monde, ses parcours, et où l'on est dedans. Un joueur qui arrive doit
+   *    savoir dans quel monde il est, et où est le trou le plus proche. */
+  if (s.world && s.world.size) {
+    push(group(s.world.size) + " × " + group(s.world.size) + " · " + compact(s.world.courses) + " courses", C_DIM, DETAIL_SIZE);
+  }
   const pos = Array.isArray(s.position) ? s.position : null;
   const where = pos
     ? Math.round(pos[0]) + ", " + Math.round(pos[1]) + ", " + Math.round(pos[2])
     : "nowhere";
-  push(where + " · " + (s.biome || "plain") + " · ground " + compact(s.ground), C_DIM, DETAIL_SIZE);
+  let tail = where + " · " + (s.biome || "plain");
+  if (s.here && s.here.diameter) {
+    tail += ", " + Math.round(s.here.diameter) + " wide";
+  } else if (s.nearest && s.nearest.diameter) {
+    tail += " · nearest " + Math.round(s.nearest.diameter) + " wide, " + compact(s.nearest.distance) + " away";
+  }
+  push(tail, C_DIM, DETAIL_SIZE);
 
   /* 8. L'erreur, s'il y en a une : elle prend la place de la dernière ligne,
    *    et c'est la seule chose rouge du panneau. */

@@ -234,9 +234,13 @@ src/game/commands.js     console du propriétaire (plus aucune commande joueur)
 src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
 src/utils/               scheduler en ticks, maths, texte
 
-src/openworld/config.js  le monde ouvert : seed, spawn, relief, eau, forêt, budget
+src/openworld/config.js  le monde ouvert : taille du carré, parcours, spawn,
+                         relief, eau, forêt, budget, panneau
+src/openworld/courses.js les parcours, PUR : placement (anneaux + coins), taille
+                         selon la distance au milieu, index spatial, `courseAt`
 src/openworld/terrain.js le terrain du monde ouvert, PUR (aucune api) : hauteur,
-                         colonne (bloc, eau, plante), arbres et leur découpage
+                         plateau des parcours, montagne du bord, colonne
+                         (bloc, eau, plante, drapeau), arbres et leur découpage
 src/openworld/panel.js   le panneau de droite du monde ouvert, PUR : barre,
                          pourcentage, débit, estimation, texte stylé
 src/openworld/openWorld.js  ses callbacks Bloxd : chunks autour des joueurs,
@@ -1036,16 +1040,49 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 9 quinquies. Le monde ouvert (`openWorld.js`)
 
-Un **second World Code**, indépendant du jeu : un terrain à parcourir, et rien
-d'autre. Il ne lit ni le Shop, ni la base du lobby, ni une balle — il ne
-connaît que des blocs, des joueurs et son seed.
+Un **second World Code**, indépendant du jeu : une map de **1 000 × 1 000**
+remplie de **parcours de golf**, et rien d'autre. Il ne lit ni le Shop, ni la
+base du lobby, ni une balle — il ne connaît que des blocs, des joueurs et son
+seed.
+
+**Le monde est borné**, et c'est la première différence avec un terrain infini :
+un carré de `world.size` blocs centré sur l'origine, dont les `world.wall`
+derniers blocs montent en montagne (`wallHeight`). On ne le quitte pas, et on le
+voit de loin. Un chunk du bord dépasse le carré : `advance` saute les colonnes
+hors du monde, et `enqueueAround` ne demande jamais un chunk entièrement
+dehors — rien n'est donc construit au-delà du bord.
+
+**Les parcours** (`courses.js`) sont ~96 greens, posés en anneaux du milieu vers
+le bord, plus les quatre coins. Leur rayon suit la distance au milieu
+(`minRadius` 9 → `maxRadius` 50, coins 72) : **plus c'est loin du milieu, plus
+c'est grand** — Ø 30 au centre, ~100 au bord, 144 aux coins. Un parcours n'est
+gardé que s'il ne touche personne (`gap` blocs), s'il tient dans le monde et
+s'il ne mord pas sur la plaine du spawn (`clear`). Il n'y a **aucun départ** :
+on y joue avec la balle de practice, d'où l'on veut.
+
+Un parcours, dans `columnAt` : `Finish Block` + mât de 3 `Maple Fence` + fanion
+`Red Wool` sur la colonne du centre, `Overgrown Jungle Grass Block` sur le green
+(42 % du rayon), `Overgrown Grass Block` sur le reste du plateau, `Sand` dans
+les bunkers. Aucune plante, aucune eau, et comme les arbres ne poussent que sur
+`Grass Block`, aucun arbre sur un parcours. Le plateau est **exactement plat** :
+c'est ce qui rend un green jouable.
 
 ```
-config.js    OPEN = { seed, spawn: [20, 10, 20], groundY: 9, flat, blend,
-             amplitude, peak, peakFrom, scale, detail, sea, beach, rock, snow,
-             treeGap, forestFrom, treeChance, trunk, fill, chunk,
-             radiusChunks, blocksPerTick, keepChunks }
-terrain.js   heightAt(x, z)      ─► le Y du bloc de surface (plaine du spawn incluse)
+config.js    OPEN = { seed, world: { size, wall, wallHeight },
+             courses: { seed, clear, from, to, step, minRadius, maxRadius,
+                        corners, cornerRadius, gap, blend, greenRatio, minGreen,
+                        bunkers, plate, green, sand, hole, pole, flag },
+             spawn: [20, 10, 20], groundY: 9, flat, blend, amplitude, peak,
+             peakFrom, scale, detail, sea, beach, rock, snow, treeGap,
+             forestFrom, treeChance, trunk, fill, chunk, radiusChunks,
+             blocksPerTick, keepChunks, panelEveryTicks }
+courses.js   courses()           ─► les ~96 parcours, calculés une fois
+             courseAt(x, z)      ─► { course, distance } | null (index spatial)
+             nearestCourse(x, z) ─► le trou le plus proche, même loin
+             insideWorld(x, z) / worldHalf() / worldSize()
+terrain.js   baseHeight(x, z)    ─► le relief naturel, plaine du spawn incluse
+             wallLift(x, z)      ─► la montagne du bord (0, puis t² × wallHeight)
+             heightAt(x, z)      ─► plateau du parcours, ou relief + montagne
              columnAt(x, z)      ─► { y, top, water, plant } : bloc, eau, végétation
              treesNear(x0, z0, x1, z1) ─► les arbres dont le feuillage peut toucher
              treeBlocks(arbre, rect)   ─► ses blocs, DÉCOUPÉS au rectangle
@@ -1061,6 +1098,9 @@ C'est ce qui permet de générer par morceaux, dans n'importe quel ordre, et de
 retrouver exactement le même monde des mois plus tard.
 
 ```
+parcours    distance ≤ radius           → plateau (plat, à la hauteur du centre)
+            radius < distance < +blend  → smoothstep du plateau vers le relief
+            aucun parcours              → relief + montagne du bord
 relief      hills = fractalNoise(seed, scale, 2 octaves)
             étiré autour de 0.5 (× 2) : sans ça, toutes les octaves moyennées
             restent entre 0.4 et 0.6 et le monde entier est une plaine
@@ -1108,6 +1148,9 @@ mémoire               `built` retient les clés « cx,cz » déjà construites 
 3. `held` le retient quelques ticks (re-téléportation s'il tombe), et
    `rescueFalling` ramène au spawn quiconque passe sous y = −8.
 
+Un quatrième s'occupe du bord : `keepInside` ramène dans le carré (deux blocs
+à l'intérieur) quiconque en sort par une téléportation.
+
 **Le panneau de droite dit ce qui se passe.** Une génération qui travaille en
 silence est une boîte noire : `panel.js` transforme l'état de la boucle en huit
 lignes, réécrites cinq fois par seconde (`OPEN.panelEveryTicks` = 4) et
@@ -1122,8 +1165,12 @@ Ground · chunk 55%              phase (spawn, ground, trees, waiting, idle)
 Queue 25 · ~6s to fill          queue.length, et l'estimation
 Session 24 chunks · 135k blocks counters.sessionChunks / sessionBlocks
 Memory 24 / 4.1k chunks         built.size / OPEN.keepChunks
-312, 14, -88 · forest · ground 13   position, biome et sol calculés
+1,000 × 1,000 · 96 courses      world.size / courseCount()
+312, 14, -88 · forest · nearest 64 wide, 22 away
 ```
+Sur un parcours, la dernière ligne devient `360, 10, 360 · on a green, 144
+wide` : `biomeAt` lit le parcours (green, fairway, trou) avant le terrain, donc
+la taille affichée est celle du parcours où l'on se tient.
 
 Le pourcentage est celui de la **vue du joueur**, pas du monde (le monde n'a pas
 de total) : 49 chunks à construire, `percent` plafonne à 99 tant qu'il en manque
@@ -1266,7 +1313,14 @@ creuse sous lui disparaît dans le vide.
   qui **efface** l'ancien chemin (ses colonnes redeviennent du rough avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/openWorld.test.js` (10 cas) : le monde ouvert, à part. Le terrain pur
+- `tests/openWorld.test.js` (15 cas) : le monde ouvert, à part. Le monde borné
+  et ses parcours (1 000 × 1 000, entre 80 et 120 parcours, aucun chevauchement,
+  aucun sur le spawn, tout dans le carré, placement identique d'un appel à
+  l'autre), la règle de taille (60 blocs plus loin = plus grand, les quatre
+  coins sont les plus grands, la moyenne monte par bande), un parcours (plateau
+  exactement plat, green puis tablier, sable des bunkers, ni plante ni eau, pas
+  d'arbre, raccord sans falaise), la montagne du bord (elle monte, elle est de
+  la roche, elle n'est pas franchissable), puis le terrain pur
   (le spawn est **exactement** plat en [20, 10, 20] et le bloc du sol en y = 9,
   le raccord ne fait pas de marche, deux lectures d'une colonne sont identiques,
   le monde n'est pas plat, l'eau ne dépasse jamais son niveau, rien ne pousse
@@ -1278,7 +1332,9 @@ creuse sous lui disparaît dans le vide.
   écriture perdue** dans un chunk non chargé, le monde continue de se
   construire à 200 blocs, deux mondes du même seed sont identiques au bloc
   près, le décor refuse d'être creusé et un joueur passé sous le monde revient
-  au spawn), et le **panneau de droite** (les nombres du panneau : pourcentage
+  au spawn, le drapeau bâti au centre d'un parcours — trou, mât, fanion — le
+  sable du bunker, rien de construit hors du carré), et le **panneau de droite**
+  (les nombres du panneau : pourcentage
   qui ne dit 100 qu'à la fin, barre de dix cases, compteurs courts, estimation ;
   puis, dans le bundle : un panneau dès l'arrivée à 0 %, qui progresse sans
   mentir, qui se réécrit souvent mais pas à chaque tick, qui suit le joueur
