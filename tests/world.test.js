@@ -797,10 +797,11 @@ test("no map is written by hand: everything comes from a seed", () => {
     assert.equal(hole.tee.length, 3);
     assert.equal(hole.hole.length, 3);
     assert.ok(hole.par >= 3 && hole.par <= 7, "par hors bornes: " + hole.par);
-    /* Un vrai parcours : la route est bien plus longue que la ligne droite. */
+    /* Un vrai parcours : la route fait le tour du green (120° de spirale), donc
+     * bien plus long que la ligne droite — et elle serpente par-dessus. */
     const straight = Math.hypot(hole.tee[0] - hole.hole[0], hole.tee[2] - hole.hole[2]);
     assert.ok(straight > 100, "a generated hole is too short: " + Math.round(straight));
-    assert.ok(polylineLength(hole.route) > straight * 1.4, "the route is a straight line");
+    assert.ok(polylineLength(hole.route) > straight * 1.2, "the route is a straight line");
   }
   /* Deux trous n'ont jamais la même route. */
   const shapes = layout.map((hole) => hole.route.map((point) => point.map(Math.round).join(",")).join("|"));

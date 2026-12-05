@@ -31,17 +31,26 @@ import * as marks from "./marks.js";
 import * as paint from "./paint.js";
 import * as store from "./store.js";
 
+/** Le plan d'une map générée (`null` pour une map écrite à la main). */
+function planFor(course, seed) {
+  if (!course || course.kind !== "generated") return null;
+  return planForSeed(seed, Number(course.size) || 128, store.courseSpot(course));
+}
+
 /** Les colonnes de l'ancien chemin, tous trous confondus (sans doublon). */
 function oldPathCells(course, seed, mode) {
   const cells = [];
   const seen = new Set();
   const holes = Array.isArray(course.holes) ? course.holes : [];
+  const plan = planFor(course, seed);
   for (let i = 0; i < holes.length; i++) {
     const hole = holes[i];
     if (!hole || !hole.tee || !hole.hole) continue;
     const link = marks.linkOperations(hole.tee, hole.hole, seed, mode, {
       size: course.size,
       generated: course.kind === "generated",
+      plan: plan,
+      holes: holes,
     });
     for (let j = 0; j < link.length; j++) {
       const list = link[j].cells || [];
@@ -98,10 +107,13 @@ export function apply(course, options) {
     operations.push({ kind: "plants", cells: oldCells, block: GEN.blocks.vegetation, centreY: centreY });
   }
   /* 3. Le parcours neuf, trou après trou. */
+  const plan = planFor(course, seed);
   for (let i = 0; i < holes.length; i++) {
     const list = marks.holeOperations(seed, holes[i].tee, holes[i].hole, course.mode, {
       size: course.size,
       generated: course.kind === "generated",
+      plan: plan,
+      holes: holes,
     });
     for (let j = 0; j < list.length; j++) operations.push(list[j]);
   }
@@ -113,8 +125,7 @@ export function apply(course, options) {
        * l'ancien reviennent. */
       /* La forêt se replante autour de l'herbe, donc à l'emplacement du
        * lobby — pas à l'endroit que le seed imposerait ailleurs. */
-      const plan = planForSeed(seed, Number(course.size) || 128, store.courseSpot(course));
-      forest.refresh(plan, { playerId: playerId, plant: true });
+      forest.refresh(plan || planForSeed(seed, Number(course.size) || 128, store.courseSpot(course)), { playerId: playerId, plant: true });
       hud.overShop(playerId, text("Path redrawn · " + marks.styleName(course.mode), hud.COLOURS.info));
       done();
     },

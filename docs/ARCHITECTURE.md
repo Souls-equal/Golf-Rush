@@ -277,8 +277,9 @@ parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
   sable **puis** l'eau. Une case de plage plus basse que l'eau est noyée et
   devient du sable aussi : sous chaque bloc d'eau, du sable ;
 - les **trous et les routes** d'un parcours généré (`layoutForPlan`) viennent du
-  plan seul : départs sur un anneau, greens `inset` blocs en dedans, un tracé par
-  trou (`routePoints`, semé par les deux positions). La route n'est **pas**
+  plan seul : départs sur un anneau (80 % de la demi-taille), greens à
+  `insetShare` du rayon de l'anneau (55 %), un tracé par trou (`sectorRoute`,
+  une spirale dans son propre secteur angulaire). La route n'est **pas**
   enregistrée : elle se recalcule, donc elle suit un trou décalé ;
 - `mixSeeds(seed de la map, position)` sème les tabliers, l'anneau et le tracé
   du chemin : mêmes positions, mêmes blocs ; autre trou, autre tracé.
@@ -495,15 +496,17 @@ Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius), semé par
                   · la marque du trou si elle est déjà posée (reposée)
                   · puis la surface du centre → "Block of Gold"
 Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
-                  puis grand disque d'herbe (finishRadius)
-                  puis green d'herbe de jungle (greenRadius)
-                  puis les BUNKERS : 2 → 4 disques de sable à GEN.bunkers.ring
-                  du trou, chaque case creusée d'un bloc (sable à y−1, Air à y)
+                  puis grand disque d'herbe (finishRadius, 20)
+                  puis green d'herbe de jungle (greenRadius, 11)
+                  puis les BUNKERS : 1 → 2 disques de sable (rayon 7 → 10) à
+                  GEN.bunkers.ring du trou, dans un coin sec, chaque case
+                  creusée d'un bloc (sable à y−1, Air à y)
                   · la marque du départ (reposée)
                   puis la surface du centre → "Finish Block"
 (les deux)     ─► store.addHole(tee, hole, par provisoire 3) — le trou est posé
-                  dès que les DEUX marques existent, sans bouton
-Publish the map ─► store.publishCourse(map, nom) — la map s'ouvre à tout le monde
+                  dès que les DEUX marques existent, sans bouton : la map est
+                  alors jouable par tout le monde
+Name the map   ─► store.publishCourse(map, nom) — la map reçoit son nom
                   puis la manche de validation démarre (`startCourse` avec
                   `validation: true`)
 validation finie ─► core/round.parsFromStrokes → store.setCoursePars :
@@ -512,12 +515,21 @@ validation finie ─► core/round.parsFromStrokes → store.setCoursePars :
 
 **Une map entièrement générée ne passe pas par là** : ses trous ne sont pas
 marqués, ils sortent de `layoutForPlan`, et leur chemin n'est pas la bande de
-`pathCells` mais une **route** (`routePoints` : 4 à 6 virages alternés,
-amplitude 20 → 30 % de la longueur, reliés par une spline de Catmull-Rom — elle
-passe par les points, donc l'ampleur des virages n'est pas rabotée —, 4 blocs de
-demi-largeur). C'est `course.kind === "generated"` qui le dit à
-`marks.holeOperations`. La route n'est pas enregistrée : elle se recalcule à
-partir du seed et des deux positions, donc elle suit un trou déplacé.
+`pathCells` mais une **route** (`sectorRoute` : une spirale dans le secteur du
+trou, qui tourne de 120° du départ vers le green, 4 blocs de demi-largeur).
+C'est `course.kind === "generated"` qui le dit à `marks.holeOperations`.
+
+**Aucune route n'en croise une autre.** `routesForCourse(plan, trous)` découpe le
+disque en trois secteurs angulaires disjoints (un par trou, dans l'ordre du
+balayage) et trace chaque route DANS son secteur : l'angle n'avance que dans le
+sens du balayage, il ne revient jamais en arrière, et les bandes ne peuvent donc
+ni se croiser ni se toucher. Les garde-fous (`routeLimits`) tiennent les tabliers
+à distance ; quand un tracé ne rentre pas, il s'aplatit (moins d'ondulations),
+puis se replie vers le centre (`scale`), et en dernier recours devient la spirale
+nue. La route n'est pas enregistrée : elle se recalcule à partir du plan (seed +
+les trois positions), et `routeForHole` la retrouve **au bloc près** pour la
+peinture (`rebuild.js`, `pathmode.js`, `actions.markTee/markHole` passent tous la
+liste des trous).
 
 Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
 la bande qui les relie. Sans mode (map d'une version précédente), l'allure sort
@@ -631,7 +643,7 @@ est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité)
 Play       play.generated (« Play » · « Play in a generated map » : un seed,
            une map de 256 × 256 générée au clic, et la manche démarre),
            play.practice (une balle aux pieds, rien n'est construit),
-           play.map (liste des maps publiées, plus les brouillons du joueur),
+           play.map (liste de TOUTES les maps qui ont un trou),
            race.join (ouvre la salle d'attente, avec la liste des maps),
            play.again, play.stop
 Race       race.item.push/pull/freeze/fog/tar/lift : les six items de
@@ -656,30 +668,29 @@ retirés du Shop ; leurs gestes restent au propriétaire par la console
 
 Create se lit de haut en bas comme une recette : **le seed d'abord** (c'est lui
 qui définit le terrain), puis **Generate a zone** (on choisit la taille, on
-appuie, on est téléporté), puis les deux marques marchées, le nombre de coups, et
-enfin **Publish the map**. Il n'y a **pas de bouton « New map »** — générer une
-zone crée la map (`gen-N`) et l'installe comme map éditée —, plus de bouton
-d'info « Editing … », et plus de bouton « Edit a map » (agir sur une map suffit à
-la sélectionner) : le premier bouton est le seed.
+appuie, on est téléporté), puis les deux marques marchées, et enfin **Name the
+map**. Il n'y a **pas de bouton « New map »** — générer une zone crée la map
+(`gen-N`) et l'installe comme map éditée —, plus de bouton d'info « Editing … »,
+et plus de bouton « Edit a map » (agir sur une map suffit à la sélectionner) : le
+premier bouton est le seed.
 
-### Brouillon → publiée
+### Un trou → jouable par tout le monde
 
-Une map naît **brouillon** : `published: false` et `owner` = l'id de base de son
-auteur (`store.ownerKey`). Conséquences, toutes dans `store.js` :
+Une map n'a **rien à publier** : `store.canPlay` ne demande qu'une chose, un
+trou. Conséquences, toutes dans `store.js` :
 
-- `store.playableCourses(joueur)` = les maps publiées **plus** les brouillons de
-  ce joueur — il peut donc essayer son parcours avant de le montrer ;
-- `store.canPlay(map, joueur)` garde les autres dehors, y compris par
-  `courseStartingAt` (marcher sur le départ d'un brouillon ne lance rien) ;
-- `store.publishCourse(map, nom)` écrit le nom et `published: true`, puis
-  sauvegarde : la map entre dans Play pour tout le monde, et `shop.rebuild()`
-  réécrit la liste publique immédiatement.
+- `store.playableCourses()` = **toutes** les maps qui ont au moins un trou —
+  celles de tout le monde, y compris les zones qu'un joueur vient de générer ;
+- `store.canPlay(map)` ne prend même plus le joueur : `courseStartingAt` lance
+  donc la manche de n'importe qui qui marche sur le départ ;
+- `store.publishCourse(map, nom)` n'ouvre plus rien : il écrit le nom (et
+  `published: true`, l'étiquette qui fait passer le bouton de *Name* à
+  *Rename*), sauvegarde, et `shop.rebuild()` réécrit la liste immédiatement.
 
-Le drapeau est **absent** sur les maps d'avant cette version (et sur celles de
-`src/config.js`) : `isPublished` les considère publiées, sinon un monde existant
-perdrait ses maps au premier redémarrage. `/gr dump` écrit `published: false`
-pour un brouillon, pour qu'un copier-coller dans `config.js` ne le publie pas
-par accident.
+Le drapeau `published` ne sert donc plus qu'à l'**étiquette** du bouton ; il est
+**absent** sur les maps de `src/config.js` et sur celles d'avant, que
+`isPublished` considère nommées. `/gr dump` écrit `published: false` pour une map
+pas encore nommée.
 
 Quatre gestes de maintenance ont aussi quitté le Shop : **Export the map
 table**, **Reload from the database**, **Recompute the pars** et **Remove the
@@ -837,14 +848,19 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 10. Tests
 
-- `tests/gen.test.js` (18 cas) : la zone sans monde Bloxd — même seed = mêmes
+- `tests/gen.test.js` (20 cas) : la zone sans monde Bloxd — même seed = mêmes
   collines, `reliefShape` (l'amplitude suit la taille : 4 blocs sur 128, 8 sur
   256, et jamais deux blocs d'écart entre voisines), les **lacs** (du sable sous
   tous les blocs d'eau, la ligne du lac sort en sable puis en eau, le centre du
   terrain reste sec, aucun arbre dans l'eau, et pas de lac dans une zone de
-  test), les **routes** (`routePoints` : plus de 1,4 fois la ligne droite,
-  départ et arrivée exacts, deux seeds deux tracés, et `routeCells` ne laisse
-  aucun trou), même seed = même endroit (`spotForSeed`), `planForSeed` stable,
+  test), les **routes** (`routePoints` pour un trou marqué à la main : départ et
+  arrivée exacts, deux seeds deux tracés, et `routeCells` ne laisse aucun trou ;
+  `sectorRoute` + `layoutForPlan` : trois routes qui ne se croisent **jamais** —
+  deux axes à plus de 10 blocs, aucune route dans le green d'un autre trou —,
+  même seed mêmes routes au bloc près, et le tracé retrouvé par `routeForHole`),
+  les **tabliers** (green ≥ 10, anneau ≥ 18, départ ≥ 8) et les **bunkers** (un
+  ou deux, rayon ≥ 6, jamais sur le trou), même seed = même endroit
+  (`spotForSeed`), `planForSeed` stable,
   `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre), `mixSeeds`
   sensible à chaque argument, les bosquets (quatre ou cinq arbres serrés par
   50 × 50, une seule essence, tronc de 1 à 3, rond d'arrivée dégagé, même seed
@@ -917,12 +933,13 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   `classicGame:utilities`, jamais configurée), et que les quatre boutons
   export / reload / recompute / undo ont bien disparu du Shop alors que
   `/gr dump`, `/gr reload`, `/gr autopar` et `/gr undo` fonctionnent encore.
-  Un dernier cas suit une course de la génération à la publication : pas de
-  bouton **Publish the map** tant qu'il n'y a pas de trou, un champ texte pour
-  le nom, un brouillon que son auteur seul voit (et sur le départ duquel
-  marcher ne lance rien pour les autres), puis la map publiée qui apparaît dans
-  la liste de tous, se lance en montant sur son départ, et dont le bouton
-  devient *Rename the map* avec le nom courant déjà dedans.
+  Un dernier cas suit une course de la génération au nom : pas de bouton
+  **Name the map** tant qu'il n'y a pas de trou, un champ texte pour le nom, une
+  map qui apparaît dans la liste de **tout le monde** dès le premier trou (et sur
+  le départ de laquelle marcher lance la manche de n'importe qui), puis le nom
+  écrit et le bouton qui devient *Rename the map* avec le nom courant déjà
+  dedans. Un autre vérifie la **peinture** des trois routes d'une map générée :
+  aucune case de l'une n'appartient à une autre (les routes ne se croisent pas).
   un clic sur « Mark the tee » marque la map
   choisie dans *sa* liste et pas celle du brouillon (une map disparue donne un
   message, pas une exception), et un clic sans valeur (taille vide, nom vide) ne

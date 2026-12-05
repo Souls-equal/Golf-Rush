@@ -169,9 +169,10 @@ export function editableCourses() {
 }
 
 /**
- * Les maps jouables : celles qui ont au moins un trou, publiées — plus les
- * brouillons du joueur, pour qu'il puisse essayer son parcours avant de le
- * montrer. Sans joueur (article global), seules les maps publiées comptent.
+ * Les maps jouables : celles qui ont au moins un trou — **toutes**, pour tout le
+ * monde, dès qu'elles existent. Le joueur n'a rien à publier : sa map est dans
+ * Play, et les autres peuvent l'essayer. `playerId` reste là pour les appels
+ * existants (l'ancienne règle « brouillon privé » a disparu).
  */
 export function playerCourses(playerId) {
   return store.playableCourses(playerId).filter(function (entry) {
@@ -458,13 +459,15 @@ function createItems(list, editing, seed) {
         initialValue: pathMode(editing && editing.mode) ? pathMode(editing.mode).label : pathLabel(DEFAULT_PATH_MODE),
       },
     },
+    /* La map est déjà jouable par tout le monde (elle a un trou) : ce bouton lui
+     * donne son nom, et joue une manche de validation pour en tirer le par. */
     "create.publish": {
       image: "Book",
-      title: live ? "Rename the map" : "Publish the map",
+      title: live ? "Rename the map" : "Name the map",
       description: live
         ? "Renames " + editing.name + "."
-        : "Publishes " + (editing ? editing.name : "the map") + " · plays it.",
-      buy: live ? "Rename" : "Publish",
+        : "Names " + (editing ? editing.name : "the map") + " · plays it.",
+      buy: live ? "Rename" : "Name",
       priority: 580,
       canBuy: built,
       hidden: !built,

@@ -46,7 +46,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | **Play** | **Play** — *« Play in a generated map »* : **le** parcours du jeu. Un clic génère un terrain de 256 × 256 (collines, lacs, bunkers, trois trous et leurs routes) et lance la manche. Pas de trous écrits à la main, pas de map à exporter. Puis **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here** (*« Spawn a ball at your feet »*), **A player's map** (liste déroulante des maps faites ici), **Play again**, **Leave the round** |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. **Refusé à moins de 2 blocs du trou** (`bringMinHoleDistance`) : sans ça, marcher jusqu'au drapeau et presser le bouton était un téléport gratuit vers le trou. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
 | **Race** · « Start together, sabotage each other, first to the last hole wins. » | Les **six items de sabotage** — **Gust Fan**, **Gopher Grab**, **Ice Cube**, **Fog Horn**, **Tar Bomb**, **Cloud Lift** — avec, dans chaque description, ce qu'il en reste (« 2 left · … »). Ils n'apparaissent **que pendant une course** : hors course, ils n'existent pas. Voir [Courir à plusieurs](#courir-à-plusieurs) |
-| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
+| **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Name the map** (le nom se tape, puis `Name` : la map le porte et la manche de validation en tire le par ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
 (`White Wool` pour la balle, `Grass Block` pour le terrain, `Homing Beacon` pour
@@ -61,12 +61,12 @@ existe vraiment dans `BLOCK_NAMES.txt` / `ITEM_NAMES.txt`.
 **Create n'a plus de liste de maps du tout** : le chantier est la **dernière map**
 du joueur — celle qu'il vient de générer ou de créer — et un nouveau Generate la
 remplace aussitôt. Rien à choisir, donc rien à deviner : **Mark the tee**,
-**Mark the hole**, **Publish the map** et **Delete a map** agissent sur ce seul
-terrain. **Publish the map** le nomme dans son texte.
+**Mark the hole**, **Name the map** et **Delete a map** agissent sur ce seul
+terrain. **Name the map** le nomme dans son texte.
 **Play**, lui, garde sa liste déroulante : il faut bien choisir la map qu'on joue.
 Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche jamais
 l'action, on choisit **puis** on appuie sur le bouton de l'article
-(`buyButtonText` : *Generate*, *Mark*, *Add*, *Publish*, *Delete*, *Set*). Un
+(`buyButtonText` : *Generate*, *Mark*, *Add*, *Name*, *Rename*, *Delete*, *Set*). Un
 bouton qui ne peut rien faire est désactivé (`canBuy: false`) ou masqué au lieu
 de laisser tourner en rond.
 
@@ -264,20 +264,23 @@ Un clic sur **Play**, et il n'y a rien à construire, rien à exporter :
 
 1. **un seed** (`actions.mapSeed`) et **une taille** : 256 × 256 (`GEN.playSize`) ;
 2. **le terrain** : collines, lacs de sable et d'eau (`src/core/gen.js`) ;
-3. **les trous** (`layoutForPlan`) : trois départs sur un anneau à 68 % de la
-   demi-taille, les greens 20 blocs en dedans — le départ d'un trou tombe donc à
-   côté du green du précédent, comme sur un vrai parcours. Un point noyé est
-   ramené sur la terre ferme (`drySpot`) ;
-4. **les routes** (`routePoints`) : **4 à 6 virages alternés**, d'amplitude
-   variable (20 → 30 % de la longueur du trou), reliés par une **spline de
-   Catmull-Rom** — de grandes courbes, pas des angles. Un trou de 133 blocs se
-   joue sur une route de **170 à 280 blocs** : de vrais détours, pas deux
-   courbes. Chaque trou a la sienne, et elle ne dépend que de ses deux
-   positions — elle n'est **pas** enregistrée, donc une map transportée dans un
-   autre lobby voit ses trous se décaler et sa route suivre ;
-5. **les bunkers** (`marks.bunkerOperations`) : deux à quatre disques de sable
-   autour du green, chacun **un bloc plus bas** que l'herbe — bord visible, balle
-   plus basse ;
+3. **les trous** (`layoutForPlan`) : trois départs sur un anneau à 80 % de la
+   demi-taille, les greens à 55 % du rayon de l'anneau — le départ d'un trou
+   tombe donc à côté du green du précédent, comme sur un vrai parcours. Chaque
+   trou a de la place : tablier de départ de **10 blocs** de rayon, anneau de
+   **20** autour du trou, green de **11**. Un point noyé est ramené sur la terre
+   ferme (`drySpot`, recherche en couronnes) ;
+4. **les routes** (`sectorRoute`) : chaque route est une **spirale dans son
+   propre secteur** du disque — elle tourne de 120° autour du green, du départ
+   vers le trou, en ondulant. Les secteurs sont **disjoints** et une route ne
+   revient jamais en arrière : deux routes d'une même map **ne peuvent pas se
+   croiser**, pas même se toucher (15 à 29 blocs entre deux axes à 256 × 256,
+   pour des bandes de 9). Le tracé n'est **pas** enregistré : il vient du plan
+   (seed + positions des trois trous), et la peinture le retrouve au bloc près ;
+5. **les bunkers** (`marks.bunkerOperations`) : **un ou deux disques de sable**
+   autour de chaque green, de **14 à 20 blocs de diamètre**, à 18 blocs du trou —
+   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec), chacun **un
+   bloc plus bas** que l'herbe : bord visible, balle plus basse ;
 6. **la manche** démarre au trou 1, et le joueur reçoit une seule ligne :
    `Hole 1/3 · par 5 · 133 blocks · Generated map`.
 
@@ -379,7 +382,7 @@ le vérifie (`tests/gen.test.js`).
 
 La zone sort de terre **sans trou** : c'est le joueur qui décide où elle
 commence et où elle finit, en marchant. Elle porte un nom provisoire
-(**Procedural Zone 1**, **2**, …) que `Publish the map` remplace par celui que
+(**Procedural Zone 1**, **2**, …) que `Name the map` remplace par celui que
 le joueur tape.
 
 ### Les arbres
@@ -535,8 +538,8 @@ Create → Mark the tee             ← Block of Gold + tablier d'herbe
 (se placer sur le bloc du trou)
 Create → Mark the hole            ← Finish Block + anneau d'herbe + green
                                   → le trou est posé (par provisoire 3)
-Create → Publish the map,
-         « Sunset Links »         ← le nom se tape ; la map est publiée
+Create → Name the map,
+         « Sunset Links »         ← le nom se tape (la map se jouait déjà)
                                   → la partie démarre : ton par = tes coups − 1
 ```
 
@@ -580,42 +583,44 @@ nouveau chemin s'en vont, ceux de l'ancien reviennent). Une zone neuve part en
 tant qu'aucun mode ne lui est appliqué. Le mode est enregistré avec la map : il
 survit à la sauvegarde, au rechargement et à la reconstruction du terrain.
 
-**Tout le monde construit.** Chaque joueur génère sa zone, la marque, la
-publie : aucun bouton de Create n'est réservé au propriétaire du monde.
+**Tout le monde construit.** Chaque joueur génère sa zone, la marque, la nomme :
+aucun bouton de Create n'est réservé au propriétaire du monde.
 
 **Un seul chantier à la fois, et c'est le dernier.** Generate crée la map *et*
-la met en chantier : les boutons suivants (tee, trou, Path mode, Publish,
-Delete) tombent dessus sans rien choisir — il n'y a plus de liste de maps dans
-Create. Générer une autre zone change de chantier toute seule. Ce que la
-publication partage, c'est le droit de *jouer* une map, pas celui de la
-modifier : celles des autres joueurs ne se marquent ni ne se suppriment, et
-elles n'entrent jamais dans le chantier d'un autre.
+la met en chantier : les boutons suivants (tee, trou, Path mode, Name, Delete)
+tombent dessus sans rien choisir — il n'y a plus de liste de maps dans Create.
+Générer une autre zone change de chantier toute seule. Ce que le nom partage,
+c'est le droit de *jouer* une map, pas celui de la modifier : celles des autres
+joueurs ne se marquent ni ne se suppriment, et elles n'entrent jamais dans le
+chantier d'un autre.
 
 Deux joueurs qui génèrent en même temps ne tombent jamais sur le même terrain :
 le bouton **Map seed** propose le premier seed libre, recalculé à chaque fois,
 sauf si le joueur tape le sien.
 
-**Valider, c'est jouer — et le par vient du jeu.** `Publish the map` demande un
-nom, publie la map, puis **lance la partie dessus** : le joueur part de son
-départ et joue sa manche de validation. À la fin, le par de la map est le
-**total joué moins un coup** (un seul trou : 4 coups joués → par 3 ; plusieurs
-trous : la somme des pars vaut le total − 1, répartie au prorata des coups).
-Rien à chiffrer à la main — c'est pour ça que le bouton **Add the hole** et sa
-saisie de coups ont disparu. Un trou ajouté APRÈS la publication garde le par
-provisoire (3) : la manche de validation n'a lieu qu'une fois, à la première
-publication.
+**Une map se joue dès qu'elle a un trou — par tout le monde.** Il n'y a rien à
+« publier » : le premier trou posé, et la map est dans *Play → A player's map*
+pour tous les joueurs du monde, et marcher sur son départ lance la manche. Son
+auteur peut donc essayer son parcours, mais les autres aussi, tout de suite :
+c'est le meilleur test, et c'est ce qu'on veut d'une map qu'on vient de faire.
+Une map **sans** trou ne se joue pas (elle n'a ni départ ni fin) : elle
+n'apparaît nulle part.
 
-**Une map naît en brouillon** : son auteur seul la voit dans *Play → A player's
-map*, donc il peut essayer son parcours avant de le montrer. **Publish the map**
-apparaît dès que la map a un trou (avant, elle ne se jouerait pas) : il demande
-son nom au clavier, la rend jouable par tout le monde et l'annonce en une ligne.
-Le geste se répète pour la **renommer** — le bouton devient alors *Rename the
-map*. Tant qu'elle n'est pas publiée, personne d'autre ne la voit, et marcher sur
-son départ ne lance rien.
+**Valider, c'est jouer — et le par vient du jeu.** `Name the map` apparaît dès
+que la map a un trou : il demande un nom au clavier, l'écrit et **lance la partie
+dessus** — le joueur part de son départ et joue sa manche de validation. À la
+fin, le par de la map est le **total joué moins un coup** (un seul trou : 4 coups
+joués → par 3 ; plusieurs trous : la somme des pars vaut le total − 1, répartie
+au prorata des coups). Rien à chiffrer à la main — c'est pour ça que le bouton
+**Add the hole** et sa saisie de coups ont disparu. Le nom s'annonce en une
+ligne, et le geste se répète pour **renommer** — le bouton devient alors *Rename
+the map*. Un trou ajouté après le nommage garde le par provisoire (3) : la manche
+de validation n'a lieu qu'une fois, au premier nom.
 
 Répète pour chaque trou, puis `/gr dump` (console du propriétaire) affiche la
-table prête à coller dans [`src/config.js`](src/config.js) (un brouillon y garde
-`published: false`). Les maps sont aussi sauvegardées dans la base du lobby :
+table prête à coller dans [`src/config.js`](src/config.js) (une map pas encore
+nommée y garde `published: false`, ce qui ne l'empêche pas de se jouer : c'est
+l'étiquette du bouton). Les maps sont aussi sauvegardées dans la base du lobby :
 elles survivent à un redémarrage même sans rebuild.
 
 Chaque lobby note **où il a posé chaque map** (`spot`, dans sa base) : c'est ce

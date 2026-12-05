@@ -19,6 +19,7 @@
 
 import { GEN } from "../config.js";
 import {
+  cellAt,
   discCells,
   mixSeeds,
   pathCells,
@@ -28,6 +29,7 @@ import {
   pathStyle,
   reliefShape,
   routeCells,
+  routeForHole,
   routePoints,
 } from "../core/gen.js";
 
@@ -65,12 +67,19 @@ export function linkOperations(from, to, courseSeed, mode, options) {
   const chosen = pathMode(mode);
   let cells = [];
   if (generated) {
-    /* Une map entièrement générée a de VRAIES routes : une ligne qui serpente
-     * une dizaine de fois (voir `routePoints`), large de `GEN.course.halfWidth`
-     * blocs de chaque côté. */
-    const points = routePoints([from[0], from[2]], [to[0], to[2]], mixSeeds(seed, 41, 7, 3, 5), {
-      plan: options && options.plan,
-    });
+    /* Une map entièrement générée a de VRAIES routes : une spirale qui fait le
+     * tour du green (voir `sectorRoute`), large de `GEN.course.halfWidth` blocs
+     * de chaque côté.
+     *
+     * Le tracé vient du PLAN quand il est là : c'est lui, et lui seul, qui
+     * garantit qu'aucune route de la map n'en croise une autre
+     * (`routesForCourse`). Sans plan (ou pour un trou marqué à la main), on
+     * retombe sur le tracé d'autrefois, tiré du seed. */
+    const plan = options && options.plan;
+    const planned = routeForHole(plan, options && options.holes, from, to);
+    const points =
+      planned ||
+      routePoints([from[0], from[2]], [to[0], to[2]], mixSeeds(seed, 41, 7, 3, 5), { plan: plan });
     cells = routeCells(points, Math.max(halfWidth, Math.round(Number(GEN.course && GEN.course.halfWidth) || halfWidth)));
   } else {
     const trimEnd = Math.max(1, Math.round(Number(GEN.pads.greenRadius) || 6) + 1);
@@ -136,11 +145,31 @@ export function finishPads(seed, hole, options) {
   );
 }
 
+/** Combien de cases d'un disque tombent sur la terre ferme (pas dans l'eau). */
+function dryCells(plan, cells) {
+  if (!plan) return cells.length;
+  let dry = 0;
+  for (let i = 0; i < cells.length; i++) {
+    if (cellAt(plan, cells[i][0], cells[i][1]).kind !== "water") dry++;
+  }
+  return dry;
+}
+
+/* Combien d'angles un bunker essaie avant de renoncer, et la part de sable sec
+ * qu'il lui faut (85 %) pour être posé. */
+const BUNKER_ANGLES = 8;
+const BUNKER_DRY = 0.85;
+
 /**
  * Les bunkers autour du green : `count` disques de sable posés à `ring` blocs
  * du trou, donc sur le bord du green et de son anneau. Chaque case descend d'un
  * bloc (voir `paint.js`) : le sable est un cran plus bas que l'herbe, le bord se
  * voit et la balle y repose plus bas.
+ *
+ * Avec le plan, le sable ne tombe pas dans l'eau : chaque bunker essaie plusieurs
+ * angles autour du trou et garde le plus sec — un demi-bunker noyé au bord d'un
+ * lac ne ressemble à rien. Sans plan (trou marqué à la main), il reste où le
+ * seed le met.
  *
  * Le tirage vient du seed du trou : mêmes bunkers à chaque reconstruction.
  */
@@ -157,16 +186,33 @@ export function bunkerOperations(seed, hole, options) {
   const ring = Math.max(2, Math.round(Number(settings.ring) || 10));
   const wobble = Number(settings.wobble === undefined ? 0.3 : settings.wobble);
   const base = mixSeeds(seed, hole[0], hole[2], 1, 93) % 628 / 100;
+  const plan = (options && options.plan) || null;
   const ops = [];
   for (let i = 0; i < count; i++) {
-    const angle = base + (i * Math.PI * 2) / count + ((mixSeeds(seed, i, 3, 5, 97) % 60) - 30) / 100;
-    const distance = ring + (mixSeeds(seed, i, 7, 11, 99) % 3);
-    const x = Math.round(hole[0] + Math.cos(angle) * distance);
-    const z = Math.round(hole[2] + Math.sin(angle) * distance);
     const radius = smallRadius + Math.floor(((mixSeeds(seed, i, 13, 17, 101) % 100) / 100) * (bigRadius - smallRadius + 1));
+    const distance = ring + (mixSeeds(seed, i, 7, 11, 99) % 3);
+    let best = null;
+    for (let attempt = 0; attempt < BUNKER_ANGLES; attempt++) {
+      /* Le premier angle vient du seed ; les suivants font le tour du green, un
+       * peu décalés, pour trouver un coin sec. */
+      const angle =
+        base +
+        (i * Math.PI * 2) / count +
+        ((mixSeeds(seed, i, 3, 5, 97) % 60) - 30) / 100 +
+        (attempt * Math.PI * 2) / BUNKER_ANGLES;
+      const x = Math.round(hole[0] + Math.cos(angle) * distance);
+      const z = Math.round(hole[2] + Math.sin(angle) * distance);
+      const cells = discCells(x, z, radius, wobble, mixSeeds(seed, x, z, i, 103));
+      const dry = dryCells(plan, cells);
+      if (!best || dry > best.dry) best = { cells: cells, dry: dry };
+      if (dry >= cells.length * BUNKER_DRY) break;
+    }
+    /* Noyé aux deux tiers : ce trou n'a pas de bunker de ce côté, il n'en aura
+     * pas du tout — un ou deux, jamais une flaque de sable. */
+    if (!best || best.dry < best.cells.length * BUNKER_DRY) continue;
     ops.push({
       kind: "bunker",
-      cells: discCells(x, z, radius, wobble, mixSeeds(seed, x, z, i, 103)),
+      cells: best.cells,
       block: GEN.blocks.sand,
       centreY: hole[1],
     });
