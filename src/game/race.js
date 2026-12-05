@@ -471,6 +471,30 @@ function endRace(race) {
  * La boucle
  * ------------------------------------------------------------------ */
 
+/**
+ * Le joueur est-il encore dans le monde ? Sert à distinguer « il est parti »
+ * de « il est occupé ailleurs » : les deux sortent de la compétition, mais ils
+ * ne veulent pas dire la même chose.
+ *
+ * On demande d'abord `getPlayerIds`, la liste des joueurs du monde — c'est
+ * elle que tout le reste du jeu utilise, et elle ne se trompe pas. Si elle
+ * n'est pas là, `playerIsInGame` prend le relais ; si le moteur ne dit rien du
+ * tout, on croit le joueur présent : on ne ferme jamais une compétition sur un
+ * doute.
+ */
+function stillInGame(playerId) {
+  try {
+    if (typeof api.getPlayerIds === "function") {
+      const ids = api.getPlayerIds();
+      if (Array.isArray(ids)) return ids.indexOf(playerId) >= 0;
+    }
+  } catch (_) {}
+  try {
+    if (typeof api.playerIsInGame === "function") return !!api.playerIsInGame(playerId);
+  } catch (_) {}
+  return true;
+}
+
 export function onTick(atMs) {
   const at = Number(atMs) || nowMs();
 
@@ -479,15 +503,17 @@ export function onTick(atMs) {
      * la compétition : elle ne doit pas attendre un fantôme. */
     const before = gate.players.length;
     gate.players = gate.players.filter(function (playerId) {
-      let inGame = true;
-      try {
-        inGame = typeof api.playerIsInGame !== "function" || api.playerIsInGame(playerId);
-      } catch (_) {}
-      return inGame && !session.isPlaying(playerId);
+      return stillInGame(playerId) && !session.isPlaying(playerId);
     });
     if (gate.players.indexOf(gate.hostId) < 0) {
-      /* L'hôte est parti : personne ne peut plus donner le départ. */
-      closeGate("The competition is off: its host left");
+      /* Plus d'hôte, personne ne peut donner le départ — mais on ne dit pas
+       * « il est parti » d'un joueur qui est toujours là : c'est faux, et ça
+       * envoie chercher un problème de connexion qui n'existe pas. */
+      closeGate(
+        stillInGame(gate.hostId)
+          ? "The competition is off: its host started a round"
+          : "The competition is off: its host left",
+      );
     } else if (gate.players.length !== before) {
       for (let i = 0; i < gate.players.length; i++) notify(gate.players[i]);
     }

@@ -982,6 +982,27 @@ annulerait le gel qu'on vient de poser.
 `addStopHook`) : la course apprend les arrivées et les abandons sans que la
 session ait besoin de la connaître (pas de cycle d'imports).
 
+### La plaque de départ et la compétition
+
+`race.open` **téléporte l'hôte sur le départ de la map** (`visitCourse` →
+`course.teeSpawn`, soit le bloc au-dessus du `Block of Gold`). Or ce bloc est
+aussi la plaque qui démarre une manche (`onBlockStandStart`) : le moteur
+appelait donc `session.start` pour l'hôte, une manche solo démarrait dans son
+dos, et `race.onTick` — qui sort de la salle d'attente tout joueur « en train
+de jouer » — fermait la compétition au tick suivant (« The competition is off:
+its host left »), alors que l'hôte n'avait jamais quitté le monde.
+
+Deux gardes, et une règle de vocabulaire :
+
+- `onBlockStandStart` **ignore un joueur qui attend une compétition**
+  (`race.isWaiting`) : c'est le départ groupé qui le lance, pas la plaque ;
+- `race.onTick` distingue **« parti »** de **« occupé »** : un hôte encore dans
+  le monde qui s'est mis à jouer ferme la compétition avec
+  « its host started a round », jamais avec « its host left » ;
+- `getPlayerIds()` fait foi pour dire qu'un joueur est là (`playerIsInGame`
+  n'est qu'un repli, et le doute profite au joueur) : on ne ferme jamais une
+  compétition sur une incertitude.
+
 ## 9 quater. Ce que le joueur voit
 
 Trois surfaces, et chacune a son rôle :
