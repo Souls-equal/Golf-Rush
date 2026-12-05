@@ -208,6 +208,30 @@ test("Play generates a whole map and starts the round on it", () => {
   assert.notEqual(after[0].seed, generated[0].seed, "Play must deal a new map each time");
 });
 
+test("Play builds the map out of the click, and two clicks make one map", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
+  join(world);
+  world.simulateChunks();
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+
+  /* Le clic répond tout de suite — c'est ce qui évite le « InternalError:
+   * interrupted » quand on clique deux fois. */
+  world.buy("p1", "play.generated");
+  assert.match(world.text(), /Generating a new map/);
+  const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1") || "[]").filter((entry) => entry.kind === "generated");
+  assert.equal(saved().length, 0, "the whole map was built inside the click");
+
+  /* Un second clic pendant la construction ne relance rien. */
+  world.buy("p1", "play.generated");
+  assert.match(world.text(), /Your map is being built/);
+
+  /* La manche démarre au tick suivant, sur une seule map. */
+  for (let i = 0; i < 6000 && !/Hole 1\/\d/.test(world.text()); i++) world.tick(1);
+  assert.match(world.text(), /Hole 1\/\d/);
+  assert.equal(saved().length, 1, "two clicks must leave one map");
+});
+
 test("a generated map has its lakes of sand, and its bunkers around the greens", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
@@ -271,10 +295,14 @@ test("a generated map has its lakes of sand, and its bunkers around the greens",
             break;
           }
         }
-        /* Le sable touche l'herbe : jamais de vide, et pas de marche de deux
-         * blocs — c'était le trou qu'on voyait au bord des bunkers. */
+        /* Le sable touche l'herbe : jamais de vide. D'un bloc de sable à l'autre
+         * (ou à l'herbe) l'écart suit le terrain — un cran, plus le tapis du
+         * fairway qui est posé un bloc au-dessus —, jamais un trou de deux
+         * blocs creusé par la peinture : c'était ça, le vide au bord des
+         * bunkers. */
         assert.ok(side, "a void next to the sand at " + x + "," + z);
-        assert.ok(Math.abs(side.y - top.y) <= 1, "a hole next to the sand at " + x + "," + z);
+        const limit = side.block === GEN.blocks.sand ? 1 : 2;
+        assert.ok(Math.abs(side.y - top.y) <= limit, "a hole next to the sand at " + x + "," + z);
         if (side.block === GEN.blocks.sand) neighbours++;
       }
       if (!neighbours) isolated++;

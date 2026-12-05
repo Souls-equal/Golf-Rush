@@ -1350,17 +1350,63 @@ function waterCount(plan, points, margin) {
 }
 
 /** Une route laisse-t-elle libres les autres trous, les routes déjà posées — et l'eau ? */
+/**
+ * Une version espacée d'une ligne : un point sur `step`. Sert à écarter vite
+ * deux tracés qui sont loin l'un de l'autre — la distance exacte entre deux
+ * lignes coûte le produit de leurs longueurs, et on la demande des centaines de
+ * fois par map.
+ */
+function coarseLine(points, step) {
+  const list = [];
+  const stride = Math.max(1, Math.round(step) || 1);
+  for (let i = 0; i < points.length; i += stride) list.push(points[i]);
+  const last = points[points.length - 1];
+  if (list[list.length - 1] !== last) list.push(last);
+  return list;
+}
+
+/** Deux lignes passent-elles à `limit` blocs l'une de l'autre ? */
+function linesCloserThan(a, b, limit) {
+  /* Les boîtes d'abord : deux tracés de secteurs voisins se touchent souvent,
+   * mais deux tracés éloignés se règlent en quatre comparaisons. */
+  let aMinX = Infinity, aMaxX = -Infinity, aMinZ = Infinity, aMaxZ = -Infinity;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] < aMinX) aMinX = a[i][0];
+    if (a[i][0] > aMaxX) aMaxX = a[i][0];
+    if (a[i][1] < aMinZ) aMinZ = a[i][1];
+    if (a[i][1] > aMaxZ) aMaxZ = a[i][1];
+  }
+  let bMinX = Infinity, bMaxX = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i][0] < bMinX) bMinX = b[i][0];
+    if (b[i][0] > bMaxX) bMaxX = b[i][0];
+    if (b[i][1] < bMinZ) bMinZ = b[i][1];
+    if (b[i][1] > bMaxZ) bMaxZ = b[i][1];
+  }
+  const gapX = Math.max(0, Math.max(aMinX - bMaxX, bMinX - aMaxX));
+  const gapZ = Math.max(0, Math.max(aMinZ - bMaxZ, bMinZ - aMaxZ));
+  if (Math.hypot(gapX, gapZ) > limit) return false;
+  /* Puis un passage espacé : l'écart entre l'échantillon et la vraie distance
+   * reste sous un pas de ligne (les tracés sont échantillonnés tous les 1,5
+   * blocs), donc 4 blocs de marge suffisent à trancher. */
+  const step = 4;
+  if (polylineDistance(coarseLine(a, step), coarseLine(b, step)) > limit + 4) return false;
+  return polylineDistance(a, b) <= limit;
+}
+
 function routeFits(points, spots, taken, index, limits, wet) {
   /* Le tee et le trou sont marqués, donc fixes : ce sont les seuls points qu'on
    * ne juge pas. Le reste ne touche jamais l'eau. */
   if (wet > 0) return false;
-  for (let k = 0; k < taken.length; k++) {
-    if (polylineDistance(points, taken[k]) < limits.gap) return false;
-  }
+  /* Les marques d'abord — un point contre une ligne coûte une ligne —, puis les
+   * autres tracés, qui coûtent le produit des deux longueurs. */
   for (let k = 0; k < spots.length; k++) {
     if (k === index) continue;
     if (polylinePointDistance(points, spots[k].tee[0], spots[k].tee[2]) < limits.tee) return false;
     if (polylinePointDistance(points, spots[k].hole[0], spots[k].hole[2]) < limits.green) return false;
+  }
+  for (let k = 0; k < taken.length; k++) {
+    if (linesCloserThan(points, taken[k], limits.gap)) return false;
   }
   return true;
 }
@@ -1484,7 +1530,8 @@ export function sectorRoute(plan, from, to, seed, options) {
    * routes ne peuvent toujours pas se croiser. Les écarts sont lissés : le
    * tracé s'écarte du lac en une courbe, pas en dents de scie. */
   const lakes = (plan && plan.lakes) || [];
-  if (lakes.length && points.length > 4) {
+  const drying = !(options && options.dry === false);
+  if (drying && lakes.length && points.length > 4) {
     const margin = routeWaterMargin(Math.round(Number(settings.halfWidth) || 4));
     const angles = [];
     const radiuses = [];
@@ -1891,10 +1938,13 @@ export function routesForCourse(plan, holes) {
       /* Les premières tentatives ondulent, puis s'aplatissent (la spirale nue ne
        * peut pas croiser sa voisine) ; les dernières rentrent vers le centre,
        * pour laisser la place à un trou voisin décalé par un lac. */
-      const flatten = attempt === 0 ? 0 : Math.min(1, attempt / 4);
+      /* 0 : la spirale ondulée ; 1 : la spirale NUE du seed de base — celle que
+       * `layoutSpots` a validée à sec (même seed, même secteur) ; ensuite, de
+       * plus en plus plate, et de plus en plus rentrée vers le centre. */
+      const flatten = attempt === 0 ? 0 : attempt === 1 ? 1 : Math.min(1, attempt / 4);
       const step = attempt < 5 ? 0 : attempt - 4;
       const scale = step === 0 ? 1 : clamp(1 - step * 0.1, 0.45, 1);
-      const seed = attempt === 0 ? base : mixSeeds(base, attempt, 211);
+      const seed = attempt <= 1 ? base : mixSeeds(base, attempt, 211);
       /* La spirale évite l'eau toute seule, en corrigeant son rayon (voir
        * `sectorRoute`) : le tracé reste dans son secteur. */
       const sector = { flatten: flatten, scale: scale, angle0: list[i].angle0, angle1: list[i].angle1 };
@@ -1992,17 +2042,48 @@ function layoutSpots(plan, options) {
   /* Un lac peut barrer un secteur entier : on fait alors **tourner le parcours**
    * (les trois trous ensemble, donc les secteurs restent disjoints) jusqu'à ce
    * que les trois tracés passent à sec. C'est le placement qui évite l'eau ;
-   * `sectorRoute` n'a plus qu'à corriger les derniers frôlements. Si aucune
-   * rotation n'est parfaitement sèche, on garde la plus sèche. */
-  /* La marge du tracé, et un peu plus : la bande peinte fait `width` blocs de
-   * rayon, et la plage d'un lac est noyée deux ou trois blocs au-delà du bord de
-   * l'eau. */
+   * `sectorRoute` n'a plus qu'à corriger les derniers frôlements.
+   *
+   * Le test de chaque rotation est la spirale **nue** (sans le séchage) : si elle
+   * passe déjà à la marge voulue, le tracé définitif aussi — le séchage ne fait
+   * que s'écarter de l'eau. C'est cent fois moins cher que de calculer les trois
+   * tracés séchés, et un clic de Play doit rester court. */
   const margin = routeWaterMargin();
-  let best = null;
-  let bestWet = Infinity;
+  const bare = function (spots) {
+    for (let i = 0; i < spots.length; i++) {
+      const spot = spots[i];
+      const seed = mixSeeds(plan.seed, spot.tee[0], spot.tee[2], spot.hole[0], spot.hole[2]);
+      const points = sectorRoute(plan, [spot.tee[0], spot.tee[2]], [spot.hole[0], spot.hole[2]], seed, {
+        flatten: 1,
+        dry: false,
+        angle0: spot.angle0,
+        angle1: spot.angle1,
+      });
+      if (waterCount(plan, points, margin) > 0) return null;
+    }
+    return spots;
+  };
+
+  const rotations = [];
   for (let turn = 0; turn < 24; turn++) {
     const spots = spotsAt(base + turn * 0.17);
-    if (spots.length < count) continue;
+    if (spots.length >= count) rotations.push(spots);
+  }
+  if (!rotations.length) return [];
+
+  /* Premier passage, le moins cher : la spirale nue. Dès qu'une rotation passe
+   * à sec sans rien corriger, c'est la bonne — et le tracé définitif sera sec
+   * aussi, puisque le séchage ne fait que s'écarter de l'eau. */
+  for (let turn = 0; turn < rotations.length; turn++) {
+    if (bare(rotations[turn])) return rotations[turn];
+  }
+
+  /* Aucune : on calcule pour de vrai les tracés séchés des premières rotations,
+   * et on garde la plus sèche (le séchage sauve la plupart du temps). */
+  let best = null;
+  let bestWet = Infinity;
+  for (let turn = 0; turn < rotations.length && turn < 8; turn++) {
+    const spots = rotations[turn];
     let wet = 0;
     for (let i = 0; i < spots.length && wet < bestWet; i++) {
       const spot = spots[i];
@@ -2020,7 +2101,7 @@ function layoutSpots(plan, options) {
     }
     if (!wet) break;
   }
-  return best || [];
+  return best || rotations[0];
 }
 
 /**
