@@ -57,6 +57,23 @@ let stopListeners = [];
 /* Des morceaux à ajouter au sous-titre de la balle (la course y met la place
  * du coureur : « Hole 3/14 · 2 strokes · 2/4 »). */
 let labelHooks = [];
+/* Le panneau de droite demande à la session ce que le joueur joue : `hud` ne
+ * connaît pas les manches (ce serait un cycle d'imports), la session sait tout.
+ * Hors partie, `null` — le panneau affiche alors son indication grise. */
+hud.setRoundProvider(function (playerId) {
+  const session = sessions.get(playerId);
+  if (!session || session.state === "stopped") return null;
+  const holes = holeCount(session.course);
+  if (!holes) return null;
+  const sum = totals(session.round, session.course, 0);
+  return {
+    name: session.course.name,
+    hole: (Number(session.round.holeIndex) || 0) + 1,
+    holes: holes,
+    strokes: sum.strokes,
+  };
+});
+
 /* Une manche qui DÉMARRE : le Shop s'y inscrit, parce qu'une manche peut
  * commencer loin du clic qui l'a demandée (le terrain d'une map se reconstruit
  * d'abord). Sans ça, « Leave the round » resterait gris. */
@@ -179,7 +196,18 @@ export function start(playerId, courseRef, nowMs, options) {
       startListeners[i](session);
     } catch (_) {}
   }
+  refreshSidebar(session);
   return { ok: true, session };
+}
+
+/**
+ * Réécrit le panneau de droite du joueur : le titre, sa manche (ou l'indication
+ * grise hors partie) et le vent. Appelé quand ce qu'il affiche change — départ,
+ * coup, trou, abandon — jamais à chaque tick.
+ */
+function refreshSidebar(session) {
+  if (!session || !session.playerId) return;
+  hud.showSidebar(session.playerId, wind.state());
 }
 
 /** Abandonne la partie (et supprime la balle). */
@@ -201,6 +229,7 @@ export function stop(playerId) {
   clubs.removeAll(playerId);
   hud.clearGroundArrow(playerId);
   hud.clearDirectionArrow(playerId, hud.HOLE_ARROW_ID);
+  refreshSidebar(session);
   return true;
 }
 
@@ -502,6 +531,7 @@ export function strike(playerId, target, power, nowMs, club) {
   }
 
   addStroke(session.round);
+  refreshSidebar(session);
   /* Le nom de la balle porte le score : les adversaires voient l'avancement
    * sans qu'aucun menu ne s'ouvre. */
   const label = labelOf(session);
@@ -909,6 +939,7 @@ function nextHole(session) {
   const hasNext = advanceHole(session.round, session.course);
   if (hasNext) {
     placeOnHole(session, Date.now());
+    refreshSidebar(session);
   } else {
     finish(session);
   }

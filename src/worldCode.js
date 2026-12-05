@@ -126,7 +126,7 @@ onPlayerJoin = (playerId) => {
     hud.welcome(playerId);
     /* Le vent vit dans le panneau de droite, pas dans le chat : le joueur
      * l'a sous les yeux en permanence, et il suit les changements tout seul. */
-    hud.showWind(playerId, wind.state());
+    hud.showSidebar(playerId, wind.state());
     /* Les articles du Shop qui dépendent de ce joueur (sa partie, son
      * brouillon de map, son vent) sont réécrits pour lui. */
     shop.refresh(playerId);

@@ -9,16 +9,27 @@ import { MESSAGES } from "../config.js";
 
 const C = MESSAGES.colours;
 
-export function text(str, colour) {
+/**
+ * Un morceau de texte. `style` est fusionné par-dessus la couleur : c'est ce
+ * qui donne la taille d'un morceau (`{ fontSize: "22px" }`), un italique, une
+ * opacité. Bloxd accepte `color`, `fontWeight`, `fontSize`, `fontStyle` et
+ * `opacity` sur chaque morceau (`CustomTextStyling`).
+ */
+export function text(str, colour, style) {
   const part = { str: String(str) };
-  if (colour) part.style = { color: colour };
+  const merged = {};
+  if (colour) merged.color = colour;
+  if (style && typeof style === "object") Object.assign(merged, style);
+  if (Object.keys(merged).length) part.style = merged;
   return part;
 }
 
-export function bold(str, colour) {
-  const part = { str: String(str) };
-  part.style = { color: colour || "#ffffff", fontWeight: "bold" };
-  return part;
+export function bold(str, colour, style) {
+  const merged = {};
+  if (style && typeof style === "object") Object.assign(merged, style);
+  merged.color = merged.color || colour || "#ffffff";
+  merged.fontWeight = "bold";
+  return { str: String(str), style: merged };
 }
 
 export const COLOURS = C;

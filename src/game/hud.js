@@ -33,18 +33,26 @@ export function flying(playerId, parts, lifetimeMs) {
 }
 
 /* ------------------------------------------------------------------ *
- * Right info box (client option `RightInfoText`)
+ * Le panneau de droite (client option `RightInfoText`)
  * ------------------------------------------------------------------ */
+
+/* Le panneau est petit : trois tailles, et rien de plus. Le TITRE est plus gros
+ * que tout le reste (c'est ce qui fait lire « Golf Rush » d'un coup d'œil), le
+ * corps dit où on en est, et le vent reste en petit dessous. `fontSize` est une
+ * taille CSS donnée à Bloxd : le style de la police vient du jeu. */
+const TITLE_SIZE = "22px";
+const BODY_SIZE = "15px";
+const DETAIL_SIZE = "13px";
 
 /**
  * Le panneau de droite de Bloxd. C'est un `clientOption` : il RESTE affiché
- * tant qu'on ne le réécrit pas, joueur par joueur. C'est exactement ce qu'il
- * faut pour le vent — une valeur lente, mondiale, qu'on veut pouvoir lire à
- * tout moment sans qu'elle arrive dans le chat à chaque changement.
+ * tant qu'on ne le réécrit pas, joueur par joueur. Trois choses y vivent, dans
+ * cet ordre : le **titre**, l'**état de la manche** (ou, hors partie, une
+ * indication en gris) et le **vent**.
  *
- * `parts` accepte un tableau de morceaux `{ str, style:{ color } }`, comme le
- * chat (`CustomTextStyling` dans l'API de Bloxd) : un `\n` dans `str` fait la
- * ligne suivante.
+ * `parts` accepte un tableau de morceaux `{ str, style:{ color, fontSize } }`,
+ * comme le chat (`CustomTextStyling` dans l'API de Bloxd) : un `\n` dans `str`
+ * fait la ligne suivante.
  */
 export function rightInfo(playerId, parts) {
   if (!playerId) return false;
@@ -74,25 +82,83 @@ export function clearRightInfo(playerId) {
 }
 
 /**
- * Le vent, dans le panneau de droite : direction, vitesse, et rien d'autre.
- * C'est la SEULE annonce du vent (avec les particules) : plus une ligne dans
- * le chat à chaque changement, elle noyait les coups.
- *
- * @param {object} info l'état renvoyé par `wind.state()`
+ * Qui décrit la manche d'un joueur : posé par `session.js` (`session` importe
+ * déjà `hud`, l'inverse ferait un cycle). La fonction rend
+ * `{ name, hole, holes, strokes }` ou `null` hors partie.
  */
-export function showWind(playerId, info) {
-  const speed = Math.round((Number(info && info.speed) || 0) * 10) / 10;
-  const parts = [bold("Golf Rush\n", COLOURS.title)];
-  if (!info || info.enabled === false) {
-    parts.push(text("Wind off\n", COLOURS.warn));
-    parts.push(text("shots fly straight", COLOURS.info));
-  } else if (!(speed > 0)) {
-    parts.push(text("Wind calm", COLOURS.info));
-  } else {
-    parts.push(text("Wind ", COLOURS.info));
-    parts.push({ str: info.direction + " · " + speed + " b/s\n", style: { color: COLOURS.stroke } });
-    parts.push(text("higher shots drift more", COLOURS.info));
+let roundProvider = null;
+
+export function setRoundProvider(fn) {
+  roundProvider = typeof fn === "function" ? fn : null;
+}
+
+/** La ligne d'état : la manche en cours, ou l'indication grise hors partie. */
+function roundParts(playerId) {
+  let round = null;
+  if (roundProvider) {
+    try {
+      round = roundProvider(playerId);
+    } catch (_) {
+      round = null;
+    }
   }
+  if (!round) {
+    /* Hors partie : le panneau ne sert à rien, alors il dit quoi faire. */
+    return [text("Open the shop and start a course.", COLOURS.dim, { fontSize: BODY_SIZE })];
+  }
+  const strokes = Number(round.strokes) || 0;
+  const holes = Number(round.holes) || 0;
+  const hole = Math.min(Number(round.hole) || 1, holes || 1);
+  return [
+    text(round.name, COLOURS.title, { fontSize: BODY_SIZE }),
+    text(
+      "Hole " + hole + "/" + holes + " · " + strokes + (strokes === 1 ? " stroke" : " strokes"),
+      COLOURS.stroke,
+      { fontSize: BODY_SIZE },
+    ),
+  ];
+}
+
+/** Le vent : direction, vitesse, et quoi en faire. */
+function windParts(info) {
+  const speed = Math.round((Number(info && info.speed) || 0) * 10) / 10;
+  if (!info || info.enabled === false) {
+    return [
+      text("Wind off", COLOURS.warn, { fontSize: DETAIL_SIZE }),
+      text("shots fly straight", COLOURS.info, { fontSize: DETAIL_SIZE }),
+    ];
+  }
+  if (!(speed > 0)) {
+    return [text("Wind calm", COLOURS.info, { fontSize: DETAIL_SIZE })];
+  }
+  return [
+    text("Wind " + info.direction + " · " + speed + " b/s", COLOURS.info, { fontSize: DETAIL_SIZE }),
+    text("higher shots drift more", COLOURS.dim, { fontSize: DETAIL_SIZE }),
+  ];
+}
+
+/** Recopie un morceau en le faisant commencer par `prefix` (un `\n`). */
+function prefixed(part, prefix) {
+  const copy = { str: prefix + (part && part.str !== undefined ? part.str : "") };
+  if (part && part.style) copy.style = part.style;
+  return copy;
+}
+
+/**
+ * Le panneau de droite, en entier. Un seul endroit le compose, donc il ne peut
+ * pas se contredire : le titre (gros), l'état de la manche (ou l'indication
+ * grise), puis le vent.
+ *
+ * `info` est l'état renvoyé par `wind.state()`.
+ */
+export function showSidebar(playerId, info) {
+  if (!playerId) return false;
+  const parts = [bold(MESSAGES.prefix, COLOURS.title, { fontSize: TITLE_SIZE })];
+  const body = roundParts(playerId);
+  parts.push(prefixed(body[0], "\n\n"));
+  for (let i = 1; i < body.length; i++) parts.push(prefixed(body[i], "\n"));
+  const wind = windParts(info);
+  for (let i = 0; i < wind.length; i++) parts.push(prefixed(wind[i], i === 0 ? "\n\n" : "\n"));
   return rightInfo(playerId, parts);
 }
 

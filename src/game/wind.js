@@ -4,7 +4,8 @@
  * temps doivent subir le même temps, sinon le classement ne veut rien dire.
  *
  * Le vent tourne toutes les `WIND.changeMs` millisecondes, s'affiche dans le
- * panneau de droite de chaque joueur (`RightInfoText`, direction + vitesse) et
+ * panneau de droite de chaque joueur (`hud.showSidebar`, sous le titre et
+ * l'état de la manche : direction + vitesse) et
  * pousse la balle en vol — le calcul est dans `src/core/wind.js`, ce module ne
  * fait que l'horloge, l'affichage et les particules.
  *
@@ -54,7 +55,7 @@ function announce() {
     ids = [];
   }
   const info = state();
-  for (let i = 0; i < ids.length; i++) hud.showWind(ids[i], info);
+  for (let i = 0; i < ids.length; i++) hud.showSidebar(ids[i], info);
 }
 
 /** Le vent courant (toujours défini après le premier tick). */
