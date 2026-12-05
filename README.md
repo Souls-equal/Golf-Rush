@@ -274,18 +274,27 @@ est haute : au sol, aucune poussée ; à 16 blocs, la poussée maximale. Un wedg
 (arc très haut) est donc bien plus sensible qu'un putter qui roule.
 
 **Il s'affiche dans le panneau de droite** (`api.setClientOption(joueur,
-"RightInfoText", …)`), pas dans le chat :
+"RightInfoText", …)`), pas dans le chat. Ce panneau a **trois étages** :
 
 ```
-Golf Rush
-Wind west · 6.2 b/s
+Golf Rush                     ← le titre, plus gros que tout le reste (22 px, gras)
+Sunset Links                  ← la map en cours (ou, hors partie, l'indication grise)
+Hole 2/3 · 4 strokes
+
+Wind west · 6.2 b/s           ← le vent, en petit dessous
 higher shots drift more
 ```
+
+Hors manche, la deuxième ligne est une **indication en gris**
+(`MESSAGES.colours.dim`) : `Open the shop and start a course.` — le panneau ne
+reste jamais vide, et il dit toujours quoi faire. Elle disparaît pendant une
+partie, remplacée par la map, le trou et les coups, qui suivent chaque coup et
+chaque trou sans qu'on rouvre quoi que ce soit.
 
 Un vent qui tourne toutes les 45 s mettait une ligne au milieu de chaque partie :
 le panneau de droite se lit sans rien interrompre, et il reste affiché jusqu'au
 changement suivant (`/gr wind off` y écrit « Wind off »). Un joueur qui arrive
-reçoit le vent courant à son arrivée.
+reçoit le panneau complet (titre, indication, vent) à son arrivée.
 
 ```
 /gr wind              ← direction (boussole), vitesse, état

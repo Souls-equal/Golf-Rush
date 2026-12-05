@@ -14,7 +14,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { firstAirCell, randomBallSpawn } from "../src/game/course.js";
-import { BALL, COURSES, GEN } from "../src/config.js";
+import { BALL, COURSES, GEN, MESSAGES } from "../src/config.js";
 import { layoutForPlan, planForSeed, polylineLength, spotForSeed } from "../src/core/gen.js";
 import { createWorld, flatten } from "./support/harness.js";
 
@@ -406,6 +406,64 @@ test("the wind pushes the ball in the air, never on the ground", () => {
   const before = world.state.particles.length;
   world.tick(10);
   assert.equal(world.state.particles.length, before, "particles must stop when the wind is off");
+});
+
+test("the right panel has a big title, a grey hint, then the round", () => {
+  const world = createWorld();
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(2);
+
+  /* Le panneau de droite, morceau par morceau : c'est le seul endroit où les
+   * tailles de police se lisent. */
+  const panel = () => {
+    let value = null;
+    for (const [id, option, text] of world.state.clientOptions) {
+      if (id === "p1" && option === "RightInfoText") value = text;
+    }
+    const parts = Array.isArray(value) ? value : [value];
+    return parts.filter((part) => part && typeof part === "object");
+  };
+
+  /* Le TITRE domine : plus gros que tout le reste, en gras. */
+  const title = panel()[0];
+  assert.equal(title.str, "Golf Rush");
+  assert.equal(title.style.fontWeight, "bold");
+  const sizes = panel().map((part) => parseFloat(part.style.fontSize));
+  assert.ok(sizes[0] > 0, "the title has no size: " + title.style.fontSize);
+  assert.ok(
+    sizes.slice(1).every((size) => size < sizes[0]),
+    "the title must be bigger than the rest: " + sizes.join(","),
+  );
+
+  /* Hors manche, une indication en gris : quoi faire ensuite. */
+  const hint = panel().filter((part) => /Open the shop and start a course\./.test(part.str))[0];
+  assert.ok(hint, "no hint on the right panel: " + flatten(panel()));
+  assert.equal(hint.style.color, MESSAGES.colours.dim, "the hint must be grey");
+  assert.equal(parseFloat(hint.style.fontSize), sizes[1], "the hint must be body-sized, not title-sized");
+
+  /* En manche : la map, le trou, les coups — et plus d'indication. */
+  world.callbacks.playerCommand("p1", "/gr practice");
+  world.tick(5);
+  assert.match(flatten(panel()), /Hole 1\/1 · 0 strokes/);
+  assert.equal(/Open the shop and start a course/.test(flatten(panel())), false, "the hint stayed in a round");
+
+  /* Un coup : le score du panneau suit, sans qu'on rouvre quoi que ce soit. */
+  const ball = world.ballOf("p1");
+  const pos = world.api.getPosition(ball.id);
+  world.api.setPosition("p1", pos[0] + 1, 21, pos[2]);
+  world.setHeld("p1", "Iron Hammer");
+  world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+  world.state.clock += 900;
+  world.callbacks.onPlayerClickUp("p1");
+  assert.match(flatten(panel()), /Hole 1\/1 · 1 stroke\b/, "the panel did not follow the stroke: " + flatten(panel()));
+
+  /* Sortie de manche : l'indication grise revient. */
+  world.callbacks.playerCommand("p1", "/gr stop");
+  world.tick(2);
+  assert.match(flatten(panel()), /Open the shop and start a course\./);
+  assert.equal(/Hole 1\/1/.test(flatten(panel())), false, "the round stayed on the panel");
 });
 
 test("each club gives its own power and arc", () => {

@@ -228,7 +228,7 @@ src/game/charge.js       clic maintenu → puissance (garde : club + près de sa
 src/game/course.js       géométrie des blocs, positions sûres, spawn en cercle
 src/game/identity.js     une couleur par joueur (nametag + flèche)
 src/game/tutorial.js     mode entraînement, ne construit RIEN
-src/game/hud.js          chat, ligne du Shop, sons, barre, flèche, carte
+src/game/hud.js          chat, ligne du Shop, panneau de droite, sons, barre, flèche, carte
 src/game/store.js        base du lobby, records, classement
 src/game/commands.js     console du propriétaire (plus aucune commande joueur)
 src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
@@ -939,8 +939,19 @@ Trois surfaces, et chacune a son rôle :
 | --- | --- | --- |
 | **Shop** | `sendOverShopInfo(joueur, parties)` | **le retour d'un bouton** : ce que le clic vient de faire, et pourquoi il n'a pas pu |
 | **chat** | `sendMessage` / `broadcastMessage` | un événement, une fois : un coup, un trou, une pénalité, une map publiée |
-| **panneau de droite** | `setClientOption(joueur, "RightInfoText", parties)` | une valeur LENTE qu'on veut lire à tout moment : le vent |
+| **panneau de droite** | `setClientOption(joueur, "RightInfoText", parties)` | ce qu'on veut lire à tout moment : le titre, la manche en cours, le vent |
 | **milieu de l'écran** | `sendFlyingMiddleMessage`, `initiateMiddleScreenBar` | le coup en cours, le verdict d'un trou |
+
+**Le panneau de droite est composé en un seul endroit** (`hud.showSidebar`),
+sinon ses lignes se contrediraient : le **titre** (`MESSAGES.prefix`, 22 px,
+gras — plus gros que tout le reste du panneau), l'**état de la manche**
+(`hud.setRoundProvider` : `session.js` répond la map, le trou et les coups, la
+session important déjà `hud` et pas l'inverse), puis le **vent** (`wind.js`).
+Hors partie, la session répond `null` et le panneau affiche une indication en
+gris (`MESSAGES.colours.dim`) : `Open the shop and start a course.` — un panneau
+vide ne dit rien. Les tailles viennent de `utils/text` (`fontSize`, `fontWeight`,
+`opacity` sont acceptés par `CustomTextStyling`), jamais d'un style par défaut
+supposé.
 
 **Le retour d'un bouton ne va pas dans le chat.** `hud.overShop(joueur, parties)`
 passe par `api.sendOverShopInfo` : la ligne s'affiche **dans le Shop**, au même
@@ -1107,7 +1118,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   qui **efface** l'ancien chemin (ses colonnes redeviennent du rough avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/world.test.js` (24 cas) : charge **le bundle généré** dans un contexte
+- `tests/world.test.js` (25 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
   **n'écrit aucun bloc**, joue un trou complet (construction en

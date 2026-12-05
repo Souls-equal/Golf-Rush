@@ -633,6 +633,9 @@ export const MESSAGES = {
     bad: "#ff5555",
     stroke: "#88ddff",
     record: "#ff66cc",
+    /* Le gris des indications : plus sombre que `info`, pour qu'une phrase
+     * d'aide (le panneau de droite) ne se lise pas comme un score. */
+    dim: "#8b9199",
   },
   /* Le Shop de Bloxd a un fond vert lime : les teintes claires du chat s'y
    * perdent. Un retour de bouton passe donc par sa propre palette, sombre, et
