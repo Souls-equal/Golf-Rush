@@ -429,14 +429,14 @@ redémarrage de serveur, ou changer de serveur.
 
 ```
 création       zone générée → map « Procedural Zone N », BROUILLON, auteur = dbId
-               (le bouton Play fait pareil, en `kind: "generated"`, avec ses
-               trois trous ; une seule map générée par joueur, remplacée à
-               chaque clic, et jamais recopiée dans sa base personnelle)
+               (le bouton Quick Create fait pareil, en `kind: "generated"`,
+               avec ses trois trous ; chaque clic AJOUTE une map « Course N »
+               et `store.saveOwnMaps` l'emporte dans la base de son auteur)
 modification   chaque changement (trou ajouté, publiée, supprimée) écrit DEUX fois :
                  · la base du lobby   (golfrush.courses.v1)  → tout le monde, tout de suite
                  · la base du JOUEUR  (golfrush.maps.v1)    → sa sauvegarde personnelle
 arrivée        store.restoreOwnMaps(joueur) ramène ses maps dans le monde
-                 → elles sont de nouveau dans Play pour tout le monde
+                 → chacune a de nouveau sa case dans Play, pour tout le monde
 première partie rebuild.ensure(map) : le sol, l'herbe des trous, la forêt
                  → une seule fois par monde (`zones`)
 ```
@@ -449,7 +449,7 @@ id, nom, seed, taille, trous, drapeau publié — jamais un bloc.
 **Les deux bases écrivent en morceaux** (`store.readStored` / `writeStored`) :
 une valeur trop longue passée à `setLobbyDbValue` lève
 `InternalError: Argument too large`, une erreur **incatchable** qui coupe le
-tick. Or la liste des maps grossit sans fin (chaque `Play` ajoute la sienne).
+tick. Or la liste des maps grossit sans fin (chaque `Quick Create` ajoute la sienne).
 Donc jamais plus de 800 caractères par appel : au-delà, les morceaux vont dans
 `clé#1`, `clé#2`… et la clé d'origine ne porte qu'un en-tête `chunks:<n>` (une
 valeur courte reste son JSON, pour les bases déjà remplies). Le plafond est de
@@ -572,11 +572,11 @@ marqués, ils sortent de `layoutForPlan`, et leur chemin n'est pas la bande de
 trou, qui tourne de 120° du départ vers le green, 4 blocs de demi-largeur).
 C'est `course.kind === "generated"` qui le dit à `marks.holeOperations`.
 
-Chaque clic sur **Play** pose une map de **plus** : elle s'appelle `Course N`
-(le plus grand numéro déjà pris dans le lobby, plus un ; `actions.courseNumber`),
-elle reste dans le lobby et dans **Play → A player's map**, et `store.saveOwnMaps`
-l'emporte dans la base de son auteur (les maps `generated` n'en sont plus
-exclues). Aucun plafond.
+Chaque clic sur **Quick Create** pose une map de **plus** : elle s'appelle
+`Course N` (le plus grand numéro déjà pris dans le lobby, plus un ;
+`actions.courseNumber`), elle reste dans le lobby avec **sa case dans Play**, et
+`store.saveOwnMaps` l'emporte dans la base de son auteur (les maps `generated`
+n'en sont plus exclues). Aucun plafond.
 
 Le clic est coupé en deux : `actions.newGeneratedCourse` (le seed, le nom,
 l'emplacement — quelques millisecondes) puis `actions.layOutGenerated` (les trois
@@ -731,11 +731,15 @@ Aucune commande : le joueur clique des articles de shop. Un article sans `cost`
 est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité).
 
 ```
-Play       play.generated (« Play » · « Play in a generated map » : un seed,
-           une map de 256 × 256 générée au clic, et la manche démarre),
-           play.practice (une balle aux pieds, rien n'est construit),
-           play.map (liste de TOUTES les maps qui ont un trou),
-           race.join (ouvre la salle d'attente, avec la liste des maps),
+Play       play.generated (« Quick Create » · « Play in a generated map, may
+           take some time to generate. » · image Snowdash : un seed, une map
+           de 256 × 256 générée au clic, et la manche démarre),
+           play.practice (« Practice » · « Spawn a ball here, practice with
+           it » · image Grass Block : une balle aux pieds, rien n'est
+           construit), puis UNE CASE PAR MAP :
+           play.map.<courseId> (titre = le nom de la map, description = ses
+           trous et son par, menu déroulant « Play alone » / « Start a
+           competition », bouton « Play »),
            play.again, play.stop
 Race       race.item.push/pull/freeze/fog/tar/lift : les six items de
            sabotage, `hidden` hors course, `canBuy` faux à zéro exemplaire
@@ -753,7 +757,38 @@ utilitaires util.ball (« Bring my ball ») dans la catégorie PAR DÉFAUT de Bl
 
 Trois catégories, et pas une de plus : **Play**, **Create** (`You can build
 your own courses here.`) et **Race** (`Start together, sabotage each other,
-first to the last hole wins.`). Le **Clubhouse** et le **Tuning** ont été
+first to the last hole wins.`).
+
+**Play n'a pas de liste de maps** : chaque map a **sa case**, et c'est la case
+qui décide *comment* on la joue. Trois états la font changer, et rien d'autre
+(`shop.courseSpec`) :
+
+```
+priorité   play.generated 2000, play.practice 1900 (deux cases FIXES, même
+           titre, même description, même image, toujours en haut),
+           puis les maps : 1000 - index du lobby,
+           et une compétition ouverte : 1800 (sous les deux fixes, au-dessus
+           des autres)
+compétition ouverte   titre « <map> · competition », description « A
+           competition will be played here · N players · <hôte> gives the
+           start. », bouton « Start » (l'hôte) / « Leave » (invité) /
+           « Join » (les autres) ; le menu déroulant disparaît
+jouée seule par un AUTRE   `hidden: true` — la case n'existe pas pour lui
+           (et `actions.startCourse` refuse, `reason: "solo"` : une case
+           cachée reste cliquable par un chemin détourné)
+jouée seule par MOI   description « You are playing this map alone. »
+compétition en cours   `canBuy: false`, « A competition is running here »
+```
+
+Les cases sont **par joueur** (la même map est cachée pour l'un, visible pour
+l'autre) : `shop.putCases` garde la liste des clés écrites (`written`) pour
+cacher celles qui ont disparu, et `shop.rebuild()` réécrit les cases de **tous**
+les joueurs quand la liste des maps change. `session.addStartHook` /
+`addStopHook` / `race.setChangeHook` font la même chose quand une partie
+démarre ou s'arrête : la case d'une map jouée seule disparaît chez les autres
+au tick où la manche commence.
+
+Le **Clubhouse** et le **Tuning** ont été
 retirés du Shop ; leurs gestes restent au propriétaire par la console
 (`/gr status`, `/gr clubs`, `/gr wind`, `/gr set`…).
 
@@ -852,10 +887,14 @@ joueurs ne partaient jamais **ensemble**. `src/game/race.js` ajoute ce qui
 manquait :
 
 ```
-salle d'attente   Play → Race : gate { course, players[], endsAt }
-                  annoncée à tout le monde (une ligne), refermée au bout de
-                  RACE.countdownMs (15 s). Un joueur seul part quand même.
-départ groupé     startGate : session.start(... {raceId}) pour chacun, au même
+salle d'attente   la case d'une map, menu « Start a competition » :
+                  gate { courseId, course, hostId, players[] }. La case monte
+                  en haut du Shop de TOUT LE MONDE (« <map> · competition »,
+                  priorité 1800, sous les deux cases fixes), l'hôte y est
+                  téléporté, les autres la rejoignent (bouton « Join »).
+                  Aucun compte à rebours : la salle attend son hôte.
+départ groupé     startGateNow (l'hôte reclique la case, devenue « Start ») :
+                  startGate → session.start(... {raceId}) pour chacun, au même
                   tick, sur le même trou, puis items.giveKit(...)
 course            chaque coureur joue sa balle ; les items visent le coureur
                   juste devant (voir plus bas). Arrivée = fin du parcours.
@@ -981,18 +1020,29 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   redémarre (mêmes collines, même base, mémoire du monde vide) **retrouve son
   emplacement et ne re-génère pas son sol** ; un lobby oublie les maps attrapées
   les plus anciennes au-delà de `maxLobbyMaps`, et les oubliées sortent de Play.
-- `tests/race.test.js` (8 cas) : la salle d'attente (ouverture annoncée, deux
-  joueurs, départ groupé avec une balle et un kit chacun), les items (le coureur
+- `tests/race.test.js` (9 cas) : la compétition ouverte depuis la case d'une
+  map (annonce à tout le monde, hôte téléporté, case remontée sous les deux
+  boutons fixes avec « Start » pour l'hôte et « Join » pour les autres, un
+  invité qui entre, 2 players, et **rien qui parte tout seul** : `tick(200)`
+  sans « Go! »), le départ donné par l'hôte et la case qui redevient une map
+  ordinaire quand il s'en va, les items (le coureur
   juste devant est touché, la victime est prévenue, l'exemplaire est décompté),
   un item **non consommé** quand on est seul, les items **invisibles** hors
   course, les arrivées avec leur place puis la table qui ferme la course, l'Ice
   Cube qui remet la vitesse à zéro, le Fog Horn qui efface puis redessine la
   flèche, et la recharge automatique au bout de 30 s.
-- `tests/shop.test.js` (27 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (28 cas) : charge le bundle, vérifie que le Shop a ses
   **trois** catégories (Play, Create, Race), le seed en premier bouton, aucun
   bouton d'info ni « New map », **plus un seul bouton de trou** (le parcours est
-  généré) et **aucun prix**, que `Play` dit exactement « Play in a generated
-  map », que le clic de Play **ne taille pas le parcours** (le Shop ne doit
+  généré) et **aucun prix**, que les **deux cases fixes** disent exactement
+  « Quick Create » · « Play in a generated map, may take some time to
+  generate. » et « Practice » · « Spawn a ball here, practice with it », qu'il
+  n'existe **plus** d'article global `play.map` ni de case `race.join`, que
+  chaque map a **sa case** avec le menu « Play alone / Start a competition »
+  (et que deux maps du même nom sont numérotées dans leur case), et qu'une map
+  **jouée seule disparaît de la case des autres** (et que le clic détourné est
+  refusé : « Someone is playing that map alone. »). Puis que le clic de Quick
+  Create **ne taille pas le parcours** (le Shop ne doit
   jamais porter une centaine de millisecondes de calcul, c'est le
   « InternalError: interrupted » du double clic : la map est créée et nommée
   dans le clic, les trous arrivent au tick suivant), qu'il **emmène le joueur
@@ -1005,8 +1055,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   seed, et chacune part dans la sauvegarde de son auteur. Puis qu'une map générée porte bien ses **lacs de
   sable sous l'eau** et ses **bunkers au ras de l'herbe** (aucun vide, aucun
   sable isolé) autour du green, que la
-  pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans
-  la liste déroulante et se joue, que **tout joueur construit sa map** (même
+  pratique n'écrit aucun bloc, qu'une map construite en marchant **a sa case
+  dans Play** et se joue, que **tout joueur construit sa map** (même
   quand un autre est propriétaire du monde) et que celle d'un autre n'apparaît
   ni dans son chantier, ni supprimable par lui, que **Create n'a aucune liste de
   maps** (le chantier est la dernière : un Generate prend la main, un Delete

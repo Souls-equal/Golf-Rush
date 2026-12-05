@@ -265,6 +265,14 @@ export function startCourse(playerId, courseId, options) {
     ]);
     return { ok: false };
   }
+  /* Une map que quelqu'un joue SEUL est à lui : on n'y entre pas. C'est la
+   * contrepartie du bouton « Play alone » — la case disparaît du Shop des
+   * autres, et ce test-là ferme la porte si elle était déjà ouverte. */
+  const alone = session.soloPlayerOn(target.id);
+  if (alone && alone !== playerId) {
+    hud.shopError(playerId, [text("Someone is playing that map alone.", hud.COLOURS.bad)]);
+    return { ok: false, reason: "solo" };
+  }
 
   const result = session.start(playerId, target, Date.now(), { holeIndex: holeIndex, validation: validation });
   if (result.ok) {
@@ -1013,7 +1021,7 @@ function cleanName(token) {
 
 /**
  * Publie la map en cours d'édition sous un nom : c'est le geste qui la rend
- * jouable par TOUT LE MONDE (`Play → A player's map`). Tant qu'elle n'est pas
+ * jouable par TOUT LE MONDE (sa case apparaît dans Play). Tant qu'elle n'est pas
  * publiée, elle reste un brouillon : son auteur seul la voit dans Play, donc il
  * peut essayer son parcours avant de le montrer.
  *

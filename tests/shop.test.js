@@ -39,6 +39,7 @@ const VALID_IMAGES = [
   "Book",
   "Stick",
   "Snowball",
+  "Snowdash",
   "Block of Gold",
   "Finish Block",
 ];
@@ -96,10 +97,17 @@ test("the shop has three categories, one Play button and free buttons", () => {
   /* Plus UN SEUL trou écrit à la main : le bouton Play génère sa map. */
   const holes = Array.from(world.state.shop.values()).filter((entry) => entry.key.indexOf("play.hole.") === 0);
   assert.equal(holes.length, 0, "the hand-built holes are still in the shop");
+  /* Les deux boutons fixes, toujours les mêmes, toujours en haut. */
   const play = world.state.shop.get("golf.play/play.generated");
-  assert.ok(play, "no Play button");
-  assert.equal(play.customTitle, "Play");
-  assert.equal(play.description, "Play in a generated map");
+  assert.ok(play, "no Quick Create button");
+  assert.equal(play.customTitle, "Quick Create");
+  assert.equal(play.description, "Play in a generated map, may take some time to generate.");
+  assert.equal(play.image, "Snowdash");
+  const practice = world.state.shop.get("golf.play/play.practice");
+  assert.equal(practice.customTitle, "Practice");
+  assert.equal(practice.description, "Spawn a ball here, practice with it");
+  assert.equal(practice.image, "Grass Block");
+  assert.ok(play.sortPriority > practice.sortPriority, "Quick Create comes first");
 
   /* Aucun article n'a de prix : ce sont des boutons, rien n'est débité. */
   for (const entry of world.state.shop.values()) {
@@ -112,11 +120,13 @@ test("the shop has three categories, one Play button and free buttons", () => {
   assert.equal(Array.from(zone.userInput.dropdownOptions).join(","), "48,64,96,128,192,256");
 
   assert.equal(world.state.shop.get("golf.play/play.main"), undefined, "the hand-built course is still there");
-  assert.ok(world.state.shop.get("golf.play/play.practice"));
+  /* Plus de liste déroulante unique : une case PAR map, écrite pour chaque
+   * joueur (`play.map.<id>`), avec son menu « seul / compétition ». */
+  assert.equal(world.state.shop.get("golf.play/play.map"), undefined, "the old map dropdown is still there");
+  assert.equal(world.state.shop.get("golf.play/race.join"), undefined, "the old Race gate button is still there");
 
-  /* La course : le bouton qui ouvre la salle d'attente, et les six items de
-   * sabotage (cachés hors course). */
-  assert.equal(world.state.shop.get("golf.play/race.join").customTitle, "Race");
+  /* Les six items de sabotage (cachés hors compétition) restent seuls dans
+   * leur catégorie. */
   const sabotage = Array.from(world.state.shop.values()).filter((entry) => entry.categoryKey === "golf.race");
   assert.equal(sabotage.length, 6, "expected six sabotage items, got " + sabotage.length);
   for (const entry of sabotage) {
@@ -503,16 +513,59 @@ test("a map built by walking with the shop buttons shows up in Play", () => {
   world.buy("p1", "create.hole");
   assert.match(world.text(), /Hole 1 added\./);
 
-  /* La liste déroulante du bouton Play est à jour à l'ouverture du Shop. */
+  /* La case de la map est là à l'ouverture du Shop, avec son menu « seul ou
+   * compétition ». */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  const mapButton = world.shopItem("p1", "play.map");
-  assert.ok(mapButton.userInput, "no map dropdown");
-  assert.ok(Array.from(mapButton.userInput.dropdownOptions).join(",").indexOf("links") >= 0);
+  const mapCase = world.courseCase("p1", "links");
+  assert.ok(mapCase, "no case for the map");
+  assert.equal(Array.from(mapCase.userInput.dropdownOptions).join(","), "Play alone,Start a competition");
 
-  world.buy("p1", "play.map", "links");
+  world.playMap("p1", "links");
   world.tick(5);
   assert.match(world.text(), /Hole 1\/1/);
   assert.ok(world.ballOf("p1"));
+});
+
+test("une map jouée SEUL disparaît du Shop des autres — et personne n'y entre", () => {
+  const world = createWorld();
+  world.addFloor(-20, 40, -20, 40, 20, "Grass Block");
+  join(world, "p1", [2.5, 21, 2.5]);
+  join(world, "p2", [4.5, 21, 4.5]);
+
+  world.callbacks.playerCommand("p1", "/gr new links My course");
+  world.buy("p1", "create.tee");
+  world.api.setPosition("p1", 10.5, 21, 10.5);
+  world.buy("p1", "create.hole");
+  world.tick(10);
+
+  /* La case est là pour tout le monde, avec ses deux choix. */
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  assert.ok(world.courseCase("p2", "My course"), "p2 should see the map");
+  assert.equal(world.courseCase("p2", "My course").buyButtonText, "Play");
+
+  /* p1 la joue SEUL (le choix par défaut du menu déroulant). */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.playMap("p1", "My course");
+  world.tick(5);
+  assert.match(world.text(), /Hole 1\/1/, "the map did not start");
+
+  /* La case disparaît du Shop des autres : il y est seul, comme demandé. */
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  assert.equal(world.courseCase("p2", "My course"), null, "the case is still there for others");
+  /* Et le chemin détourné est fermé aussi (une case cachée, cliquée). */
+  world.buy("p2", "play.map.links");
+  world.tick(3);
+  assert.match(world.shopText(), /Someone is playing that map alone/, "another player walked into a solo map");
+  const balls = Array.from(world.state.mobs.values()).filter((mob) => mob.type === "NPC");
+  assert.equal(balls.length, 1, "p2 got a ball on someone else's solo map");
+
+  /* Le joueur seul, lui, voit sa case et son état. */
+  assert.match(world.courseCase("p1", "My course").description, /alone/);
+
+  /* Il sort de la manche : la case revient pour les autres. */
+  world.buy("p1", "play.stop");
+  world.tick(3);
+  assert.ok(world.courseCase("p2", "My course"), "the case did not come back");
 });
 
 test("every player builds their own map, and only their own", () => {
@@ -554,7 +607,7 @@ test("every player builds their own map, and only their own", () => {
 
   /* p2 la voit dans Play et peut la jouer… */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  const playable = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join("|");
+  const playable = world.courseCases("p2").map((entry) => entry.customTitle).join("|");
   assert.match(playable, /Guest Links/);
 
   /* …mais il n'a aucun chantier : ses boutons de construction n'ont pas de
@@ -815,7 +868,7 @@ test("a generated zone is hills of rough, written only into loaded chunks", () =
   /* Enfin le trou : la map devient jouable. */
   assert.match(world.text(), /Hole 1 added\./);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "play.map", "Procedural Zone 1");
+  world.playMap("p1", "Procedural Zone 1");
   world.tick(10);
   assert.match(world.text(), /Hole 1\/1/);
   assert.ok(world.ballOf("p1"), "the marked hole must spawn a ball");
@@ -1160,7 +1213,7 @@ test("Bring my ball sits in Bloxd's utilities category, only with a ball", () =>
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "play.map", "links");
+  world.playMap("p1", "links");
   world.tick(10);
   const ball = world.ballOf("p1");
   assert.ok(ball, "no ball on the hole");
@@ -1247,12 +1300,12 @@ test("a map with a hole is everyone's at once: Play, and the tee", () => {
 
   /* Tout de suite dans PLAY, pour TOUT LE MONDE — pas seulement pour son
    * auteur, et sans avoir rien publié. */
-  const mine = Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join(",");
+  const mine = world.courseCases("p1").map((entry) => entry.customTitle).join(",");
   assert.ok(mine.indexOf("links") >= 0, "the author must see their map in Play");
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  const theirs = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join(",");
+  const theirs = world.courseCases("p2").map((entry) => entry.customTitle).join(",");
   assert.ok(theirs.indexOf("links") >= 0, "everybody must see the new map in Play: " + theirs);
-  assert.notEqual(world.shopItem("p2", "play.map").canBuy, false, "the Play list must be clickable");
+  assert.notEqual(world.courseCase("p2", "links").canBuy, false, "the map's case must be clickable");
   /* …et elle démarre quand l'autre marche sur son départ. */
   world.callbacks.onBlockStandStart("p2", 2, 20, 2);
   world.tick(3);
@@ -1274,7 +1327,7 @@ test("a map with a hole is everyone's at once: Play, and the tee", () => {
 
   /* Le nom est celui de tout le monde, tout de suite. */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  const shared = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join(",");
+  const shared = world.courseCases("p2").map((entry) => entry.customTitle).join(",");
   assert.equal(shared, "Sunset Links");
 
   /* Nommée une deuxième fois : le bouton devient un renommage, avec le nom
@@ -1301,14 +1354,15 @@ test("une map s'appelle par le nom que le joueur a choisi, jamais par son identi
   world.buy("p1", "create.hole");
   world.tick(30);
 
-  /* La liste ne montre que le nom. */
+  /* Le bouton ne montre que le nom. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  const options = Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join("|");
+  const options = world.courseCases("p1").map((entry) => entry.customTitle).join("|");
   assert.equal(options, "My course");
-  assert.equal(world.shopItem("p1", "play.map").userInput.initialValue, "My course");
+  /* Le menu déroulant de la case, lui, choisit le mode : seul, ou compétition. */
+  assert.equal(world.courseCase("p1", "My course").userInput.initialValue, "Play alone");
 
   /* Et le nom suffit à lancer la map. */
-  world.buy("p1", "play.map", "My course");
+  world.playMap("p1", "My course");
   world.tick(10);
   assert.match(world.text(), /Hole 1\/1/);
   /* `Leave the round`, le bouton de tout le monde : p1 n'est pas le
@@ -1359,7 +1413,7 @@ test("two maps with the same name are told apart in the Play list", () => {
   build("two", "Twin Links");
 
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  const options = Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join("|");
+  const options = world.courseCases("p1").map((entry) => entry.customTitle).join("|");
   assert.match(options, /Twin Links\|Twin Links \(2\)/, "duplicate names are not told apart: " + options);
 });
 
@@ -1404,7 +1458,7 @@ test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   /* Une partie qui commence reste dans le chat, même Shop ouvert : c'est la
    * partie, pas un bouton. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "play.map", "My course");
+  world.playMap("p1", "My course");
   world.tick(10);
   assert.match(world.chat(), /Hole 1\/1/);
 });

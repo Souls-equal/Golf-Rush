@@ -144,14 +144,14 @@ export const DEFAULT_CLUB = "iron";
 /* ------------------------------------------------------------------ *
  * La course entre joueurs
  * ------------------------------------------------------------------ *
- * Un joueur lance une course, les autres la rejoignent : tout le monde part
- * en même temps, sur le même trou, et le premier au dernier trou gagne. La
- * salle d'attente se referme toute seule au bout de `countdownMs` — personne
- * n'attend indéfiniment, et un joueur seul part quand même (c'est un chrono).
+ * Un joueur ouvre une compétition sur une map (sa case, dans Play), les autres
+ * la rejoignent : tout le monde part en même temps, sur le même trou, et le
+ * premier au dernier trou gagne. **C'est l'hôte qui donne le départ** en
+ * recliquant la même case — pas de compte à rebours qui tombe tout seul ; s'il
+ * s'en va, la compétition est annulée. Un hôte seul part quand même (c'est
+ * alors un chrono).
  */
 export const RACE = {
-  /* Temps d'ouverture de la salle d'attente, en ms. */
-  countdownMs: 15000,
   /* Un item rendu à chaque coureur toutes les `refillMs`, jusqu'à `maxPerItem`. */
   refillMs: 30000,
   maxPerItem: 2,

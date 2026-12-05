@@ -213,6 +213,24 @@ export function playingPlayerIds() {
   return ids;
 }
 
+/**
+ * Le joueur qui joue cette map **seul**, ou null.
+ *
+ * Une map qu'un joueur joue seul n'est à personne d'autre : sa case disparaît
+ * du Shop des autres (`shop.js`) et personne d'autre ne peut la lancer
+ * (`actions.startCourse`, `race.open`). Une manche de compétition, elle, n'est
+ * pas « seul » : elle a son `race`, et les autres coureurs sont chez eux.
+ */
+export function soloPlayerOn(courseId) {
+  let found = null;
+  sessions.forEach(function (current) {
+    if (found || current.state !== "playing") return;
+    if (current.race || current.tutorial) return;
+    if (current.course && current.course.id === courseId) found = current.playerId;
+  });
+  return found;
+}
+
 export function activeCount() {
   let count = 0;
   sessions.forEach(function (session) {
@@ -965,7 +983,7 @@ function finish(session) {
   if (validated) {
     hud.info(session.playerId, chatText("Par set to " + sum.par + ".", hud.COLOURS.info));
   }
-  /* Le Shop s'est inscrit ici : `play.map` affiche le par des maps, et il vient
+  /* Le Shop s'est inscrit ici : la case d'une map affiche son par, et il vient
    * de changer. */
   if (finishHook) {
     try {

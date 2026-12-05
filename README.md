@@ -13,9 +13,9 @@ se reconnaissent à leur **nametag** (nom, trou, coups, bordure colorée) et à 
 
 **Toute la map est générée par le code.** Il n'y a pas un seul bloc écrit à la
 main, pas une seule coordonnée de terrain dans `src/config.js` : le bouton
-**Play** tire un seed et taille un terrain de **256 × 256** — des collines, des
-lacs de sable et d'eau, des bunkers autour des greens, et trois trous reliés par
-de longues routes qui serpentent. C'est ce qui rend le jeu exportable : le World
+**Quick Create** (l'écran Play) tire un seed et taille un terrain de
+**256 × 256** — des collines, des lacs de sable et d'eau, des bunkers autour des
+greens, et trois trous reliés par de longues routes qui serpentent. C'est ce qui rend le jeu exportable : le World
 Code fait tout, le monde peut être vide. Tout le texte vu en jeu est en anglais.
 
 ---
@@ -25,11 +25,11 @@ Code fait tout, le monde peut être vide. Tout le texte vu en jeu est en anglais
 1. Ouvre le **World Code** (`F8` par défaut) dans ton monde.
 2. Colle l'intégralité de [`world-code/worldCode.js`](world-code/worldCode.js).
 3. Sauvegarde, entre dans le monde et **ouvre le Shop** : tout se joue là.
-4. Pour jouer tout de suite : **`Play`**. Une map entière se génère à la
-   demande (compte une quinzaine de secondes pour un terrain de 256 × 256), puis
-   la manche démarre au départ du trou 1. Pour essayer un seul coup sans map :
-   `Play → Practice here` — une balle apparaît à côté de toi, sur le sol que tu
-   as sous les pieds, et rien n'est construit.
+4. Pour jouer tout de suite : ouvre **Play** et clique **Quick Create**. Une
+   map entière se génère à la demande (compte une quinzaine de secondes pour un
+   terrain de 256 × 256), puis la manche démarre au départ du trou 1. Pour
+   essayer un seul coup sans map : `Play → Practice` — une balle apparaît à côté
+   de toi, sur le sol que tu as sous les pieds, et rien n'est construit.
 
 > Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
 > à la main : `npm run build` l'écrase.
@@ -43,7 +43,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 
 | Catégorie | Boutons |
 | --- | --- |
-| **Play** | **Play** — *« Play in a generated map »* : **le** parcours du jeu. Un clic taille un terrain de 256 × 256 (collines, lacs, bunkers, trois trous et leurs routes), y téléporte le joueur tout de suite et lance la manche. Chaque clic **ajoute** une map nommée `Course 1`, `Course 2`… — elles s'accumulent dans le lobby, aucune ne remplace l'autre. Pas de trous écrits à la main, pas de map à exporter. Puis **Race** (ouvre la salle d'attente — voir [Courir à plusieurs](#courir-à-plusieurs)), **Practice here** (*« Spawn a ball at your feet »*), **A player's map** (liste déroulante des maps faites ici), **Play again**, **Leave the round** |
+| **Play** | Deux boutons fixes, puis **une case par map**. **Quick Create** (*« Play in a generated map, may take some time to generate. »*, image `Snowdash`) taille un terrain de 256 × 256 — collines, lacs, bunkers, trois trous et leurs routes — y téléporte le joueur et lance la manche ; chaque clic **ajoute** une map (`Course 1`, `Course 2`…), aucune ne remplace l'autre. **Practice** (*« Spawn a ball here, practice with it »*, image `Grass Block`) pose une balle aux pieds du joueur, sans rien construire. Dessous, chaque map a **sa case** : son nom, ses trous, son par, un menu déroulant *« Play alone / Start a competition »*, et le bouton de la case pour valider. Voir [L'écran Play](#lécran-play-une-case-par-map). Les boutons de partie — **Play again**, **Leave the round** — restent en bas |
 | **Utilities** *(catégorie par défaut de Bloxd, `classicGame:utilities`)* | **Bring my ball** — la balle revient aux pieds du joueur, pour un coup. **Refusé à moins de 2 blocs du trou** (`bringMinHoleDistance`) : sans ça, marcher jusqu'au drapeau et presser le bouton était un téléport gratuit vers le trou. L'article n'apparaît que si le joueur a vraiment une balle en jeu. La catégorie n'est pas configurée : elle garde son titre et son icône d'origine |
 | **Race** · « Start together, sabotage each other, first to the last hole wins. » | Les **six items de sabotage** — **Gust Fan**, **Gopher Grab**, **Ice Cube**, **Fog Horn**, **Tar Bomb**, **Cloud Lift** — avec, dans chaque description, ce qu'il en reste (« 2 left · … »). Ils n'apparaissent **que pendant une course** : hors course, ils n'existent pas. Voir [Courir à plusieurs](#courir-à-plusieurs) |
 | **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Name the map** (le nom se tape, puis `Name` : la map le porte et la manche de validation en tire le par ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
@@ -63,7 +63,8 @@ du joueur — celle qu'il vient de générer ou de créer — et un nouveau Gene
 remplace aussitôt. Rien à choisir, donc rien à deviner : **Mark the tee**,
 **Mark the hole**, **Name the map** et **Delete a map** agissent sur ce seul
 terrain. **Name the map** le nomme dans son texte.
-**Play**, lui, garde sa liste déroulante : il faut bien choisir la map qu'on joue.
+**Play**, lui, n'a pas de liste de maps : **chaque map a sa case**, et c'est le
+menu déroulant de la case qui dit *comment* on la joue (seul, ou en compétition).
 Aucun article n'utilise `autoSubmit` : dérouler une liste ne déclenche jamais
 l'action, on choisit **puis** on appuie sur le bouton de l'article
 (`buyButtonText` : *Generate*, *Mark*, *Add*, *Name*, *Rename*, *Delete*, *Set*). Un
@@ -78,8 +79,8 @@ supprime pour être refaite.
 **Une map porte un nom, pas un identifiant.** Les listes du Shop et le chat
 n'affichent que le nom (`My course`, puis celui que tu tapes en publiant) :
 `gen-1`, `links` et compagnie restent internes. Deux maps du même nom sont
-numérotées dans la liste (`Sunset Links (2)`) pour qu'on puisse les distinguer,
-et chaque libellé retrouve exactement sa map.
+numérotées dans leur case (`Sunset Links (2)`) pour qu'on puisse les distinguer :
+deux cases identiques, et le joueur ne saurait pas laquelle il clique.
 
 **Le retour d'un bouton s'affiche dans le Shop, pas dans le chat.** Un clic te
 répond là où tu l'as fait — `api.sendOverShopInfo`, la même ligne que le message
@@ -95,7 +96,10 @@ couleurs du chat, pour ne pas être perdue.
 
 Les boutons qui dépendent du joueur — partie en cours, map en cours d'édition,
 balle en jeu — sont réécrits **pour lui** à l'ouverture du Shop : le menu ne
-peut pas afficher un état périmé. « Leave the round » et « Play again »
+peut pas afficher un état périmé. Les **cases de Play** sont réécrites chez
+**tout le monde** quand l'état d'une map change (partie qui démarre ou s'arrête,
+compétition ouverte) : une map jouée seule disparaît du Shop des autres
+immédiatement, sans qu'ils aient à rouvrir le menu. « Leave the round » et « Play again »
 n'apparaissent qu'en partie ; les boutons de construction, eux, sont là pour
 **tout le monde** — chacun construit et publie ses maps.
 
@@ -112,6 +116,41 @@ propriétaire, par la console (aucune aide affichée, aucune commande joueur) :
 > Il reste une **console cachée** pour le propriétaire (réparation en jeu,
 > `/gr reload`, `/gr dump`, `/gr status`). Elle n'affiche aucune aide et ne
 > répond pas aux joueurs : tout le reste est dans le Shop.
+
+---
+
+## L'écran Play : une case par map
+
+Play n'est pas un menu déroulant de maps : c'est **deux boutons fixes**, puis
+**une case par map jouable**, dans l'ordre du lobby.
+
+| Case | Ce qu'elle fait |
+| --- | --- |
+| **Quick Create** — *« Play in a generated map, may take some time to generate. »* (`Snowdash`) | tire un seed, taille un terrain de 256 × 256, téléporte le joueur et lance la manche (voir [Le parcours généré](#le-parcours-généré-play)) |
+| **Practice** — *« Spawn a ball here, practice with it »* (`Grass Block`) | pose une balle aux pieds du joueur, sur le sol qu'il a sous lui : rien n'est construit, aucune manche ne s'ouvre |
+| **une map** — son nom, `1 hole · par 3`, un menu déroulant et son bouton | le menu dit **comment** on la joue : *Play alone* (le défaut) ou *Start a competition*. Le bouton de la case valide |
+
+Les deux premières cases ne bougent **jamais** : même titre, même description,
+même image, en haut du Shop. C'est ce qui fait de Play un écran plutôt qu'une
+liste — on sait toujours où cliquer pour jouer tout de suite, et elles restent
+au-dessus même quand une compétition remonte une case.
+
+**Jouer seul.** Le joueur est téléporté au départ de la map et sa manche
+commence. Pour **tout le monde**, la case de cette map **disparaît** tant qu'il
+y est : elle n'est plus affichée, et un clic détourné répond `Someone is playing
+that map alone.` — il y est donc bien seul. Elle revient dès qu'il en sort
+(bouton **Leave the round**, trou manqué, manche finie) : le Shop de chaque
+joueur est réécrit à ce moment-là.
+
+**Lancer une compétition.** La case **monte** : elle passe sous les deux boutons
+fixes et au-dessus de toutes les autres, elle devient `<map> · competition`, et
+elle dit à tout le monde qu'une compétition va s'y dérouler
+(`A competition will be played here · 2 players · Alice gives the start.`).
+L'hôte y est **téléporté tout de suite** (il voit le départ, il attend les
+autres) ; les autres **rejoignent** depuis la même case (bouton **Join**, puis
+**Leave** pour en sortir). Une compétition est **unique** : en ouvrir une seconde
+répond `A competition is being prepared on Sunset Links.` — c'est la case déjà
+remontée en haut du Shop qui sert à la rejoindre.
 
 ---
 
@@ -133,11 +172,15 @@ naturel — la balle est un `NPC`, c'est le seul type autorisé.
 
 ## Courir à plusieurs
 
-**Play → Race** ouvre une salle d'attente de 15 s : elle s'annonce dans le chat
-(« Alice opens a race · Sunset Links · join from the Shop »), chacun clique
-**Race** pour entrer, et au bout du compte à rebours **tout le monde part en même
-temps**, sur le même trou — 3, 2, 1 en plein écran, puis « Go! ». Un joueur seul
-part quand même : c'est alors un chrono.
+Une compétition se lance **depuis la case d'une map** : `Play` → la case de la
+map → menu déroulant **Start a competition** → le bouton de la case. Elle
+s'annonce dans le chat (« Alice opens a competition · Sunset Links · join it
+from the Shop »), et l'hôte est **téléporté au départ**. Les autres entrent par
+la **même case**, remontée en haut de leur Shop (bouton **Join**).
+**Rien ne part tout seul** : l'hôte donne le départ en recliquant cette case,
+devenue **Start**, et **tout le monde part en même temps** sur le même trou
+(« Go! »). Le bouton reste **Leave** pour les autres : on sort d'une compétition
+qui n'a pas commencé.
 
 C'est une course sur le parcours entier : **le premier au dernier trou gagne**.
 Chaque arrivée est annoncée avec sa place et son temps
@@ -267,9 +310,10 @@ ligne annonce seulement le score.
 
 ---
 
-## Le parcours généré (`Play`)
+## Le parcours généré (`Quick Create`)
 
-Un clic sur **Play**, et il n'y a rien à construire, rien à exporter. Le clic
+Un clic sur **Quick Create** (la première case de Play), et il n'y a rien à
+construire, rien à exporter. Le clic
 lui-même ne calcule **rien** — il ne taille pas le parcours : une map coûte une
 centaine de millisecondes de calcul (plan, trois tracés, tabliers, bunkers), et
 un rappel de Shop qui les passait sur place finissait en
@@ -368,7 +412,7 @@ depuis `src/core/gen.js` — elle n'est pas peinte à la main, comme le terrain.
 **Les maps générées s'ajoutent, elles ne se remplacent pas.** Chacune est nommée
 `Course 1`, `Course 2`… — le plus grand numéro déjà pris dans le lobby, plus un,
 donc 1 sur un serveur neuf — et reste dans le lobby comme une map bâtie à la
-main : elle apparaît dans **Play → A player's map**, se rejoue à volonté, et
+main : elle a **sa case dans Play**, se rejoue à volonté, et
 part avec son auteur dans sa sauvegarde personnelle (`store.saveOwnMaps`), donc
 elle revient avec lui sur un autre serveur. **Aucun maximum** : chaque clic pose
 une map de plus, et leurs blocs restent où ils sont, à 100 000 blocs des autres.
@@ -385,7 +429,7 @@ bases déjà remplies se relisent sans rien changer.
 
 ## Zones procédurales (`Play`, et `Create → Generate a zone`)
 
-**Play** est un cas particulier de la même machine : un seed, une taille de
+**Quick Create** est un cas particulier de la même machine : un seed, une taille de
 **256 × 256** (`GEN.playSize`), une génération, trois trous et leurs routes, et
 la manche démarre. `Create → Generate a zone` fait la même chose **sans trous** :
 une zone nue, que le joueur marque lui-même.
@@ -689,7 +733,7 @@ le bouton **Map seed** propose le premier seed libre, recalculé à chaque fois,
 sauf si le joueur tape le sien.
 
 **Une map se joue dès qu'elle a un trou — par tout le monde.** Il n'y a rien à
-« publier » : le premier trou posé, et la map est dans *Play → A player's map*
+« publier » : le premier trou posé, et la map a sa **case dans Play**
 pour tous les joueurs du monde, et marcher sur son départ lance la manche. Son
 auteur peut donc essayer son parcours, mais les autres aussi, tout de suite :
 c'est le meilleur test, et c'est ce qu'on veut d'une map qu'on vient de faire.
@@ -794,7 +838,7 @@ façon dont un mob réagit à une impulsion dépend du moteur. D'où la boucle d
 réglage en jeu :
 
 ```
-Play → Practice here                 ← une balle à côté de toi, rien n'est construit
+Play → Practice                      ← une balle à côté de toi, rien n'est construit
 /gr set maxSpeed 38                  ← frappe plus fort
 /gr set chargeMs 1000                ← charge plus lente
 /gr set baseLoft 0.35                ← arc plus haut
@@ -852,7 +896,7 @@ Le code est testé de bout en bout contre une `api` simulée, mais trois choses
 ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 
 1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par
-   `Play → Practice here`, puis `Create → Recompute the pars` ;
+   `Play → Practice`, puis `Create → Recompute the pars` ;
 2. **la friction du moteur** : si la balle s'arrête trop vite ou trop lentement,
    ajuste `restSpeed`/`restTicks` puis les matériaux — et, pour la distance que
    la balle fait après l'atterrissage, le **roulement de chaque club**
@@ -868,7 +912,7 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
    prêt au tick suivant. Si une zone générée arrive vide, c'est là qu'il faut
    regarder (`src/game/chunks.js`, réglage `retryTicks`) ;
 6. **le temps de génération d'une map de 256 × 256** (~200 000 blocs à
-   1 500 blocs/tick) : si le serveur saccade pendant le clic `Play`, baisse
+   1 500 blocs/tick) : si le serveur saccade pendant le clic `Quick Create`, baisse
    `GEN.budget.blocksPerTick` — le terrain sortira plus lentement, sans trou ;
 7. **les deux items natifs** de la course : `Splash Knockback Potion` et
    `Snowdash`, donnés par `api.giveItem` avec un `customDisplayName`. Si ton
