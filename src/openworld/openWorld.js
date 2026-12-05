@@ -57,11 +57,29 @@ import * as panel from "./panel.js";
  * de 32 blocs : on s'aligne dessus pour savoir ce qui est chargé. */
 const CHUNK = Math.max(8, Math.round(OPEN.chunk));
 
-/* Les chunks déjà construits, et ceux qui attendent leur tour. La clé est
- * « cx,cz » : deux nombres entiers, donc pas de bloc à relire. */
+/* Les chunks déjà construits. La clé est « cx,cz » : deux nombres entiers,
+ * donc pas de bloc à relire. */
 const built = new Map();
-const queue = [];
-const waiting = new Set();
+/* TOUS les chunks du monde, du spawn vers le bord : c'est la liste de travail.
+ * On la construit une fois (`worldCells`) et `cursor` avance dedans. */
+let order = null;
+let cursor = 0;
+/* Ceux qui restent à faire : clé → cellule. Retirer une cellule de `pending`,
+ * c'est la prendre ; il n'y a donc pas de doublon possible. */
+const pending = new Map();
+/* Ceux autour des joueurs : ils passent devant tous les autres. */
+let urgent = [];
+/* Ceux que le moteur n'a pas chargés après plusieurs essais : on les met de
+ * côté (et on y revient quand un joueur s'en approche), sinon un seul chunk
+ * pourrait bloquer toute la carte. */
+const retry = [];
+const skipped = new Map();
+/* Le nombre de ticks qu'on attend un chunk avant de passer au suivant : le
+ * moteur répond « Unloaded » le temps de le charger, ce qui prend un tick ou
+ * deux. Au-delà, on considère qu'il ne viendra pas. */
+const STALL_TICKS = 20;
+/* Et le nombre d'essais avant de le laisser de côté. */
+const MAX_TRIES = 3;
 let job = null;
 let lastError = "";
 /* Ce que fait la génération à l'instant : « spawn », « ground », « trees »,
@@ -182,13 +200,54 @@ function keyOf(cx, cz) {
 }
 
 /**
- * Demande tout ce qui manque autour des joueurs : un carré de
- * `2 × radiusChunks + 1` chunks de côté, centré sur le chunk de chacun. Les
- * plus proches passent devant.
+ * TOUS les chunks du monde, du plus proche du spawn au plus loin. C'est la
+ * liste de travail de la génération : elle ne dépend d'aucun joueur, donc la
+ * carte se construit **sans que personne n'ait à marcher**.
+ *
+ * Un chunk du bord dépasse le carré de 1 000 : il est gardé (on y écrit ses
+ * colonnes du monde et rien d'autre, voir `advance`), parce que le moteur ne
+ * sait charger que des chunks entiers.
  */
-function enqueueAround(players) {
-  let added = false;
+function worldCells() {
+  if (order) return order;
+  const half = worldHalf();
+  const first = Math.floor(-half / CHUNK);
+  const last = Math.ceil(half / CHUNK) - 1;
+  const cells = [];
+  for (let cx = first; cx <= last; cx++) {
+    for (let cz = first; cz <= last; cz++) {
+      const minX = cx * CHUNK;
+      const minZ = cz * CHUNK;
+      if (minX >= half || minZ >= half) continue;
+      if (minX + CHUNK <= -half || minZ + CHUNK <= -half) continue;
+      const distance = Math.hypot(
+        minX + CHUNK / 2 - OPEN.spawn[0],
+        minZ + CHUNK / 2 - OPEN.spawn[2],
+      );
+      cells.push({ key: keyOf(cx, cz), cx, cz, distance: distance, tries: 0 });
+    }
+  }
+  cells.sort((a, b) => a.distance - b.distance);
+  order = cells;
+  for (let i = 0; i < cells.length; i++) pending.set(cells[i].key, cells[i]);
+  cursor = 0;
+  return order;
+}
+
+/** Le nombre de chunks du monde : le total du panneau de droite. */
+function worldCellCount() {
+  return worldCells().length;
+}
+
+/**
+ * Les chunks autour des joueurs passent devant (ils marchent dedans tout de
+ * suite) : un carré de `2 × radiusChunks + 1` chunks, du plus proche au plus
+ * loin. Un chunk laissé de côté parce que le moteur ne l'avait pas chargé
+ * revient dans la file dès qu'un joueur s'en approche.
+ */
+function markUrgent(players) {
   const radius = Math.max(1, Math.round(OPEN.radiusChunks));
+  const cells = [];
   for (let p = 0; p < players.length; p++) {
     const pos = positionOf(players[p]);
     if (!pos) continue;
@@ -199,28 +258,66 @@ function enqueueAround(players) {
         const cx = centreX + dx;
         const cz = centreZ + dz;
         /* Le monde est borné : au-delà de la montagne du bord, il n'y a rien à
-         * construire, et rien à demander au moteur. */
+         * construire. */
         if (cx * CHUNK >= worldHalf() || (cx + 1) * CHUNK <= -worldHalf()) continue;
         if (cz * CHUNK >= worldHalf() || (cz + 1) * CHUNK <= -worldHalf()) continue;
         const key = keyOf(cx, cz);
-        if (built.has(key) || waiting.has(key)) continue;
-        waiting.add(key);
-        queue.push({ key, cx, cz, distance: dx * dx + dz * dz });
-        added = true;
+        if (built.has(key)) continue;
+        const put = skipped.get(key);
+        if (put) {
+          /* Le moteur n'avait pas voulu de ce chunk : on réessaie, un joueur
+           * est maintenant à côté. */
+          skipped.delete(key);
+          put.tries = 0;
+          pending.set(key, put);
+        }
+        cells.push({ key: key, distance: dx * dx + dz * dz });
       }
     }
   }
-  if (added) queue.sort((a, b) => a.distance - b.distance);
+  cells.sort((a, b) => a.distance - b.distance);
+  urgent = cells.map((cell) => cell.key);
 }
 
+/** La prochaine cellule à construire : les joueurs d'abord, puis le monde. */
 function takeNext() {
-  while (queue.length) {
-    const cell = queue.shift();
-    waiting.delete(cell.key);
-    if (built.has(cell.key)) continue;
+  for (let i = 0; i < urgent.length; i++) {
+    const cell = pending.get(urgent[i]);
+    if (!cell) continue;
+    pending.delete(urgent[i]);
     return cell;
   }
+  worldCells();
+  while (cursor < order.length) {
+    const cell = order[cursor++];
+    if (pending.delete(cell.key)) return cell;
+  }
+  while (retry.length) {
+    const cell = retry.shift();
+    if (cell && pending.delete(cell.key)) return cell;
+  }
   return null;
+}
+
+/**
+ * Ce chunk ne vient pas : on le met de côté pour ne pas bloquer la carte, et
+ * on y revient plus tard (deuxième passage), puis on l'abandonne jusqu'à ce
+ * qu'un joueur s'en approche.
+ */
+function deferJob(current) {
+  const cell = {
+    key: current.key,
+    cx: Math.floor(current.minX / CHUNK),
+    cz: Math.floor(current.minZ / CHUNK),
+    distance: 0,
+    tries: (current.tries || 0) + 1,
+  };
+  job = null;
+  if (cell.tries >= MAX_TRIES) {
+    skipped.set(cell.key, cell);
+    return;
+  }
+  retry.push(cell);
 }
 
 /** Un chunk de plus à construire : ses colonnes d'abord, ses arbres ensuite. */
@@ -237,6 +334,9 @@ function createJob(cell) {
     i: 0,
     trees: null,
     t: 0,
+    tries: cell.tries || 0,
+    /* Les ticks passés à attendre ce chunk du moteur, sans rien écrire. */
+    stalled: 0,
     /* Le chargeur de chunks : demande le chunk, attend qu'il soit là, et
      * répond `true` seulement quand on peut écrire dedans. */
     loader: createLoader(),
@@ -443,11 +543,19 @@ function buildStep() {
     }
     const step = advance(job, budget);
     budget -= step.blocks;
+    if (step.blocks > 0) job.stalled = 0;
     /* Un chunk pas encore chargé : on ne fait rien de ce tick, et le panneau
-     * le dit (« Waiting for a chunk »). */
+     * le dit (« Waiting for a chunk »). Au bout de `STALL_TICKS`, on le met de
+     * côté et on continue : un chunk que le moteur ne donne pas ne doit pas
+     * arrêter la carte entière. */
     if (step.waiting) {
-      phase = "waiting";
-      return;
+      job.stalled = (job.stalled || 0) + 1;
+      if (job.stalled <= STALL_TICKS) {
+        phase = "waiting";
+        return;
+      }
+      deferJob(job);
+      continue;
     }
     if (step.finished) {
       finishBuilt(job);
@@ -567,8 +675,13 @@ function panelState(playerId, pos) {
 
   return {
     phase: phase,
-    done: area.done,
-    wanted: area.wanted,
+    /* La barre du panneau, c'est la CARTE ENTIÈRE : elle se construit toute
+     * seule, sans que personne n'ait à marcher, donc c'est elle qui a un
+     * total. `around` dit ce qui est prêt là où le joueur se tient. */
+    done: built.size,
+    wanted: worldCellCount(),
+    around: area.done,
+    aroundWanted: area.wanted,
     world: world,
     here: here ? { diameter: here.diameter, green: here.green } : null,
     nearest: near ? { diameter: near.course.diameter, distance: near.distance } : null,
@@ -577,7 +690,9 @@ function panelState(playerId, pos) {
     perSecond: counters.perSecond,
     sessionChunks: counters.sessionChunks,
     sessionBlocks: counters.sessionBlocks,
-    queue: queue.length,
+    /* Ce qui reste à construire dans le monde : la file, plus ceux qu'on
+     * réessaiera, plus ceux qu'on a laissés de côté. */
+    queue: pending.size + retry.length + skipped.size,
     memory: built.size,
     keep: OPEN.keepChunks,
     position: pos,
@@ -693,8 +808,16 @@ tick = () => {
     if (players.length && !spawnIsSolid()) {
       if (ensureSpawnPad()) phase = "spawn";
     }
-    /* 2. Ce qui manque autour des joueurs. */
-    enqueueAround(players);
+    /* 2. Les chunks autour des joueurs passent devant — mais la carte se
+     *    construit toute seule, que quelqu'un bouge ou non. Sans personne dans
+     *    le monde, on s'arrête là : il n'y a personne à qui montrer la carte,
+     *    et le moteur ne charge pas de chunk sans joueur. */
+    if (!players.length) {
+      if (!built.size) phase = "idle";
+      return;
+    }
+    worldCells();
+    markUrgent(players);
     /* 3. Le budget du tick. */
     buildStep();
     /* 4. Personne sous le monde, personne qui tombe à l'arrivée, personne

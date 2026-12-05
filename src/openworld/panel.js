@@ -106,7 +106,8 @@ export function bar(done, total, cells) {
  *
  *   {
  *     phase,                        // « spawn » | « ground » | « trees » | …
- *     done, wanted,                 // chunks construits / à construire autour du joueur
+ *     done, wanted,                 // chunks construits / total de la CARTE
+ *     around, aroundWanted,         // chunks construits / à construire autour du joueur
  *     chunkPercent,                 // avancement du chunk en cours (0 → 100)
  *     perTick, perSecond,           // blocs écrits : ce tick, et par seconde
  *     sessionChunks, sessionBlocks, // depuis le démarrage du monde
@@ -149,8 +150,8 @@ export function render(state) {
   const chunk = Math.max(0, Math.min(100, Math.round(s.chunkPercent || 0)));
   push(phase + " · chunk " + (s.phase === "idle" ? "-" : chunk + "%"), C_BODY, BODY_SIZE);
 
-  /* 3. Ce qui est construit autour de lui. */
-  push(done + " / " + wanted + " chunks around you", C_DIM, DETAIL_SIZE);
+  /* 3. La carte, et ce qui est déjà là autour de lui. */
+  push(group(done) + " / " + group(wanted) + " chunks · " + compact(s.around || 0) + " around you", C_DIM, DETAIL_SIZE);
 
   /* 4. Le débit : ce qui laisse croire que le monde avance. */
   push(compact(s.perTick) + " blocks/tick · " + compact(s.perSecond) + "/s", C_DIM, DETAIL_SIZE);
@@ -163,7 +164,7 @@ export function render(state) {
     const left = etaSeconds(remaining, s);
     push("Queue " + compact(s.queue) + (left ? " · ~" + left + "s to fill" : ""), C_DIM, DETAIL_SIZE);
   } else {
-    push("View complete · queue " + compact(s.queue), C_DIM, DETAIL_SIZE);
+    push("World complete · queue " + compact(s.queue), C_DIM, DETAIL_SIZE);
   }
 
   /* 6. Le total de la session, puis la mémoire. */

@@ -1139,10 +1139,30 @@ sûre : le bloc sous [20, 10, 20] est en y = 9, et dans un rayon de 18 blocs il
 n'y a **ni pente, ni eau, ni arbre**. Le raccord se fait en smoothstep, donc
 jamais plus de deux blocs entre deux colonnes voisines.
 
-**Le terrain sort par chunks, autour des joueurs** : chaque tick, les chunks
-dans un carré de `2 × radiusChunks + 1` autour de chaque joueur sont mis dans
-une file (les plus proches devant), et un chunk à la fois est écrit, colonnes
-d'abord puis arbres, sous un budget de `blocksPerTick` (1 200).
+**Le terrain sort par chunks, sans que personne n'ait à marcher** : les
+**1 024 chunks de la carte** (un carré de 1 000 × 1 000 à chunks de 32) sont mis
+en file une fois, du spawn vers le bord (`worldCells`), et un chunk à la fois
+est écrit, colonnes d'abord puis arbres, sous un budget de `blocksPerTick`
+(1 200). Les chunks **autour des joueurs** (`markUrgent`, `2 × radiusChunks + 1`
+par joueur) passent devant : on n'attend jamais la carte entière pour jouer.
+
+Chaque chunk est **demandé au moteur par une lecture** (`api.getBlock(x, y, z)`
+sur la colonne qu'on s'apprête à écrire) : le moteur le charge, et au tick
+suivant il est lisible — donc écrivable. C'est la même règle que
+`src/game/chunks.js`, et c'est ce qui permet de bâtir une zone loin de tout
+joueur.
+
+Un chunk que le moteur ne donne pas (il répond « Unloaded » pendant plus de
+`STALL_TICKS` = 20 ticks) **ne bloque pas la carte** : il est mis de côté,
+réessayé deux fois en fin de file (`deferJob`), puis abandonné jusqu'à ce qu'un
+joueur s'en approche. Et **sans aucun joueur dans le monde, la boucle ne
+travaille pas** : le moteur ne charge pas de chunk sans personne.
+
+**La carte est la même, quel que soit l'ordre.** Chaque chunk est écrit une
+seule fois, à partir de fonctions pures de `(x, z)` et du seed : l'ordre de
+construction (spawn d'abord, joueurs d'abord, ou n'importe quel autre) ne change
+pas un bloc. Un test compare deux mondes construits dans deux ordres
+différents, colonne par colonne.
 
 ```
 un chunk de 32 × 32   ≈ 1 024 colonnes × 4 blocs (setBlockRect pour le sol)
@@ -1179,9 +1199,9 @@ lignes, réécrites cinq fois par seconde (`OPEN.panelEveryTicks` = 4) et
 client.
 
 ```
-[#####-----] 48%                done / wanted, sur le carré de radiusChunks
+[#####-----] 48%                built.size / le nombre de chunks de la carte
 Ground · chunk 55%              phase (spawn, ground, trees, waiting, idle)
-24 / 49 chunks around you       les chunks de la vue
+491 / 1,024 chunks · 49 around you   la carte, et la vue du joueur
 1.2k blocks/tick · 24k/s        counters.perTick / perSecond
 Queue 25 · ~6s to fill          queue.length, et l'estimation
 Session 24 chunks · 135k blocks counters.sessionChunks / sessionBlocks
@@ -1334,7 +1354,11 @@ creuse sous lui disparaît dans le vide.
   qui **efface** l'ancien chemin (ses colonnes redeviennent du rough avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/openWorld.test.js` (15 cas) : le monde ouvert, à part. Le monde borné
+- `tests/openWorld.test.js` (17 cas) : le monde ouvert, à part. La carte qui se
+  construit **sans que le joueur bouge** (le sol est écrit à 200 blocs alors que
+  le joueur n'a pas fait un pas, et le panneau compte la carte entière), la
+  **même carte quel que soit l'ordre** de construction (deux mondes, deux
+  ordres, les mêmes blocs au bloc près), le monde borné
   et ses parcours (1 000 × 1 000, entre 80 et 120 parcours, aucun chevauchement,
   aucun sur le spawn, tout dans le carré, placement identique d'un appel à
   l'autre), la règle de taille (60 blocs plus loin = plus grand, les quatre

@@ -156,6 +156,31 @@ test("the bundle puts the player at [20, 10, 20] on solid ground", () => {
   assert.ok(pos[1] > OPEN.groundY, "the player fell through the spawn: " + pos.join(","));
 });
 
+test("the map builds itself: nobody has to walk", () => {
+  const world = createOpenWorld();
+  world.simulateChunks();
+  world.addPlayer("p1", "Alice", [20, 10, 20]);
+  world.callbacks.onPlayerJoin("p1");
+  const start = Array.from(world.api.getPosition("p1"));
+
+  /* Le joueur ne bouge pas d'un bloc : c'est la génération qui travaille. */
+  world.tick(700);
+  assert.deepEqual(Array.from(world.api.getPosition("p1")), start, "the player moved during the test");
+
+  /* Bien au-delà de sa vue (224 × 224 blocs), le sol est déjà écrit. */
+  assert.ok(world.state.blocks.size > 300000, "the world hardly built anything: " + world.state.blocks.size);
+  const count = /(\d+) \/ 1,024 chunks/.exec(panelText(world, "p1"));
+  assert.ok(count && Number(count[1]) >= 100, "the panel does not count the map: " + panelText(world, "p1"));
+
+  /* Le chunk de (200, 0) n'a jamais été demandé : on le demande, et il est
+   * déjà plein — construit sans que personne n'aille voir. */
+  topAt(world, 200, 0);
+  world.tick(1);
+  const ground = topAt(world, 200, 0);
+  assert.ok(ground !== "Air" && ground !== "Unloaded", "no ground 200 blocks away: " + ground);
+  assert.equal(world.state.lostWrites, 0, "writes were lost: " + world.state.lostWrites);
+});
+
 test("the world is built around the players, and never in an unloaded chunk", () => {
   const world = createOpenWorld();
   world.simulateChunks();
@@ -450,8 +475,9 @@ test("the panel: numbers, bar and speed read right", () => {
   /* Le rendu complet, avec tout ce qu'il faut comme information. */
   const panel = text({
     phase: "ground",
-    done: 24,
-    wanted: 49,
+    done: 240,
+    wanted: 1024,
+    around: 31,
     chunkPercent: 55,
     perTick: 1200,
     perSecond: 24000,
@@ -469,9 +495,10 @@ test("the panel: numbers, bar and speed read right", () => {
     error: "",
   });
   assert.match(panel, /Open World/);
-  assert.match(panel, /\[#####-----\] 48%/);
+  assert.match(panel, /\[##--------\] 23%/);
   assert.match(panel, /Ground · chunk 55%/);
-  assert.match(panel, /24 \/ 49 chunks around you/);
+  /* La barre compte la CARTE ENTIÈRE, et la ligne dit ce qui est déjà là. */
+  assert.match(panel, /240 \/ 1,024 chunks · 31 around you/);
   assert.match(panel, /1\.2k blocks\/tick · 24k\/s/);
   assert.match(panel, /Queue 25 · ~\d+s to fill/);
   assert.match(panel, /Session 24 chunks · 135k blocks/);
@@ -484,11 +511,11 @@ test("the panel: numbers, bar and speed read right", () => {
   const onCourse = text({ phase: "idle", done: 49, wanted: 49, queue: 0, memory: 49, position: [360, 10, 360], biome: "on a green", world: { size: 1000, courses: 96 }, here: { diameter: 144, green: 30 } });
   assert.match(onCourse, /360, 10, 360 · on a green, 144 wide/);
 
-  /* À l'arrêt : la vue est complète, et la phase le dit. */
-  const idle = text({ phase: "idle", done: 49, wanted: 49, queue: 0, memory: 49, keep: 4096, position: [20, 10, 20], ground: 9, biome: "plain" });
+  /* À l'arrêt : la carte est complète, et la phase le dit. */
+  const idle = text({ phase: "idle", done: 1024, wanted: 1024, around: 49, queue: 0, memory: 1024, keep: 4096, position: [20, 10, 20], biome: "plain" });
   assert.match(idle, /\[##########\] 100%/);
   assert.match(idle, /Idle · chunk -/);
-  assert.match(idle, /View complete · queue 0/);
+  assert.match(idle, /World complete · queue 0/);
 
   /* Une erreur prend la dernière ligne, et rien d'autre ne la remplace. */
   const broken = render({ phase: "idle", done: 1, wanted: 49, position: [0, 0, 0], error: "Interrupted" });
@@ -505,7 +532,7 @@ test("the panel says where the construction is, and keeps moving", () => {
   const first = panelText(world, "p1");
   assert.ok(first, "no panel when the player arrives");
   assert.match(first, /Open World/);
-  assert.match(first, /chunks around you/);
+  assert.match(first, /\d+ \/ 1,024 chunks/);
   assert.match(first, /20, 10, 20 · /);
   assert.equal(panelPercent(first), 0, "the view is complete before anything is built: " + first);
 
@@ -522,22 +549,57 @@ test("the panel says where the construction is, and keeps moving", () => {
   assert.ok(middle > 0 && middle < 100, "the panel does not progress: " + panelText(world, "p1"));
   assert.match(panelText(world, "p1"), /Ground|Trees|Waiting for a chunk/);
 
-  world.tick(400);
-  const finished = panelText(world, "p1");
-  assert.match(finished, /\[##########\] 100%/);
-  assert.match(finished, /49 \/ 49 chunks around you/);
-  assert.match(finished, /View complete/);
+  /* Les 49 chunks de sa vue sont là bien avant la carte entière : le joueur
+   * n'attend jamais la fin du monde pour jouer. */
+  world.tick(200);
+  const around = panelText(world, "p1");
+  assert.match(around, /49 around you/, "the chunks around the player are not all built: " + around);
+  assert.ok(panelPercent(around) < 100, "the whole map is already built: " + around);
 
-  /* Le panneau suit le joueur : il annonce le biome et le sol SOUS lui. */
+  /* Le panneau suit le joueur : il annonce sa position et le biome SOUS lui. */
   world.api.setPosition("p1", 20 + 200, 40, 20);
   world.tick(12);
   const moved = panelText(world, "p1");
   assert.match(moved, /220, 40, 20 · /);
-  assert.notEqual(panelPercent(moved), 100, "the new place is already built: " + moved);
 
   /* Et il disparaît quand le joueur s'en va. */
   world.callbacks.onPlayerLeave("p1");
   assert.equal(panelText(world, "p1"), "");
+});
+
+test("the map is exactly the same, whatever order it is built in", () => {
+  /* Deux mondes, deux façons de les construire : l'un reste au spawn, l'autre
+   * va d'abord se balader au loin. Les chunks ne sortent donc pas dans le même
+   * ordre — et pourtant, au même endroit, ce doit être exactement les mêmes
+   * blocs. */
+  const still = createOpenWorld();
+  const roaming = createOpenWorld();
+  for (const world of [still, roaming]) {
+    world.simulateChunks();
+    world.addPlayer("p1", "Alice", [20, 10, 20]);
+    world.callbacks.onPlayerJoin("p1");
+  }
+  still.tick(600);
+
+  roaming.api.setPosition("p1", 20 + 300, 40, 20 + 300);
+  roaming.tick(200);
+  roaming.api.setPosition("p1", 20, 10, 20);
+  roaming.tick(400);
+
+  /* Autour du spawn, tout est construit dans les deux : on compare. */
+  let compared = 0;
+  for (let x = -100; x <= 140; x += 5) {
+    for (let z = -100; z <= 140; z += 5) {
+      for (const y of [OPEN.groundY, OPEN.groundY - 2]) {
+        const a = still.api.getBlock(x, y, z);
+        const b = roaming.api.getBlock(x, y, z);
+        assert.notEqual(a, "Unloaded", "a column was never built: " + [x, y, z]);
+        assert.equal(a, b, "the two worlds differ at " + [x, y, z] + ": " + a + " / " + b);
+        compared++;
+      }
+    }
+  }
+  assert.ok(compared > 4000, "nothing was compared: " + compared);
 });
 
 test("the same seed builds the same world, twice", () => {
