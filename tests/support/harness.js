@@ -14,6 +14,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const BUNDLE = path.join(ROOT, "world-code", "worldCode.js");
+/* Le monde ouvert est un World Code À PART (`src/openworld/`) : même banc
+ * d'essai, autre bundle. */
+export const OPEN_BUNDLE = path.join(ROOT, "world-code", "openWorld.js");
 
 export function flatten(parts) {
   if (parts === null || parts === undefined) return "";
@@ -24,7 +27,10 @@ export function flatten(parts) {
 }
 
 /** Un monde Bloxd minimal mais suffisant pour jouer un trou. */
-export function createWorld() {
+export function createWorld(options) {
+  /* `bundle` : un autre World Code à charger (le monde ouvert). Par défaut,
+   * le jeu de golf. */
+  const bundle = (options && options.bundle) || BUNDLE;
   const state = {
     clock: 1_000_000,
     blocks: new Map(),
@@ -364,7 +370,7 @@ export function createWorld() {
     Date: { now: () => state.clock },
   };
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(BUNDLE, "utf8"), sandbox, { filename: "worldCode.js" });
+  vm.runInContext(fs.readFileSync(bundle, "utf8"), sandbox, { filename: path.basename(bundle) });
 
   return {
     api,
@@ -497,3 +503,7 @@ export function createWorld() {
   };
 }
 
+/** Le monde ouvert (`world-code/openWorld.js`) dans le même banc d'essai. */
+export function createOpenWorld() {
+  return createWorld({ bundle: OPEN_BUNDLE });
+}

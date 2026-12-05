@@ -1,18 +1,23 @@
 #!/usr/bin/env node
 // tools/build-world-code.mjs
 //
-// Le World Code de Bloxd est UN seul script, collé dans F8, limité à 512 000
+// Un World Code de Bloxd est UN seul script, collé dans F8, limité à 512 000
 // caractères. Les sources de `src/` sont faites pour être lues (commentaires,
-// indentation, noms explicites) ; ce script les assemble en un fichier compact
-// dans `world-code/worldCode.js`, versionné pour être copié depuis GitHub.
+// indentation, noms explicites) ; ce script les assemble en fichiers compacts
+// dans `world-code/`, versionnés pour être copiés depuis GitHub.
+//
+// Deux mondes, deux fichiers — ils ne se mélangent jamais :
+//
+//   src/worldCode.js            → world-code/worldCode.js   le jeu de golf
+//   src/openworld/openWorld.js  → world-code/openWorld.js   le monde ouvert
 //
 // Usage :
-//   npm run build    écrit world-code/worldCode.js
-//   npm run check    vérifie qu'il est à jour, sans écrire (utilisé par la CI)
+//   npm run build    écrit les deux
+//   npm run check    vérifie qu'ils sont à jour, sans écrire (utilisé par la CI)
 //   npm run watch    reconstruit à chaque sauvegarde
 //
-// Le bundle n'est accepté que s'il contient encore tout ce que Bloxd lit
-// depuis l'extérieur du code : les affectations de callbacks. Un renommage qui
+// Un bundle n'est accepté que s'il contient encore tout ce que Bloxd lit depuis
+// l'extérieur du code : les affectations de callbacks. Un renommage qui
 // casserait un callback se voit ici, pas en jeu.
 
 import fs from "node:fs";
@@ -21,64 +26,79 @@ import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const ENTRY = path.join(ROOT, "src", "worldCode.js");
 const OUT_DIR = path.join(ROOT, "world-code");
-const OUT_FILE = path.join(OUT_DIR, "worldCode.js");
 
 const CHECK_ONLY = process.argv.includes("--check");
 const WATCH = process.argv.includes("--watch");
 
-/* La limite de Bloxd pour le World Code. Le dépasser en local vaut mieux que
+/* La limite de Bloxd pour un World Code. Le dépasser en local vaut mieux que
  * le découvrir en collant le code en jeu. */
 const WORLD_LIMIT = 512_000;
 
-/* Tout ce que le moteur appelle et que ce code définit. Le build échoue si une
- * de ces affectations disparaît : un callback absent ne lève aucune erreur en
- * jeu, il ne se passe simplement jamais rien. */
-const CALLBACKS = [
-  "tick",
-  "onPlayerJoin",
-  "onPlayerLeave",
-  "onPlayerClick",
-  "onPlayerClickUp",
-  "onPlayerDamagingMob",
-  "onPlayerDamagingOtherPlayer",
-  "onAttemptKillPlayer",
-  "onPlayerAttemptChangeBlock",
-  "onPlayerDropItem",
-  "onMobDespawned",
-  "onBlockStandStart",
-  "playerCommand",
+const TARGETS = [
+  {
+    name: "le jeu",
+    entry: path.join(ROOT, "src", "worldCode.js"),
+    out: path.join(OUT_DIR, "worldCode.js"),
+    /* Tout ce que le moteur appelle et que ce code définit. Le build échoue si
+     * une de ces affectations disparaît : un callback absent ne lève aucune
+     * erreur en jeu, il ne se passe simplement jamais rien. */
+    callbacks: [
+      "tick",
+      "onPlayerJoin",
+      "onPlayerLeave",
+      "onPlayerClick",
+      "onPlayerClickUp",
+      "onPlayerDamagingMob",
+      "onPlayerDamagingOtherPlayer",
+      "onAttemptKillPlayer",
+      "onPlayerAttemptChangeBlock",
+      "onPlayerDropItem",
+      "onMobDespawned",
+      "onBlockStandStart",
+      "playerCommand",
+    ],
+    /* Appels d'API sans lesquels le jeu ne peut pas fonctionner : la balle
+     * (impulsion), la caméra (visée) et la barre de charge. */
+    calls: ["attemptSpawnMob", "setVelocity", "getPlayerFacingInfo", "initiateMiddleScreenBar"],
+  },
+  {
+    /* Le monde ouvert : un terrain, rien d'autre. Pas de balle, pas de shop,
+     * pas de base de données — il ne lui faut que des blocs et des joueurs. */
+    name: "le monde ouvert",
+    entry: path.join(ROOT, "src", "openworld", "openWorld.js"),
+    out: path.join(OUT_DIR, "openWorld.js"),
+    callbacks: ["tick", "onPlayerJoin", "onPlayerLeave", "onPlayerAttemptChangeBlock"],
+    calls: ["setBlock", "getBlock", "setPosition"],
+  },
 ];
 
-/* Appels d'API sans lesquels le jeu ne peut pas fonctionner : la balle
- * (impulsion), la caméra (visée) et la barre de charge. */
-const REQUIRED_CALLS = ["attemptSpawnMob", "setVelocity", "getPlayerFacingInfo", "initiateMiddleScreenBar"];
-
-function validate(code) {
+function validate(target, code) {
   if (/^\s*(?:import|export)\b/m.test(code)) {
-    throw new Error("Le World Code généré ne doit contenir aucun import/export.");
+    throw new Error(`${target.name} : le World Code généré ne doit contenir aucun import/export.`);
   }
-  for (const callback of CALLBACKS) {
+  for (const callback of target.callbacks) {
     const assignment = new RegExp(`(?:^|[;,\\s{}])${callback}\\s*=`);
     if (!assignment.test(code)) {
-      throw new Error(`Callback perdu au bundling : ${callback}`);
+      throw new Error(`${target.name} : callback perdu au bundling : ${callback}`);
     }
   }
-  for (const call of REQUIRED_CALLS) {
+  for (const call of target.calls) {
     if (!code.includes(call)) {
-      throw new Error(`api.${call} n'est appelé nulle part dans le bundle.`);
+      throw new Error(`${target.name} : api.${call} n'est appelé nulle part dans le bundle.`);
     }
   }
   if (code.length > WORLD_LIMIT) {
-    throw new Error(`Le World Code fait ${code.length} caractères, au-delà de la limite Bloxd (${WORLD_LIMIT}).`);
+    throw new Error(
+      `${target.name} : ${code.length} caractères, au-delà de la limite Bloxd (${WORLD_LIMIT}).`,
+    );
   }
 }
 
-function options(write) {
+function options(target, write) {
   return {
-    entryPoints: [ENTRY],
-    outfile: OUT_FILE,
+    entryPoints: [target.entry],
+    outfile: target.out,
     bundle: true,
     write,
     format: "iife",
@@ -95,52 +115,67 @@ function options(write) {
   };
 }
 
-function getOutput(result) {
-  const output = result.outputFiles?.find((file) => path.resolve(file.path) === OUT_FILE);
-  if (!output) throw new Error("esbuild n'a pas produit world-code/worldCode.js");
+function getOutput(target, result) {
+  const output = result.outputFiles?.find((file) => path.resolve(file.path) === target.out);
+  if (!output) throw new Error(`esbuild n'a pas produit ${path.relative(ROOT, target.out)}`);
   const code = output.text.trim() + "\n";
-  validate(code);
+  validate(target, code);
   return code;
 }
 
-function writeOutput(code) {
+function writeOutput(target, code) {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  fs.writeFileSync(OUT_FILE, code, "utf8");
-  console.log(`world-code/worldCode.js écrit (${code.length.toLocaleString("en-US")} caractères).`);
+  fs.writeFileSync(target.out, code, "utf8");
+  console.log(`${path.relative(ROOT, target.out)} écrit (${code.length.toLocaleString("en-US")} caractères).`);
+}
+
+async function buildAll(write) {
+  const results = [];
+  for (const target of TARGETS) {
+    const result = await esbuild.build(options(target, write));
+    results.push([target, result]);
+  }
+  return results;
 }
 
 if (WATCH) {
   if (CHECK_ONLY) throw new Error("Utiliser --watch ou --check, pas les deux.");
-  const context = await esbuild.context({
-    ...options(false),
-    plugins: [
-      {
-        name: "write-validated-world-code",
-        setup(build) {
-          build.onEnd((result) => {
-            if (result.errors.length) return;
-            try {
-              writeOutput(getOutput(result));
-            } catch (error) {
-              console.error(error.message || error);
-            }
-          });
+  for (const target of TARGETS) {
+    const context = await esbuild.context({
+      ...options(target, false),
+      plugins: [
+        {
+          name: "write-validated-world-code",
+          setup(build) {
+            build.onEnd((result) => {
+              if (result.errors.length) return;
+              try {
+                writeOutput(target, getOutput(target, result));
+              } catch (error) {
+                console.error(error.message || error);
+              }
+            });
+          },
         },
-      },
-    ],
-  });
-  await context.watch();
-  console.log("Watch actif : src/ → world-code/worldCode.js");
-} else if (CHECK_ONLY) {
-  const result = await esbuild.build({ ...options(false), write: false });
-  const code = getOutput(result);
-  const current = fs.existsSync(OUT_FILE) ? fs.readFileSync(OUT_FILE, "utf8") : "";
-  if (current.trim() !== code.trim()) {
-    console.error("world-code/worldCode.js n'est pas à jour : lancer `npm run build`.");
-    process.exit(1);
+      ],
+    });
+    await context.watch();
+    console.log(`Watch actif : ${path.relative(ROOT, target.entry)} → ${path.relative(ROOT, target.out)}`);
   }
-  console.log("world-code/worldCode.js est à jour.");
+} else if (CHECK_ONLY) {
+  let stale = false;
+  for (const [target, result] of await buildAll(false)) {
+    const code = getOutput(target, result);
+    const current = fs.existsSync(target.out) ? fs.readFileSync(target.out, "utf8") : "";
+    if (current.trim() !== code.trim()) {
+      console.error(`${path.relative(ROOT, target.out)} n'est pas à jour : lancer \`npm run build\`.`);
+      stale = true;
+    }
+  }
+  if (stale) process.exit(1);
+  console.log("Les World Codes générés sont à jour.");
 } else {
-  const result = await esbuild.build({ ...options(false), write: false });
-  writeOutput(getOutput(result));
+  for (const [target, result] of await buildAll(false)) {
+    writeOutput(target, getOutput(target, result));
+  }
 }

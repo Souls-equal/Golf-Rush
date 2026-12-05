@@ -31,6 +31,13 @@ Code fait tout, le monde peut être vide. Tout le texte vu en jeu est en anglais
    essayer un seul coup sans map : `Play → Practice` — une balle apparaît à côté
    de toi, sur le sol que tu as sous les pieds, et rien n'est construit.
 
+> **Deux mondes, deux fichiers** — ils ne se collent jamais ensemble :
+>
+> | Fichier | Ce qu'il fait |
+> | --- | --- |
+> | [`world-code/worldCode.js`](world-code/worldCode.js) | **le jeu de golf** : le Shop, les maps, la balle, les compétitions |
+> | [`world-code/openWorld.js`](world-code/openWorld.js) | **le monde ouvert du spawn** : un très grand terrain classique (collines, lacs, forêts, sommets enneigés) où l'on se balade, et rien d'autre — voir [Le monde ouvert](#le-monde-ouvert-spawn) |
+>
 > Le fichier `world-code/worldCode.js` est généré depuis `src/`. Ne l'édite pas
 > à la main : `npm run build` l'écrase.
 
@@ -165,6 +172,27 @@ remontée en haut du Shop qui sert à la rejoindre.
 | Viser vers le haut / le bas | change la hauteur de l'arc (vers le bas = putt à plat) |
 | Suivre sa flèche au sol | la flèche part de tes pieds, dans ta couleur, et va jusqu'à ta balle |
 | Jouer un trou | une flèche d'écran pointe vers le trou à atteindre — la fin de ton parcours, jamais le suivant |
+
+### En pratique, c'est toi qui poses le trou
+
+`Play → Practice` n'a **pas de départ** : la balle naît à tes pieds, et tu joues
+d'où tu veux. Il lui manquait une fin. En pratique, le Shop propose donc
+**`Hole here`** : le bloc sous tes pieds devient **le trou**
+(`Play → Hole here` → `Place`). La flèche le montre, et la balle s'y rentre
+comme sur une map. Tu peux le déplacer autant de fois que tu veux
+(`Move the hole`), et le retirer (`Remove the hole`) pour revenir à une balle
+libre.
+
+```
+Play → Practice        une balle à tes pieds, aucun parcours
+Play → Hole here       le trou se pose ICI — à 5 mètres comme à 300
+Play → Remove the hole on enlève le trou, la balle redevient libre
+```
+
+Un trou rentré s'annonce (`Practice hole · in 3 strokes`) et **la balle revient
+à tes pieds** : il n'y a pas de départ fixe, donc c'est d'ici que tu repars — le
+compte repart de zéro, le trou reste où tu l'as mis. Rien ne s'arrête : la
+pratique continue jusqu'à ce que tu la quittes.
 
 **Rien ne pousse tout seul** : le monde refuse tout mob qui n'est pas la balle
 (`onWorldAttemptSpawnMob` → `preventSpawn`). Ni vache, ni zombie, ni projectile
@@ -883,14 +911,69 @@ database` les relit). Ils reviennent aux valeurs de `src/config.js` par
 
 ---
 
+## Le monde ouvert (spawn)
+
+Un **second World Code**, à part, pour un **autre** monde :
+[`world-code/openWorld.js`](world-code/openWorld.js). Colle-le dans un monde
+vide, et il n'y a rien d'autre à faire : les joueurs arrivent sur un très grand
+terrain classique et se baladent. Pas de Shop, pas de balle, pas de base de
+données — juste un paysage.
+
+```
+collines      des collines larges de 8 blocs, et des crêtes qui montent à 30
+lacs          un sixième du monde sous le niveau de l'eau, avec ses plages
+forêts        des bosquets de Maple et de Jungle, jamais deux fois au même endroit
+sommets       de la roche sur les pentes, de la neige au-dessus de 21 blocs
+spawn         [20, 10, 20] — pile, sur une plaine parfaitement plate
+```
+
+**Le monde n'est pas construit d'avance : il est CALCULÉ.** Une colonne ne
+dépend que de ses coordonnées et du seed (`OPEN.seed`, `src/openworld/config.js`) :
+deux joueurs voient exactement le même monde, aujourd'hui comme demain, et rien
+n'est stocké nulle part. Il sort **par chunks de 32 × 32 colonnes autour des
+joueurs**, quelques centaines de blocs par tick : le terrain arrive devant soi à
+mesure qu'on marche, aussi loin qu'on veuille aller, sans jamais coûter une
+seconde de calcul d'un coup (le moteur coupe un tick trop long).
+
+| Réglage (`src/openworld/config.js`) | Ce qu'il fait |
+| --- | --- |
+| `seed` | **tout** le terrain — le seul vrai réglage |
+| `spawn`, `groundY` | le point d'arrivée, et le bloc du sol sous ses pieds |
+| `flat`, `blend` | la plaine du spawn, puis la distance sur laquelle elle rejoint le relief |
+| `amplitude`, `peak`, `peakFrom`, `scale` | les collines, et la hauteur des crêtes |
+| `sea`, `beach` | le niveau de l'eau, et la largeur des plages |
+| `rock`, `snow` | où la roche commence, où la neige prend |
+| `treeGap`, `forestFrom`, `treeChance`, `trunk` | la forêt : densité, bosquets, hauteur des troncs |
+| `radiusChunks`, `blocksPerTick` | ce qui reste construit autour de chaque joueur, et le budget par tick |
+
+**Le spawn est [20, 10, 20], exactement** : le bloc du sol est en `y = 9`, la
+plaine est plate dans un rayon de 18 blocs (puis rejoint le relief en douceur,
+jamais plus de deux blocs d'écart entre deux colonnes voisines). Un petit
+plancher est posé tout de suite autour du spawn, avant même la génération : un
+joueur qui arrive **ne tombe jamais** dans le vide, même si les chunks ne sont
+pas encore chargés. Il est ensuite tenu en place quelques ticks, le temps que le
+sol soit écrit sous ses pieds.
+
+**On ne perce pas le décor** : le sol est une coquille de quatre blocs, et
+`onPlayerAttemptChangeBlock` refuse de la modifier — un trou dedans serait une
+chute dans le vide. Un joueur passé sous le monde (téléportation ratée, trou
+dans une version précédente) revient au spawn tout seul.
+
+> Le fichier est généré depuis `src/openworld/` (`npm run build`, comme
+> `worldCode.js` — les deux sortent ensemble). `src/openworld/terrain.js` est
+> **pur** : il ne touche à aucune `api`, et c'est lui que les tests vérifient
+> (hauteurs, eau, arbres, spawn plat).
+
+---
+
 ## Développement
 
 ```bash
 npm install
-npm run build     # src/ → world-code/worldCode.js
-npm run check     # vérifie que le bundle est à jour et que tout compile
-npm test          # tests unitaires + parties complètes sur le bundle réel
-npm run watch     # reconstruit à chaque sauvegarde
+npm run build     # src/ → world-code/worldCode.js ET world-code/openWorld.js
+npm run check     # vérifie que les deux bundles sont à jour, et que tout compile
+npm test          # tests unitaires + parties complètes sur les bundles réels
+npm run watch     # reconstruit les deux à chaque sauvegarde
 ```
 
 L'architecture et les limites vérifiées de l'API sont dans
@@ -923,7 +1006,11 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 6. **le temps de génération d'une map de 256 × 256** (~200 000 blocs à
    1 500 blocs/tick) : si le serveur saccade pendant le clic `Quick Create`, baisse
    `GEN.budget.blocksPerTick` — le terrain sortira plus lentement, sans trou ;
-7. **les deux items natifs** de la course : `Splash Knockback Potion` et
+7. **le monde ouvert** (`openWorld.js`) : la vitesse de génération est réglée
+   par `blocksPerTick` (1 200) et sa portée par `radiusChunks` (3 chunks). Si
+   le terrain arrive derrière le joueur qui court, monte les deux — chaque
+   chunk coûte environ 5 000 blocs, donc 4 à 5 ticks ;
+8. **les deux items natifs** de la course : `Splash Knockback Potion` et
    `Snowdash`, donnés par `api.giveItem` avec un `customDisplayName`. Si ton
    Bloxd ne connaît pas ces noms, l'item n'arrive pas (aucune erreur) — il suffit
    alors de corriger les noms dans `RACE_NATIVES` (`src/config.js`). Les six

@@ -594,6 +594,38 @@ export function practice(playerId) {
   return result;
 }
 
+/**
+ * PRATIQUE : le trou se pose là où le joueur se tient.
+ *
+ * La pratique n'a pas de départ, donc pas de parcours : c'est le joueur qui
+ * choisit où elle finit. Le bouton se clique autant de fois qu'il veut — le
+ * trou se déplace, et le compte des coups repart de zéro.
+ */
+export function placeHoleHere(playerId) {
+  const result = session.placePracticeHole(playerId);
+  if (!result.ok) {
+    const reasons = {
+      "not practice": "Practice first: the hole is placed where you stand.",
+      "no ground": "Stand on the ground to place the hole.",
+      "no hole": "Practice first.",
+    };
+    hud.shopError(playerId, [text(reasons[result.reason] || "That is not possible right now.", hud.COLOURS.bad)]);
+    return result;
+  }
+  const ball = Number(result.distance);
+  const where = Number.isFinite(ball) && ball > 0 ? " · " + ball + " blocks from your ball" : "";
+  hud.overShop(playerId, text("Hole placed" + where + ".", hud.COLOURS.good));
+  return result;
+}
+
+/** PRATIQUE : retirer le trou posé (la balle redevient une balle libre). */
+export function removePracticeHole(playerId) {
+  const result = session.clearPracticeHole(playerId);
+  if (!result.ok) hud.shopError(playerId, [text("There is no hole to remove.", hud.COLOURS.bad)]);
+  else hud.overShop(playerId, text("Hole removed.", hud.COLOURS.info));
+  return result;
+}
+
 export function stopRound(playerId) {
   if (session.stop(playerId)) hud.overShop(playerId, text("Round left.", hud.COLOURS.info));
   else hud.overShop(playerId, text("You were not in a round.", hud.COLOURS.info));
