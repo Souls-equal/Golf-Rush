@@ -91,6 +91,9 @@ let phase = "idle";
 const counters = {
   sessionChunks: 0,
   sessionBlocks: 0,
+  /* Les chunks qu'on a trouvés DÉJÀ construits dans le monde (une version
+   * précédente du code, ou le même monde relancé) : on ne les réécrit pas. */
+  adopted: 0,
   tickBlocks: 0,
   perTick: 0,
   perSecond: 0,
@@ -337,6 +340,9 @@ function createJob(cell) {
     tries: cell.tries || 0,
     /* Les ticks passés à attendre ce chunk du moteur, sans rien écrire. */
     stalled: 0,
+    /* Les colonnes témoins (voir `probesOf`), et si on a déjà tranché. */
+    probes: probesOf(cell),
+    checked: false,
     /* Le chargeur de chunks : demande le chunk, attend qu'il soit là, et
      * répond `true` seulement quand on peut écrire dedans. */
     loader: createLoader(),
@@ -474,6 +480,21 @@ function advance(current, budget) {
   current.loader.beginTick();
   let blocks = 0;
 
+  /* 0. Avant d'écrire quoi que ce soit : ce chunk est-il déjà construit ?
+   *    Il faut d'abord que le moteur nous le donne (la lecture le demande, il
+   *    arrive au tick suivant) ; ensuite on regarde les témoins. Déjà là → on
+   *    saute le chunk entier, sans écrire un bloc. */
+  if (!current.checked && current.probes.length) {
+    let ready = true;
+    for (let i = 0; i < current.probes.length; i++) {
+      const probe = current.probes[i];
+      if (!current.loader.ensure(probe.x, probe.y, probe.z)) ready = false;
+    }
+    if (!ready) return { blocks, waiting: true };
+    if (probesMatch(current.probes)) return { blocks, adopted: true };
+    current.checked = true;
+  }
+
   /* 1. Les colonnes, dans l'ordre : c'est le sol, donc ce qui doit arriver
    *    en premier sous les pieds des joueurs. */
   while (current.i < current.columns && blocks < budget) {
@@ -515,14 +536,64 @@ function advance(current, budget) {
 
 /** Le chunk est fini : on le retient, et on oublie les plus vieux. */
 function finishBuilt(current) {
-  built.set(current.key, true);
-  counters.sessionChunks++;
+  rememberBuilt(current.key, true);
+}
+
+/**
+ * Le chunk est prêt : on le retient. `wrote` dit s'il vient d'être écrit par
+ * nous (`false` : il était déjà là, on l'a reconnu et sauté).
+ */
+function rememberBuilt(key, wrote) {
+  built.set(key, true);
+  if (wrote) counters.sessionChunks++;
+  else counters.adopted++;
   const keep = Math.max(64, Math.round(OPEN.keepChunks));
   while (built.size > keep) {
     const oldest = built.keys().next();
     if (oldest.done) break;
     built.delete(oldest.value);
   }
+}
+
+/**
+ * Les colonnes témoins d'un chunk : deux, là où le terrain pose forcément un
+ * bloc (le bloc de surface). Si ces blocs sont déjà les bons, le chunk a été
+ * écrit par une version précédente (ou par un monde relancé) et il n'y a rien
+ * à refaire. Deux colonnes, parce que le plancher du spawn ne couvre que
+ * 9 × 9 blocs : une seule pourrait le confondre avec un chunk construit.
+ *
+ * Le chunk du spawn, lui, est toujours reconstruit : c'est là qu'on arrive.
+ */
+function probesOf(cell) {
+  const spawnChunk = keyOf(Math.floor(OPEN.spawn[0] / CHUNK), Math.floor(OPEN.spawn[2] / CHUNK));
+  if (cell.key === spawnChunk) return [];
+  const probes = [];
+  const offsets = [
+    [8, 8],
+    [24, 24],
+  ];
+  for (let i = 0; i < offsets.length; i++) {
+    const x = cell.cx * CHUNK + offsets[i][0];
+    const z = cell.cz * CHUNK + offsets[i][1];
+    if (!insideWorld(x, z)) continue;
+    const column = columnAt(x, z);
+    probes.push({ x, y: column.y, z, top: column.top });
+  }
+  return probes;
+}
+
+/** Les témoins d'un chunk portent-ils déjà le bon bloc ? (chunk chargé) */
+function probesMatch(probes) {
+  for (let i = 0; i < probes.length; i++) {
+    let name = null;
+    try {
+      name = api.getBlock(probes[i].x, probes[i].y, probes[i].z);
+    } catch (_) {
+      return false;
+    }
+    if (!name || name === "Unloaded" || name !== probes[i].top) return false;
+  }
+  return probes.length > 0;
 }
 
 /** Le travail du tick : quelques centaines de blocs, jamais plus. */
@@ -544,6 +615,13 @@ function buildStep() {
     const step = advance(job, budget);
     budget -= step.blocks;
     if (step.blocks > 0) job.stalled = 0;
+    /* Le chunk était déjà là : on le retient sans l'avoir écrit. */
+    if (step.adopted) {
+      rememberBuilt(job.key, false);
+      job = null;
+      phase = "ground";
+      continue;
+    }
     /* Un chunk pas encore chargé : on ne fait rien de ce tick, et le panneau
      * le dit (« Waiting for a chunk »). Au bout de `STALL_TICKS`, on le met de
      * côté et on continue : un chunk que le moteur ne donne pas ne doit pas
@@ -690,6 +768,7 @@ function panelState(playerId, pos) {
     perSecond: counters.perSecond,
     sessionChunks: counters.sessionChunks,
     sessionBlocks: counters.sessionBlocks,
+    adopted: counters.adopted,
     /* Ce qui reste à construire dans le monde : la file, plus ceux qu'on
      * réessaiera, plus ceux qu'on a laissés de côté. */
     queue: pending.size + retry.length + skipped.size,

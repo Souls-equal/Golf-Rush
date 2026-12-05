@@ -156,6 +156,35 @@ test("the bundle puts the player at [20, 10, 20] on solid ground", () => {
   assert.ok(pos[1] > OPEN.groundY, "the player fell through the spawn: " + pos.join(","));
 });
 
+test("a chunk that is already there is skipped, not rewritten", () => {
+  /* Un monde construit normalement... */
+  const built = createOpenWorld();
+  built.simulateChunks();
+  built.addPlayer("p1", "Alice", [20, 10, 20]);
+  built.callbacks.onPlayerJoin("p1");
+  built.tick(400);
+
+  /* ... et un monde neuf qui reçoit ses blocs : c'est un serveur qui a déjà la
+   * carte, construite par une version précédente du code. */
+  const world = createOpenWorld();
+  world.simulateChunks();
+  for (const [key, name] of built.state.blocks) world.state.blocks.set(key, name);
+  const before = world.state.blocks.size;
+  world.addPlayer("p1", "Alice", [20, 10, 20]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(80);
+
+  /* Rien n'est réécrit : ni un bloc nouveau, ni un bloc changé. */
+  assert.equal(world.state.blocks.size, before, "the map was written again");
+  assert.equal(world.state.lostWrites, 0, "writes were lost: " + world.state.lostWrites);
+
+  /* Et le panneau dit ce qu'il fait : des chunks reconnus, pas reconstruits. */
+  const panel = panelText(world, "p1");
+  assert.match(panel, /were already built · skipped/, "the panel does not say the map was already there: " + panel);
+  const adopted = Number(/(\d+) were already built/.exec(panel)[1]);
+  assert.ok(adopted >= 40, "hardly any chunk was recognised: " + adopted);
+});
+
 test("the map builds itself: nobody has to walk", () => {
   const world = createOpenWorld();
   world.simulateChunks();
@@ -520,6 +549,50 @@ test("the panel: numbers, bar and speed read right", () => {
   /* Une erreur prend la dernière ligne, et rien d'autre ne la remplace. */
   const broken = render({ phase: "idle", done: 1, wanted: 49, position: [0, 0, 0], error: "Interrupted" });
   assert.equal(broken.lines[broken.lines.length - 1], "Interrupted");
+});
+
+test("the panel uses only the style keys Bloxd accepts", () => {
+  /* `StyledText` de Bloxd n'accepte que ces clés (`TextStyle`) : tout le reste
+   * est refusé par le client — et une seule clé inventée suffit à casser le
+   * panneau. C'est ce qui est arrivé avec un `bold: true` : le gras, c'est
+   * `fontWeight: "bold"`. */
+  const allowed = ["color", "colour", "fontWeight", "fontSize", "fontStyle", "opacity"];
+  const panel = render({
+    phase: "ground",
+    done: 240,
+    wanted: 1024,
+    around: 31,
+    adopted: 12,
+    chunkPercent: 55,
+    perTick: 1200,
+    perSecond: 24000,
+    sessionChunks: 24,
+    sessionBlocks: 135000,
+    queue: 784,
+    memory: 240,
+    keep: 4096,
+    position: [312, 14, -88],
+    biome: "forest",
+    world: { size: 1000, courses: 96 },
+    nearest: { diameter: 64, distance: 22 },
+  });
+  assert.ok(panel.parts.length >= 8, "the panel is empty: " + panel.parts.length);
+  for (const piece of panel.parts) {
+    assert.equal(typeof piece.str, "string", "a part without text");
+    assert.ok(piece.str.length > 0, "an empty part");
+    const style = piece.style || {};
+    for (const key of Object.keys(style)) {
+      assert.ok(allowed.indexOf(key) >= 0, 'Bloxd refuses the style key "' + key + '"');
+    }
+    assert.equal(typeof style.color, "string");
+    assert.match(String(style.fontSize), /^\d+px$/, "fontSize must be a CSS size: " + style.fontSize);
+  }
+  /* Le titre est en gras, par `fontWeight`. */
+  assert.equal(panel.parts[0].str, "Open World");
+  assert.equal(panel.parts[0].style.fontWeight, "bold");
+  assert.equal(panel.parts[0].style.fontSize, "23px");
+  /* Et la ligne des chunks sautés est là quand il y en a. */
+  assert.ok(panel.lines.some((line) => /^12 were already built · skipped$/.test(line)), panel.lines.join(" | "));
 });
 
 test("the panel says where the construction is, and keeps moving", () => {
