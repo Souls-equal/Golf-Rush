@@ -183,13 +183,20 @@ test("Play generates a whole map and starts the round on it", () => {
   assert.match(world.text(), /Hole 1\/\d/);
   assert.ok(world.ballOf("p1"), "the generated map did not spawn a ball");
 
-  /* La map générée : trois trous, un seed, et le genre qui va avec. */
-  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
-  const generated = saved.filter((entry) => entry.kind === "generated");
-  assert.equal(generated.length, 1, "expected exactly one generated map");
-  assert.equal(generated[0].holes.length, 3, "the generated map must have three holes");
-  assert.ok(generated[0].seed >= 1);
-  assert.equal(generated[0].size, 256, "the generated map is 256 × 256");
+  /* La map générée : trois trous, un seed, un nom, et le genre qui va avec. */
+  const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.kind === "generated");
+  const first = saved();
+  assert.equal(first.length, 1, "expected exactly one generated map");
+  assert.equal(first[0].name, "Course 1", "the first generated map is Course 1");
+  assert.equal(first[0].holes.length, 3, "the generated map must have three holes");
+  assert.ok(first[0].seed >= 1);
+  assert.equal(first[0].size, 256, "the generated map is 256 × 256");
+
+  /* Elle est à son auteur : la sauvegarde du joueur la porte, trous compris.
+   * C'est ce qui la ramène sur le serveur où il revient. */
+  const mine = JSON.parse(world.api.getPlayerDbValue("p1", "golfrush.maps.v1") || "[]");
+  assert.equal(mine.filter((entry) => entry.id === first[0].id).length, 1, "the map was not saved with its author");
+  assert.equal(mine.find((entry) => entry.id === first[0].id).holes.length, 3, "the saved map has no holes");
 
   /* Le bouton « Leave » n'apparaît qu'en partie, et il arrête le chrono. */
   assert.equal(world.shopItem("p1", "play.stop").hidden, undefined);
@@ -198,38 +205,68 @@ test("Play generates a whole map and starts the round on it", () => {
   assert.equal(world.ballOf("p1"), null);
   assert.equal(world.shopItem("p1", "play.stop").hidden, true);
 
-  /* Un deuxième clic : une AUTRE map (le seed avance) et une seule map
-   * générée à la fois. */
+  /* Un deuxième clic : une map de PLUS. La première reste, trous et seed
+   * compris — c'est ce qui permet de la rejouer. */
+  const before = world.text().length;
   world.buy("p1", "play.generated");
-  for (let i = 0; i < 6000 && !/Hole 1\/\d/.test(world.text().slice(world.text().indexOf("Round left"))); i++) world.tick(1);
+  for (let i = 0; i < 6000 && !/Hole 1\/\d/.test(world.text().slice(before)); i++) world.tick(1);
   world.tick(5);
-  const after = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.kind === "generated");
-  assert.equal(after.length, 1, "a player must have a single generated map");
-  assert.notEqual(after[0].seed, generated[0].seed, "Play must deal a new map each time");
+  const after = saved();
+  assert.equal(after.length, 2, "two clicks, two maps");
+  assert.deepEqual(after.map((entry) => entry.name).sort(), ["Course 1", "Course 2"], "maps are named Course 1, Course 2");
+  const again = after.find((entry) => entry.name === "Course 2");
+  assert.notEqual(again.seed, first[0].seed, "Play must deal a new map each time");
+  assert.equal(again.holes.length, 3, "the second map has its three holes too");
+  const kept = after.find((entry) => entry.name === "Course 1");
+  assert.equal(kept.holes.length, 3, "the first map was emptied by the second click");
+  assert.equal(kept.seed, first[0].seed, "the first map lost its seed");
 });
 
-test("Play builds the map out of the click, and two clicks make one map", () => {
+test("Play takes the player to the site on the click, and the ground is built after it", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   join(world);
   world.simulateChunks();
   world.callbacks.onPlayerToggledShopMenu("p1", true);
 
-  /* Le clic répond tout de suite — c'est ce qui évite le « InternalError:
-   * interrupted » quand on clique deux fois. */
-  world.buy("p1", "play.generated");
-  assert.match(world.text(), /Generating a new map/);
   const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1") || "[]").filter((entry) => entry.kind === "generated");
-  assert.equal(saved().length, 0, "the whole map was built inside the click");
 
-  /* Un second clic pendant la construction ne relance rien. */
+  /* Le clic répond tout de suite (« InternalError: interrupted », sinon), et
+   * la map existe déjà dans le lobby — mais sans trou : le tracé, lui, attend
+   * le tick suivant. */
+  world.buy("p1", "play.generated");
+  assert.match(world.text(), /Course 1 · cutting the ground/);
+  const posted = saved();
+  assert.equal(posted.length, 1, "the map is not in the lobby");
+  assert.equal(posted[0].holes.length, 0, "the whole layout was built inside the click");
+
+  /* Et le joueur est EMMENÉ sur place, debout sur une plaque temporaire au
+   * milieu de la zone : il voit sa map se construire. */
+  world.tick(3);
+  const course = posted[0];
+  const plan = planForSeed(course.seed, course.size, course.spot);
+  const pos = world.api.getPosition("p1");
+  assert.equal(Math.floor(pos[0]), plan.centre[0], "the player was not taken to the site");
+  assert.equal(Math.floor(pos[2]), plan.centre[2], "the player was not taken to the site");
+  assert.equal(world.api.getBlock(plan.centre[0], Math.floor(pos[1]) - 1, plan.centre[2]), GEN.blocks.rough, "there is no temporary block under the player");
+
+  /* Un second clic pendant la construction ne relance rien : une seule map se
+   * génère à la fois. */
   world.buy("p1", "play.generated");
   assert.match(world.text(), /Your map is being built/);
+  world.tick(3);
+  assert.equal(saved().length, 1, "a second build was started");
 
-  /* La manche démarre au tick suivant, sur une seule map. */
+  /* La manche démarre ensuite, sur le départ du trou 1 : le joueur y est
+   * téléporté pour de bon. */
   for (let i = 0; i < 6000 && !/Hole 1\/\d/.test(world.text()); i++) world.tick(1);
   assert.match(world.text(), /Hole 1\/\d/);
   assert.equal(saved().length, 1, "two clicks must leave one map");
+  assert.equal(saved()[0].holes.length, 3, "the map has no holes");
+  const tee = saved()[0].holes[0].tee;
+  const at = world.api.getPosition("p1");
+  assert.equal(Math.floor(at[0]), tee[0], "the round did not take the player to the tee");
+  assert.equal(Math.floor(at[2]), tee[2], "the round did not take the player to the tee");
 });
 
 test("a generated map has its lakes of sand, and its bunkers around the greens", () => {
@@ -614,17 +651,23 @@ test("a generated zone is hills of rough, written only into loaded chunks", () =
   assert.equal(world.state.lostWrites, 0, "a tree was written into an unloaded chunk");
 
   /* La forêt contourne le parcours : aucun tronc sur une colonne peinte (le
-   * bloc d'or, le chemin, l'herbe, le green, la fin). */
-  const painted = new Set([GEN.blocks.tee, GEN.blocks.fairway, GEN.blocks.green, GEN.blocks.finish]);
+   * bloc d'or, l'herbe tondue du chemin, le green, la fin). Le rough et le
+   * fairway sont le MÊME bloc depuis que le rough n'a plus de terre : une
+   * colonne peinte se reconnaît à ce qu'elle est NUE (plus de touffe), pas à
+   * son bloc. */
+  const painted = new Set([GEN.blocks.tee, GEN.blocks.green, GEN.blocks.finish]);
   const trees = treesInPlan(planForSeed(1, 128));
   /* Quatre arbres par 50 × 50 : une zone de 128 en porte quelques dizaines, pas
    * une forêt. */
   assert.ok(trees.length >= 10, "not enough trees: " + trees.length);
   for (const tree of trees) {
     const ground = world.api.getBlock(tree.x, tree.y, tree.z);
-    if (painted.has(ground)) {
-      assert.notEqual(world.api.getBlock(tree.x, tree.y + 1, tree.z), tree.log, "a trunk on painted grass");
-    }
+    const above = world.api.getBlock(tree.x, tree.y + 1, tree.z);
+    assert.ok(!(above === tree.log && painted.has(ground)), "a trunk on the gold, the green or the finish");
+    /* L'arbre a passé son tour : sa colonne est TONDUE, donc nue. Une colonne
+     * qui porte encore sa touffe aurait reçu son arbre. */
+    if (above === tree.log) continue;
+    assert.notEqual(above, GEN.blocks.vegetation, "a tree skipped a column that still had its tuft");
   }
   /* Un arbre qui pousse vraiment : un tronc qui monte, une couronne au-dessus. */
   const standing = trees.filter((tree) => world.api.getBlock(tree.x, tree.y + 1, tree.z) === tree.log);

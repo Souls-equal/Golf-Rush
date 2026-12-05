@@ -238,7 +238,11 @@ function dress(course, playerId) {
     quiet: true,
     then: function () {
       zones.markDressed(course);
-      forest.refresh(plan || planForSeed(seed, size, store.courseSpot(course)), { playerId: playerId, plant: true });
+      forest.refresh(plan || planForSeed(seed, size, store.courseSpot(course)), {
+        playerId: playerId,
+        plant: true,
+        mowed: marks.mowedColumns(course, seed, plan),
+      });
       afterTicks(step, 1);
     },
   });

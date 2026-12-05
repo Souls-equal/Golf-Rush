@@ -125,7 +125,13 @@ export function apply(course, options) {
        * l'ancien reviennent. */
       /* La forêt se replante autour de l'herbe, donc à l'emplacement du
        * lobby — pas à l'endroit que le seed imposerait ailleurs. */
-      forest.refresh(plan || planForSeed(seed, Number(course.size) || 128, store.courseSpot(course)), { playerId: playerId, plant: true });
+      forest.refresh(plan || planForSeed(seed, Number(course.size) || 128, store.courseSpot(course)), {
+        playerId: playerId,
+        plant: true,
+        /* Le rough et le fairway sont le même bloc : le tracé neuf est une
+         * liste de colonnes, pas une couleur (`marks.mowedColumns`). */
+        mowed: marks.mowedColumns(course, seed, plan),
+      });
       hud.overShop(playerId, text("Path redrawn · " + marks.styleName(course.mode), hud.COLOURS.info));
       done();
     },

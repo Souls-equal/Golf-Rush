@@ -577,9 +577,10 @@ export function saveOwnMaps(playerId) {
   const live = {};
   for (let i = 0; i < courses.length; i++) {
     if (courses[i].owner !== owner) continue;
-    /* La map du bouton Play n'est pas une map « à soi » : elle se refait à
-     * chaque clic, elle n'a rien à faire dans la sauvegarde d'un joueur. */
-    if (courses[i].kind === "generated") continue;
+    /* Les maps du bouton Play en font partie : chacune est nommée
+     * (« Course 1 », « Course 2 »…) et vit dans le lobby comme une map bâtie à
+     * la main. C'est ce qui les ramène, avec leurs trous, sur le serveur où
+     * leur auteur revient. */
     mine.push(courses[i]);
     live[courses[i].id] = true;
   }

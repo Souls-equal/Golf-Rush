@@ -148,11 +148,17 @@ function loaded(loader, tree) {
  * @returns {"ok"|"skip"|"wait"} « skip » quand le joueur a posé de l'herbe :
  *   ce n'est plus à la forêt de s'y mettre.
  */
-function roomFor(loader, tree) {
+function roomFor(loader, tree, mowed) {
   if (!loaded(loader, tree)) return "wait";
   const ground = blockAt(tree.x, tree.y, tree.z);
   if (ground === null || ground === "Unloaded") return "wait";
-  return ground === GEN.blocks.rough ? "ok" : "skip";
+  if (ground !== GEN.blocks.rough) return "skip";
+  /* Le rough et le fairway sont le MÊME bloc (de l'herbe sur toutes les faces,
+   * sans terre) : une colonne tondue ne se reconnaît plus à son bloc. C'est la
+   * liste du parcours qui le dit — `marks.mowedColumns`, passée par l'appelant.
+   * Sans elle (un rafraîchissement sans map), tout le rough est plantable. */
+  if (mowed && mowed.has(tree.x + ":" + tree.z)) return "skip";
+  return "ok";
 }
 
 /**
@@ -188,8 +194,10 @@ function schedule() {
  * se retrouvent sous une marque, puis replacer ceux qui manquent.
  *
  * @param {object} plan `planForSeed(seed, size)`
- * @param {{playerId?:string, plant?:boolean}} [options] `plant:false` = retirer
- *   seulement (le joueur n'a pas fini de peindre son herbe)
+ * @param {{playerId?:string, plant?:boolean, mowed?:Set<string>}} [options]
+ *   `plant:false` = retirer seulement (le joueur n'a pas fini de peindre son
+ *   herbe) ; `mowed` = les colonnes tondues de la map
+ *   (`marks.mowedColumns`), où aucun arbre ne pousse.
  */
 export function refresh(plan, options) {
   if (!plan) return { ok: false, reason: "no plan" };
@@ -197,6 +205,7 @@ export function refresh(plan, options) {
     plan,
     playerId: (options && options.playerId) || null,
     plant: !(options && options.plant === false),
+    mowed: (options && options.mowed) || null,
   };
   if (job) {
     /* Une marque arrive pendant qu'une autre pousse : on ne perd pas la
@@ -224,6 +233,7 @@ function start(request) {
     trees: zone.trees,
     planted: zone.planted,
     plant: request.plant,
+    mowed: request.mowed,
     /* clear → (leaves → trunks si `plant`) → done */
     phase: "clear",
     index: 0,
@@ -295,7 +305,7 @@ function step() {
         job.index++;
         continue;
       }
-      const room = roomFor(job.loader, tree);
+      const room = roomFor(job.loader, tree, job.mowed);
       if (room === "wait") break;
       if (room === "ok") {
         /* Toujours du rough : l'arbre reste où il est. */
@@ -319,7 +329,7 @@ function step() {
       job.index++;
       continue;
     }
-    const room = roomFor(job.loader, tree);
+    const room = roomFor(job.loader, tree, job.mowed);
     if (room === "wait") break;
     if (room === "skip") {
       /* L'herbe du joueur est là : l'arbre passe son tour. (Compté une fois :
