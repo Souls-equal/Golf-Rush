@@ -1203,10 +1203,19 @@ export function routeCells(points, halfWidth) {
   return cells;
 }
 
-/** Le par estimé d'un trou : `2 + longueur / coup de référence`, borné 3 → 7. */
+/**
+ * Le par d'un trou : `2 + longueur / coup de référence`, **doublé**, borné
+ * 6 → 14.
+ *
+ * Doublé, parce qu'un trou de ces maps ne se joue pas en deux coups de
+ * référence : il faut contourner, viser entre deux collines, sortir d'un
+ * bunker — un « par 4 » se terminait en huit coups. Le par affiché suit donc le
+ * jeu réel, et un écart au par veut dire quelque chose.
+ */
 export function parForLength(length, estimate) {
   const reach = Math.max(1, Number(estimate) || 55);
-  return clamp(2 + Math.round((Number(length) || 0) / reach), 3, 7);
+  const single = clamp(2 + Math.round((Number(length) || 0) / reach), 3, 7);
+  return single * 2;
 }
 
 /* ------------------------------------------------------------------ *

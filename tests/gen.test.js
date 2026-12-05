@@ -608,10 +608,13 @@ test("les routes d'une même map ne se croisent JAMAIS", () => {
       /* Chaque route part du départ et arrive au trou, au bloc près. */
       assert.deepEqual(hole.route[0].map(Math.round), [hole.tee[0], hole.tee[2]]);
       assert.deepEqual(hole.route[hole.route.length - 1].map(Math.round), [hole.hole[0], hole.hole[2]]);
-      /* Une vraie route : plus longue que la ligne droite, et par 3 à 7. */
+      /* Une vraie route : plus longue que la ligne droite, et par 6 à 14 —
+       * le double du par « deux coups de référence », parce qu'un trou de ces
+       * maps se joue en contournant (voir `parForLength`). */
       const straight = Math.hypot(hole.tee[0] - hole.hole[0], hole.tee[2] - hole.hole[2]);
       assert.ok(polylineLength(hole.route) > straight * 1.1, "seed " + seed + ": route trop droite");
-      assert.ok(hole.par >= 3 && hole.par <= 7);
+      assert.ok(hole.par >= 6 && hole.par <= 14, "seed " + seed + ": par " + hole.par);
+      assert.equal(hole.par % 2, 0, "seed " + seed + ": un par impair (" + hole.par + ")");
 
       for (let j = i + 1; j < layout.length; j++) {
         const gap = polylineDistance(hole.route, layout[j].route);

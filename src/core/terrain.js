@@ -39,6 +39,63 @@ export function dragOf(entry, tuning) {
 }
 
 /**
+ * Cette surface laisse-t-elle la balle ROUler ?
+ *
+ * L'herbe (rough, fairway, green) oui ; le sable non (un bunker arrête la
+ * balle), la glace non (elle a son propre glissement), le slime non (il
+ * rebondit). C'est `drag === 1` qui le dit : toute entrée qui freine par tick
+ * (`"sandDrag"`, `0.96`…) ou qui a un autre rôle ne fait pas rouler.
+ */
+export function rollsOn(entry) {
+  if (!entry) return true;
+  if (entry.hazard || entry.glide || entry.bounce) return false;
+  return entry.drag === 1 || entry.drag === undefined;
+}
+
+/**
+ * Le roulement d'un coup : la vitesse que la balle doit garder après avoir
+ * touché le sol, et combien elle en perd par tick.
+ *
+ * Un club qui « roule » tient une vitesse qui s'éteint **linéairement** jusqu'à
+ * zéro en `rollMs` millisecondes : la balle parcourt alors `v0 × rollMs / 2000`
+ * blocs, plafonné à `rollMax`. C'est le moteur qui freine ; on lui rend
+ * seulement la vitesse qu'il a ôtée (voir `rollNext`), donc le roulement est le
+ * même quel que soit sa friction — c'est ce qui rend le putter prévisible.
+ *
+ * @param {number} landingSpeed vitesse horizontale au moment du contact
+ * @param {{rollMs?:number, rollMax?:number}|null} club
+ * @param {number} tickSeconds durée d'un tick
+ * @returns {{floor:number, loss:number}|null} `null` : pas de roulement
+ */
+export function rollPlan(landingSpeed, club, tickSeconds) {
+  const v0 = Math.max(0, Number(landingSpeed) || 0);
+  const ms = Math.max(0, Number(club && club.rollMs) || 0);
+  const cap = Math.max(0, Number(club && club.rollMax) || 0);
+  const dt = Math.max(0.001, Number(tickSeconds) || 0.05);
+  if (!(v0 > 0.5) || !(ms > 0) || !(cap > 0)) return null;
+  const distance = Math.min((v0 * ms) / 2000, cap);
+  if (!(distance > 0.5)) return null;
+  /* Décélération LINÉAIRE : de `v0` à zéro, la balle parcourt `v0 × T / 2`.
+   * D'où le temps du roulement, puis la perte de vitesse par tick. Le plafond
+   * du club (`rollMax`) raccourcit donc le roulement au lieu de le laisser
+   * traîner : une balle très rapide s'arrête plus vite. */
+  const ticks = Math.max(1, (2 * distance) / v0 / dt);
+  return { floor: v0, loss: v0 / ticks };
+}
+
+/**
+ * Le tick suivant du roulement : la nouvelle vitesse à tenir, ou `null` quand
+ * le roulement est fini (la balle s'arrête alors d'elle-même).
+ */
+export function rollNext(plan, tickSeconds) {
+  if (!plan) return null;
+  const dt = Math.max(0.001, Number(tickSeconds) || 0.05);
+  const floor = Number(plan.floor) - Number(plan.loss) * (dt / 0.05);
+  if (!Number.isFinite(floor) || floor <= 0.05) return null;
+  return { floor, loss: plan.loss };
+}
+
+/**
  * Réaction du terrain à la vitesse courante.
  *
  * @param {{vx:number, vy:number, vz:number}} velocity vitesse actuelle

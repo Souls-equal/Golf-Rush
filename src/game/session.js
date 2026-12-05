@@ -19,7 +19,7 @@ import { TERRAIN, WIND } from "../config.js";
 import { addPenalty, addStroke, advanceHole, completeHole, createRound, currentHole, holeCount, parsFromStrokes, totals } from "../core/round.js";
 import { applyScatter, clubTuning, launchVelocity, speedOf } from "../core/swing.js";
 import { TICK_SECONDS, driftByWind } from "../core/wind.js";
-import { materialOf, reactToTerrain } from "../core/terrain.js";
+import { materialOf, reactToTerrain, rollNext, rollPlan, rollsOn } from "../core/terrain.js";
 import { clamp, distance3, distanceXZ, formatDuration } from "../utils/math.js";
 import { say as sayChat, text as chatText } from "../utils/text.js";
 import { afterTicks } from "../utils/scheduler.js";
@@ -139,6 +139,13 @@ export function start(playerId, courseRef, nowMs, options) {
     ballId: null,
     restTicks: 0,
     cruise: 0,
+    /* Le roulement en cours : { floor, loss } tant que le club entretient la
+     * vitesse de la balle après l'atterrissage (voir `rollPlan`), sinon null. */
+    roll: null,
+    /* Le club du dernier coup : c'est lui qui décide du roulement. */
+    rollClub: null,
+    /* Ticks de grâce après un coup (voir `strike`). */
+    launchTicks: 0,
     moving: false,
     lastSafe: null,
     token: ++tokenCounter,
@@ -233,6 +240,7 @@ function placeOnHole(session, nowMs) {
   hud.clearDirectionArrow(session.playerId, hud.HOLE_ARROW_ID);
   session.restTicks = 0;
   session.cruise = 0;
+  session.roll = null;
   session.moving = false;
   session.spawnAttempts = 0;
   session.holeToken++;
@@ -338,6 +346,7 @@ function spawnBall(session) {
   if (ballId) {
     session.ballId = ballId;
     session.cruise = 0;
+    session.roll = null;
     session.restTicks = 0;
     session.moving = false;
     /* The last safe spot is where the BALL is, not where the player is: the
@@ -483,6 +492,15 @@ export function strike(playerId, target, power, nowMs, club) {
   session.moving = true;
   session.restTicks = 0;
   session.cruise = 0;
+  session.roll = null;
+  session.rollClub = chosen;
+  /* Deux ticks de grâce après le coup : le temps que la balle quitte vraiment
+   * le sol (elle est encore posée au tick du coup, même pour un drive). Passé
+   * ce délai, le premier contact est l'ATTERRISSAGE — et pour un putt, qui ne
+   * décolle jamais d'un millimètre, c'est ce contact-là qui fait rouler la
+   * balle (voir le roulement, plus bas). Sans ces deux ticks, un drive perdait
+   * 60 % de sa vitesse au départ, dans l'herbe où il était encore posé. */
+  session.launchTicks = 2;
 
   const hole = currentHole(session.round, session.course);
   let ballPos = null;
@@ -616,7 +634,16 @@ function tickSession(session, nowMs) {
    * en l'air, c'est de l'air. Le premier tick posé après un vol est un
    * ATTERRISSAGE — c'est le moment où l'herbe prend sa vitesse. */
   const grounded = !!ground && ground !== "Air" && ground !== "Unloaded";
-  const landed = grounded && session.airborne;
+  let landed = false;
+  if (session.launchTicks > 0) {
+    /* Juste après le coup : le sol sous la balle n'est pas un atterrissage,
+     * c'est encore le départ — sauf si elle n'a jamais décollé (putt), et là
+     * c'est bien le contact qui compte. */
+    session.launchTicks--;
+    landed = grounded && session.launchTicks === 0;
+  } else {
+    landed = grounded && session.airborne;
+  }
   session.airborne = !grounded;
 
   /* Piège : eau ou lave sous la balle. */
@@ -642,7 +669,13 @@ function tickSession(session, nowMs) {
     }
   }
 
-  if (speed > Math.max(0.05, Number(config.restSpeed) || 0.6)) {
+  /* Une balle qui ROULE reste « en mouvement » même quand le moteur l'a déjà
+   * presque arrêtée : c'est le roulement du club qui la fait avancer (voir
+   * plus bas). Sans ça, une friction de serveur un peu vive coupait le
+   * roulement au bout d'une seconde. */
+  const restSpeed = Math.max(0.05, Number(config.restSpeed) || 0.6);
+  const rollingOn = grounded && session.roll ? Number(session.roll.floor) || 0 : 0;
+  if (speed > restSpeed || rollingOn > restSpeed) {
     session.moving = true;
     session.restTicks = 0;
     const reaction = reactToTerrain(
@@ -654,20 +687,51 @@ function tickSession(session, nowMs) {
     );
     session.cruise = reaction.cruise;
 
+    /* Le ROULEMENT : à l'atterrissage, le club décide de la vitesse que la
+     * balle garde en continuant — le putter la fait rouler très loin, le wedge
+     * presque pas (voir `CLUBS`). Le moteur freine ; on lui rend la vitesse
+     * qu'il a ôtée, tick après tick, jusqu'à ce que le roulement s'éteigne. Le
+     * sable et la glace ont leur propre physique : pas de roulement chez eux. */
+    let rx = reaction.vx;
+    let rz = reaction.vz;
+    let rolled = false;
+    if (landed) {
+      const horizontal = Math.sqrt(reaction.vx * reaction.vx + reaction.vz * reaction.vz);
+      session.roll = rollsOn(material) ? rollPlan(horizontal, session.rollClub, TICK_SECONDS) : null;
+    } else if (!grounded) {
+      session.roll = null;
+    }
+    /* Entrée dans un bunker (ou sur la glace) en roulant : le roulement
+     * s'arrête là — le sable arrête la balle, il ne la pousse pas. */
+    if (session.roll && !rollsOn(material)) session.roll = null;
+    if (grounded && session.roll) {
+      const next = rollNext(session.roll, TICK_SECONDS);
+      session.roll = next;
+      const floor = next ? next.floor : 0;
+      const flat = Math.sqrt(rx * rx + rz * rz);
+      const keep = Math.max(0.05, Number(config.restSpeed) || 0.6);
+      if (floor > keep && flat > 0.01 && flat < floor) {
+        const scale = floor / flat;
+        rx *= scale;
+        rz *= scale;
+        rolled = true;
+      }
+    }
+
     /* Le vent ne pousse que la balle en l'air, et d'autant plus qu'elle est
      * haute : la hauteur est mesurée au-dessus de la dernière position de
      * repos (le sol local). Une balle qui roule ne dévie donc pas. */
     const reference = session.lastSafe && Number.isFinite(session.lastSafe[1]) ? session.lastSafe[1] : pos[1];
     const altitude = Math.max(0, pos[1] - reference);
     const drifted = driftByWind(
-      { vx: reaction.vx, vy: reaction.vy, vz: reaction.vz },
+      { vx: rx, vy: reaction.vy, vz: rz },
       wind.vector(),
       WIND,
       altitude,
       TICK_SECONDS,
     );
 
-    if (reaction.changed || drifted.changed) {
+    if (reaction.changed || rolled || drifted.changed) {
       try {
         api.setVelocity(session.ballId, drifted.vx, drifted.vy, drifted.vz);
       } catch (_) {}
@@ -700,6 +764,7 @@ function onRest(session, pos, hole, nowMs) {
   }
   session.lastSafe = [pos[0], pos[1], pos[2]];
   session.cruise = 0;
+  session.roll = null;
 
   if (session.round.current > 0) {
     if (session.tutorial) hud.tutorialRest(session.playerId, session.round.current);
@@ -751,6 +816,7 @@ function respawnAt(session, position) {
   session.moving = false;
   session.restTicks = 0;
   session.cruise = 0;
+  session.roll = null;
 
   const hole = currentHole(session.round, session.course);
   const target = position || course.ballSpawn(hole) || [0, 64, 0];
