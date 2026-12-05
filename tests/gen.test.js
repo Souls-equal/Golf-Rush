@@ -22,6 +22,7 @@ import {
   pathCells,
   pathStyle,
   layoutForPlan,
+  layoutSteps,
   planForSeed,
   polylineDistance,
   polylineLength,
@@ -533,6 +534,61 @@ test("la route d'un trou serpente, et ne laisse aucun trou dans le chemin", () =
   /* Deux trous, deux routes : le seed change le trace. */
   const other = routePoints(from, to, 100);
   assert.notDeepEqual(points.map((point) => point.map(Math.round)), other.map((point) => point.map(Math.round)));
+});
+
+test("le parcours se calcule en morceaux, et le résultat est celui d'un seul coup", () => {
+  /* Une zone de 256 coûte jusqu'à 150 ms à tracer — trois fois le budget d'un
+   * tick du moteur, qui coupe alors le code du monde (« World code tick:
+   * internalError: Interrupted »). `layoutSteps` le découpe : même parcours,
+   * mais un peu de travail par appel. */
+  for (const seed of [1, 4, 11]) {
+    const plan = planForSeed(seed, 256);
+    const job = layoutSteps(plan);
+    let ticks = 0;
+    let state = null;
+    do {
+      state = job.tick();
+      ticks++;
+      assert.ok(ticks < 2000, "seed " + seed + ": le calcul ne finit pas");
+      /* Chaque pas reste petit : c'est tout l'intérêt. */
+      assert.ok(state.work === undefined || state.work <= 8, "seed " + seed + ": un pas de " + state.work);
+    } while (!state.done);
+
+    const layout = state.layout;
+    assert.equal(layout.length, 3, "seed " + seed + ": trois trous");
+    assert.ok(ticks > 5, "seed " + seed + ": le parcours a été calculé d'un seul coup");
+
+    /* Même seed, même parcours, au bloc près. */
+    const direct = layoutForPlan(planForSeed(seed, 256));
+    assert.deepEqual(
+      layout.map((hole) => [hole.tee, hole.hole, hole.par, hole.route]),
+      direct.map((hole) => [hole.tee, hole.hole, hole.par, hole.route]),
+      "seed " + seed + ": le découpage change le parcours",
+    );
+    /* Le secteur des anneaux part avec le trou : c'est ce qui permet à la
+     * peinture de retrouver exactement cette route. */
+    for (const hole of layout) {
+      assert.equal(typeof hole.angle0, "number");
+      assert.equal(typeof hole.angle1, "number");
+    }
+  }
+});
+
+test("la route peinte est celle du plan, pas une autre", () => {
+  /* Le trou enregistré ne porte que ses deux positions : sans le secteur, la
+   * peinture retombait sur un tracé recalculé — différent du plan, et qui
+   * pouvait croiser une route voisine. `routeForHole` doit retrouver la route du
+   * plan, à l'identique. */
+  for (const seed of [1, 4, 11]) {
+    const plan = planForSeed(seed, 256);
+    const layout = layoutForPlan(plan);
+    const holes = layout.map((hole) => ({ tee: hole.tee, hole: hole.hole, par: hole.par, angle0: hole.angle0, angle1: hole.angle1 }));
+    for (const hole of holes) {
+      const found = routeForHole(plan, holes, hole.tee, hole.hole);
+      const expected = layout.find((entry) => entry.tee[0] === hole.tee[0] && entry.tee[2] === hole.tee[2]);
+      assert.deepEqual(found, expected.route, "seed " + seed + ": la route peinte n'est pas celle du plan");
+    }
+  }
 });
 
 test("les routes d'une même map ne se croisent JAMAIS", () => {

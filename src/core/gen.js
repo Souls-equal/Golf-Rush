@@ -1276,6 +1276,11 @@ const ROUTE_CACHE_LIMIT = 16;
 /* Assez de tentatives pour trouver un tracé libre même dans un coin serré ; les
  * dernières sont de plus en plus plates. */
 const ROUTE_ATTEMPTS = 64;
+/* Combien d'essais de tracé par tick : c'est ce qui garde un calcul de parcours
+ * sous le budget du moteur (voir `routeProgress`, `layoutSteps`) : quatre essais
+ * font ~1 ms ici, ~3 ms sur le moteur — le tick en dure 50, et ce calcul se fait
+ * pendant que le sol se construit. */
+const ROUTE_ATTEMPTS_PER_TICK = 4;
 /* Un détour ne fait pas enfler une route sans fin : au-delà, on garde le tracé
  * tel quel et c'est le filet de sécurité (les points poussés hors de l'eau) qui
  * finit le travail. */
@@ -1899,6 +1904,24 @@ export function dryRoute(plan, points, margin) {
  * @returns {Array<{tee:number[], hole:number[], route:number[][], attempt:number}>}
  */
 export function routesForCourse(plan, holes) {
+  const list = normalizeHoles(holes);
+  if (!plan || !list.length) return [];
+  const key = routeKeyOf(plan, list);
+  const cached = courseRoutesCache.get(key);
+  if (cached) return cached;
+  const routes = routeProgress(plan, list).run();
+  /* Une route est un tableau de points : on ne garde que les dernières zones
+   * calculées, sinon un serveur qui tourne une semaine les accumulerait. */
+  if (courseRoutesCache.size >= ROUTE_CACHE_LIMIT) {
+    courseRoutesCache.delete(courseRoutesCache.keys().next().value);
+  }
+  courseRoutesCache.set(key, routes);
+  return routes;
+}
+
+/** La liste de trous d'un calcul de routes : tee, hole, et le secteur s'il est
+ * connu (les angles des anneaux, voir `layoutSpots`). */
+function normalizeHoles(holes) {
   const list = [];
   const source = Array.isArray(holes) ? holes : [];
   for (let i = 0; i < source.length; i++) {
@@ -1906,9 +1929,12 @@ export function routesForCourse(plan, holes) {
     if (!hole || !Array.isArray(hole.tee) || !Array.isArray(hole.hole)) continue;
     list.push({ tee: hole.tee, hole: hole.hole, angle0: hole.angle0, angle1: hole.angle1 });
   }
-  if (!plan || !list.length) return [];
+  return list;
+}
 
-  const key =
+/** La clé du cache : la zone, puis chaque trou et son secteur. */
+function routeKeyOf(plan, list) {
+  return (
     planKeyOf(plan) +
     "|" +
     list
@@ -1917,60 +1943,110 @@ export function routesForCourse(plan, holes) {
           .map((value) => Math.round((Number(value) || 0) * 1000))
           .join(","),
       )
-      .join(";");
-  const cached = courseRoutesCache.get(key);
-  if (cached) return cached;
+      .join(";")
+  );
+}
 
+/**
+ * Les routes, calculées **en morceaux** : `tick()` essaie quelques tracés et
+ * rend la main.
+ *
+ * Un parcours de 256 × 256 coûte jusqu'à 150 ms — trois fois le tick du moteur,
+ * qui coupe alors le code du monde (« World code tick: internalError:
+ * Interrupted »). D'où ce découpage : le résultat est exactement le même que
+ * celui de `routesForCourse`, mais étalé sur plusieurs ticks (quelques essais
+ * par tick, `ROUTE_ATTEMPTS_PER_TICK`).
+ *
+ * @param {object} plan
+ * @param {Array<object>} list des `{tee, hole, angle0?, angle1?}`
+ * @returns {{tick:Function, run:Function}}
+ */
+export function routeProgress(plan, list) {
   const limits = routeLimits();
-  const routes = [];
   const taken = [];
-  for (let i = 0; i < list.length; i++) {
-    const from = [list[i].tee[0], list[i].tee[2]];
-    const to = [list[i].hole[0], list[i].hole[2]];
-    const base = mixSeeds(plan.seed, from[0], from[1], to[0], to[1]);
-    let chosen = null;
-    /* Le non-croisement passe AVANT l'eau : une route qui frôle une autre est
-     * pire qu'une route qui s'approche d'un lac (et le tracé se sèche encore au
-     * tour suivant). */
-    let keepOuts = null;
-    let attempt = 0;
-    for (; attempt < ROUTE_ATTEMPTS && !chosen; attempt++) {
-      /* Les premières tentatives ondulent, puis s'aplatissent (la spirale nue ne
-       * peut pas croiser sa voisine) ; les dernières rentrent vers le centre,
-       * pour laisser la place à un trou voisin décalé par un lac. */
-      /* 0 : la spirale ondulée ; 1 : la spirale NUE du seed de base — celle que
-       * `layoutSpots` a validée à sec (même seed, même secteur) ; ensuite, de
-       * plus en plus plate, et de plus en plus rentrée vers le centre. */
-      const flatten = attempt === 0 ? 0 : attempt === 1 ? 1 : Math.min(1, attempt / 4);
-      const step = attempt < 5 ? 0 : attempt - 4;
-      const scale = step === 0 ? 1 : clamp(1 - step * 0.1, 0.45, 1);
-      const seed = attempt <= 1 ? base : mixSeeds(base, attempt, 211);
-      /* La spirale évite l'eau toute seule, en corrigeant son rayon (voir
-       * `sectorRoute`) : le tracé reste dans son secteur. */
-      const sector = { flatten: flatten, scale: scale, angle0: list[i].angle0, angle1: list[i].angle1 };
-      const points = sectorRoute(plan, from, to, seed, sector);
-      const wet = waterCount(plan, points, limits.water);
-      /* Le repli « garde-fous sans l'eau » ne sert qu'au début : au-delà, la
-       * spirale s'aplatit et rentre vers le centre, et une comparaison de plus
-       * par tentative coûte cher pour rien. */
-      if (routeFits(points, list, taken, i, limits, wet)) chosen = points;
-      else if (!keepOuts && attempt < 6 && routeFits(points, list, taken, i, limits, 0)) keepOuts = points;
-    }
-    if (!chosen) {
-      /* Repli : la spirale nue. Elle reste dans son secteur (le séchage ne
-       * touche qu'au rayon), donc elle ne peut pas croiser sa voisine. */
-      chosen = keepOuts || sectorRoute(plan, from, to, base, { flatten: 1, angle0: list[i].angle0, angle1: list[i].angle1 });
-      attempt = ROUTE_ATTEMPTS;
-    }
-    taken.push(chosen);
-    routes.push({ tee: list[i].tee, hole: list[i].hole, route: chosen, attempt: attempt });
-  }
+  const routes = [];
+  let index = 0;
+  let attempt = 0;
+  let chosen = null;
+  let keepOuts = null;
+  let base = 0;
+  let started = false;
+  let done = false;
 
-  if (courseRoutesCache.size >= ROUTE_CACHE_LIMIT) {
-    courseRoutesCache.delete(courseRoutesCache.keys().next().value);
-  }
-  courseRoutesCache.set(key, routes);
-  return routes;
+  const beginHole = function () {
+    const entry = list[index];
+    base = mixSeeds(plan.seed, entry.tee[0], entry.tee[2], entry.hole[0], entry.hole[2]);
+    attempt = 0;
+    chosen = null;
+    keepOuts = null;
+    started = true;
+  };
+
+  const closeHole = function () {
+    taken.push(chosen);
+    routes.push({ tee: list[index].tee, hole: list[index].hole, route: chosen, attempt: attempt });
+    index++;
+    started = false;
+  };
+
+  return {
+    routes: routes,
+    tick: function () {
+      let work = 0;
+      if (index >= list.length) {
+        done = true;
+        return { done: true, routes: routes, work: 0 };
+      }
+      if (!started) beginHole();
+      while (index < list.length && work < ROUTE_ATTEMPTS_PER_TICK) {
+        if (!chosen && attempt < ROUTE_ATTEMPTS) {
+          const from = [list[index].tee[0], list[index].tee[2]];
+          const to = [list[index].hole[0], list[index].hole[2]];
+          /* 0 : la spirale ondulée ; 1 : la spirale NUE du seed de base —
+           * celle que `layoutSpots` a validée à sec (même seed, même secteur) ;
+           * ensuite, de plus en plus plate, et de plus en plus rentrée vers le
+           * centre. */
+          const flatten = attempt === 0 ? 0 : attempt === 1 ? 1 : Math.min(1, attempt / 4);
+          const step = attempt < 5 ? 0 : attempt - 4;
+          const scale = step === 0 ? 1 : clamp(1 - step * 0.1, 0.45, 1);
+          const seed = attempt <= 1 ? base : mixSeeds(base, attempt, 211);
+          const sector = { flatten: flatten, scale: scale, angle0: list[index].angle0, angle1: list[index].angle1 };
+          const points = sectorRoute(plan, from, to, seed, sector);
+          const wet = waterCount(plan, points, limits.water);
+          /* Le repli « garde-fous sans l'eau » ne sert qu'au début : au-delà, la
+           * spirale s'aplatit et rentre vers le centre, et une comparaison de
+           * plus par tentative coûte cher pour rien. */
+          if (routeFits(points, list, taken, index, limits, wet)) chosen = points;
+          else if (!keepOuts && attempt < 6 && routeFits(points, list, taken, index, limits, 0)) keepOuts = points;
+          attempt++;
+          work++;
+          continue;
+        }
+        if (!chosen) {
+          /* Repli : la spirale nue. Elle reste dans son secteur (le séchage ne
+           * touche qu'au rayon), donc elle ne peut pas croiser sa voisine. */
+          const from = [list[index].tee[0], list[index].tee[2]];
+          const to = [list[index].hole[0], list[index].hole[2]];
+          chosen =
+            keepOuts ||
+            sectorRoute(plan, from, to, base, { flatten: 1, angle0: list[index].angle0, angle1: list[index].angle1 });
+          attempt = ROUTE_ATTEMPTS;
+        }
+        closeHole();
+        if (index < list.length) beginHole();
+      }
+      if (index >= list.length) {
+        done = true;
+        return { done: true, routes: routes, work: work };
+      }
+      return { done: done, routes: routes, work: work };
+    },
+    /** Tout d'un coup (tests, code qui n'est pas dans un tick de jeu). */
+    run: function () {
+      while (!done) this.tick();
+      return routes;
+    },
+  };
 }
 
 /**
@@ -2001,6 +2077,31 @@ export function routeForHole(plan, holes, from, to) {
  * tombe à côté du green du précédent.
  */
 function layoutSpots(plan, options) {
+  return spotsProgress(plan, options).run();
+}
+
+/* Le budget d'un tick pour la recherche des emplacements : les rotations se
+ * construisent par six, se testent par trois, et les tracés séchés — les plus
+ * chers — un par un. */
+const SPOTS_BUILD_PER_TICK = 2;
+const SPOTS_BARE_PER_TICK = 3;
+
+/**
+ * Les emplacements des trous, calculés **en morceaux** : `tick()` fait une
+ * poignée de rotations et rend la main.
+ *
+ * Trois étapes, dans l'ordre — et chacune coûte cher assez pour mériter son
+ * propre tick :
+ *
+ *   1. construire les 24 rotations de l'anneau (les marques, décalées au sec) ;
+ *   2. tester la spirale **nue** de chacune : dès qu'une passe à la marge
+ *      voulue, c'est la bonne (le séchage ne fait que s'écarter de l'eau) ;
+ *   3. aucune : calculer pour de vrai les tracés séchés des huit premières, et
+ *      garder la plus sèche.
+ *
+ * Voir `layoutSpots` pour la version d'un seul coup (tests, code hors tick).
+ */
+function spotsProgress(plan, options) {
   const settings = GEN.course || {};
   const count = clamp(Math.round(Number(options && options.count) || Number(settings.holes) || 3), 1, 6);
   const ring = clamp(Number(options && options.ring) || Number(settings.ring) || 0.8, 0.3, 0.95);
@@ -2037,7 +2138,21 @@ function layoutSpots(plan, options) {
 
   const base = -Math.PI / 2 + (hash2D(plan.seed, 1, 71) - 0.5) * 0.5;
   const lakes = (plan && plan.lakes) || [];
-  if (!lakes.length) return spotsAt(base);
+  /* Sans lac, aucun tracé ne peut tomber dans l'eau : les marques de la
+   * rotation de base suffisent, et c'est immédiat. */
+  if (!lakes.length) {
+    let ready = null;
+    return {
+      spots: null,
+      tick: function () {
+        if (!ready) ready = spotsAt(base);
+        return { done: true, spots: ready, work: 0 };
+      },
+      run: function () {
+        return spotsAt(base);
+      },
+    };
+  }
 
   /* Un lac peut barrer un secteur entier : on fait alors **tourner le parcours**
    * (les trois trous ensemble, donc les secteurs restent disjoints) jusqu'à ce
@@ -2047,7 +2162,7 @@ function layoutSpots(plan, options) {
    * Le test de chaque rotation est la spirale **nue** (sans le séchage) : si elle
    * passe déjà à la marge voulue, le tracé définitif aussi — le séchage ne fait
    * que s'écarter de l'eau. C'est cent fois moins cher que de calculer les trois
-   * tracés séchés, et un clic de Play doit rester court. */
+   * tracés séchés. */
   const margin = routeWaterMargin();
   const bare = function (spots) {
     for (let i = 0; i < spots.length; i++) {
@@ -2065,43 +2180,84 @@ function layoutSpots(plan, options) {
   };
 
   const rotations = [];
-  for (let turn = 0; turn < 24; turn++) {
-    const spots = spotsAt(base + turn * 0.17);
-    if (spots.length >= count) rotations.push(spots);
-  }
-  if (!rotations.length) return [];
-
-  /* Premier passage, le moins cher : la spirale nue. Dès qu'une rotation passe
-   * à sec sans rien corriger, c'est la bonne — et le tracé définitif sera sec
-   * aussi, puisque le séchage ne fait que s'écarter de l'eau. */
-  for (let turn = 0; turn < rotations.length; turn++) {
-    if (bare(rotations[turn])) return rotations[turn];
-  }
-
-  /* Aucune : on calcule pour de vrai les tracés séchés des premières rotations,
-   * et on garde la plus sèche (le séchage sauve la plupart du temps). */
+  let built = 0;
+  let phase = "build";
+  let turn = 0;
   let best = null;
   let bestWet = Infinity;
-  for (let turn = 0; turn < rotations.length && turn < 8; turn++) {
-    const spots = rotations[turn];
-    let wet = 0;
-    for (let i = 0; i < spots.length && wet < bestWet; i++) {
-      const spot = spots[i];
-      const seed = mixSeeds(plan.seed, spot.tee[0], spot.tee[2], spot.hole[0], spot.hole[2]);
-      const points = sectorRoute(plan, [spot.tee[0], spot.tee[2]], [spot.hole[0], spot.hole[2]], seed, {
-        flatten: 1,
-        angle0: spot.angle0,
-        angle1: spot.angle1,
-      });
-      wet += waterCount(plan, points, margin);
-    }
-    if (wet < bestWet) {
-      bestWet = wet;
-      best = spots;
-    }
-    if (!wet) break;
-  }
-  return best || rotations[0];
+  let result = null;
+
+  return {
+    spots: null,
+    tick: function () {
+      if (result) return { done: true, spots: result, work: 0 };
+
+      if (phase === "build") {
+        let work = 0;
+        while (built < 24 && work < SPOTS_BUILD_PER_TICK) {
+          const spots = spotsAt(base + built * 0.17);
+          if (spots.length >= count) rotations.push(spots);
+          built++;
+          work++;
+        }
+        if (built >= 24) {
+          if (!rotations.length) {
+            result = [];
+            return { done: true, spots: result, work: work };
+          }
+          phase = "bare";
+          turn = 0;
+        }
+        return { done: false, spots: null, work: work };
+      }
+
+      if (phase === "bare") {
+        let work = 0;
+        while (turn < rotations.length && work < SPOTS_BARE_PER_TICK) {
+          work++;
+          if (bare(rotations[turn])) {
+            result = rotations[turn];
+            return { done: true, spots: result, work: work };
+          }
+          turn++;
+        }
+        if (turn >= rotations.length) {
+          phase = "dry";
+          turn = 0;
+        }
+        return { done: false, spots: null, work: work };
+      }
+
+      /* Les tracés séchés : une rotation par tick (c'est la passe chère). */
+      const spots = rotations[turn];
+      let wet = 0;
+      for (let i = 0; i < spots.length && wet < bestWet; i++) {
+        const spot = spots[i];
+        const seed = mixSeeds(plan.seed, spot.tee[0], spot.tee[2], spot.hole[0], spot.hole[2]);
+        const points = sectorRoute(plan, [spot.tee[0], spot.tee[2]], [spot.hole[0], spot.hole[2]], seed, {
+          flatten: 1,
+          angle0: spot.angle0,
+          angle1: spot.angle1,
+        });
+        wet += waterCount(plan, points, margin);
+      }
+      if (wet < bestWet) {
+        bestWet = wet;
+        best = spots;
+      }
+      turn++;
+      if (!wet || turn >= rotations.length || turn >= 8) {
+        result = best || rotations[0];
+        return { done: true, spots: result, work: 1 };
+      }
+      return { done: false, spots: null, work: 1 };
+    },
+    run: function () {
+      let state = this.tick();
+      while (!state.done) state = this.tick();
+      return state.spots;
+    },
+  };
 }
 
 /**
@@ -2120,20 +2276,90 @@ function layoutSpots(plan, options) {
  * @returns {Array<{tee:number[], hole:number[], par:number, route:number[][]}>}
  */
 export function layoutForPlan(plan, options) {
+  return layoutSteps(plan, options).run();
+}
+
+/**
+ * Le parcours d'une zone, calculé **en morceaux** : `tick()` fait un pas et rend
+ * la main.
+ *
+ * Un parcours de 256 × 256 coûte de 15 à 150 ms selon le seed (les rotations de
+ * l'anneau, puis les tracés, qui essaient jusqu'à 64 fois avant de trouver une
+ * route qui ne croise rien). Dans un tick du moteur, c'est trop : il coupe le
+ * code du monde (« World code tick: internalError: Interrupted »). Le calcul est
+ * donc étalé — quelques rotations par tick, puis quelques essais de tracé —
+ * pendant que le joueur regarde sa map se construire.
+ *
+ * Le résultat est **exactement** celui de `layoutForPlan` : même seed, mêmes
+ * trous, mêmes routes, et les routes sont mises dans le cache comme si
+ * `routesForCourse` les avait calculées (la peinture les retrouve sans rien
+ * recalculer).
+ *
+ * @returns {{tick:Function, run:Function, stage:string}}
+ */
+export function layoutSteps(plan, options) {
   const settings = GEN.course || {};
   const estimate = Math.max(1, Number(settings.shotEstimate) || 55);
   const halfWidth = Math.max(1, Math.round(Number(settings.halfWidth) || 4));
-  const spots = layoutSpots(plan, options);
-  const routes = routesForCourse(plan, spots);
-  const layout = [];
-  for (let i = 0; i < routes.length; i++) {
-    layout.push({
-      tee: routes[i].tee,
-      hole: routes[i].hole,
-      par: parForLength(polylineLength(routes[i].route), estimate),
-      route: routes[i].route,
-      halfWidth: halfWidth,
-    });
-  }
-  return layout;
+  const spacing = spotsProgress(plan, options);
+  let stage = "spots";
+  let spots = null;
+  let routing = null;
+  let layout = null;
+
+  const job = {
+    get stage() {
+      return stage;
+    },
+    get layout() {
+      return layout;
+    },
+    tick: function () {
+      if (layout) return { done: true, stage: "done", layout: layout, work: 0 };
+      if (!spots) {
+        const state = spacing.tick();
+        if (!state.done) return { done: false, stage: "spots", work: state.work };
+        spots = state.spots || [];
+        stage = "routes";
+        if (!spots.length) {
+          layout = [];
+          return { done: true, stage: "done", layout: layout, work: 0 };
+        }
+        routing = routeProgress(plan, spots);
+        return { done: false, stage: "routes", work: 0 };
+      }
+      const state = routing.tick();
+      if (!state.done) return { done: false, stage: "routes", work: state.work };
+      /* Même cache que `routesForCourse` : la peinture de la map retrouve son
+       * tracé au bloc près, sans le recalculer. */
+      const key = routeKeyOf(plan, normalizeHoles(spots));
+      if (courseRoutesCache.size >= ROUTE_CACHE_LIMIT) {
+        courseRoutesCache.delete(courseRoutesCache.keys().next().value);
+      }
+      courseRoutesCache.set(key, state.routes);
+      layout = [];
+      for (let i = 0; i < state.routes.length; i++) {
+        layout.push({
+          tee: state.routes[i].tee,
+          hole: state.routes[i].hole,
+          par: parForLength(polylineLength(state.routes[i].route), estimate),
+          route: state.routes[i].route,
+          halfWidth: halfWidth,
+          /* Le secteur des marques idéales : la peinture s'en sert pour
+           * retrouver exactement cette route (même clé de cache), au lieu de
+           * recalculer un tracé qui la croiserait peut-être. */
+          angle0: spots[i].angle0,
+          angle1: spots[i].angle1,
+        });
+      }
+      stage = "done";
+      return { done: true, stage: "done", layout: layout, work: 0 };
+    },
+    run: function () {
+      let state = this.tick();
+      while (!state.done) state = this.tick();
+      return state.layout;
+    },
+  };
+  return job;
 }

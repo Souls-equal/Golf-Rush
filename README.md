@@ -274,13 +274,19 @@ be taken to the tee.` :
   se tailler autour de lui au lieu d'attendre dans le Shop. La plaque est posée
   à la hauteur du futur sol, avec le bloc du sol : le terrain la recouvre en
   arrivant, il n'en reste rien ;
-- il programme le travail (les trous, puis la manche) au tick suivant
-  (`afterTicks`). Quand la map est jouable, la manche le téléporte **pour de
-  bon** à son départ — même s'il est tombé entre-temps, `standby` le rattrape
-  sur sa plaque.
+- il programme le travail au tick suivant : le **sol** commence à sortir de
+  terre tout de suite (c'est la génération habituelle, une dizaine de secondes),
+  et le **tracé du parcours** se calcule **en morceaux, à côté** — un pas par
+  tick (`layoutSteps`), parce qu'un parcours de 256 × 256 coûte de 15 à 150 ms
+  selon le seed, trois fois le budget d'un tick du moteur (`World code tick:
+  internalError: Interrupted`). L'herbe attend les trous
+  (`zones.markPendingLayout`) ; quand tout est là, la manche démarre et le
+  téléporte **pour de bon** à son départ — même s'il est tombé entre-temps,
+  `standby` le rattrape sur sa plaque.
 
 Un second clic pendant la construction répond `Your map is being built — one
-moment.` et ne relance rien : **une seule map se génère à la fois**. Ensuite :
+moment.` et ne relance rien : **une seule map se génère à la fois** — la garde
+tombe quand la manche démarre. Ensuite :
 
 1. **un seed** (`actions.mapSeed`) et **une taille** : 256 × 256 (`GEN.playSize`) ;
 2. **le terrain** : collines, lacs de sable et d'eau (`src/core/gen.js`) ;

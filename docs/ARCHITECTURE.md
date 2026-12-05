@@ -256,7 +256,8 @@ discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
 pathCells(from, to, opts)       ─► les colonnes du chemin départ → green (map à la main)
 routePoints(from, to, seed)     ─► le tracé d'une route, 4 à 6 virages (Catmull-Rom)
 routeCells(points, halfWidth)   ─► les colonnes d'une route
-layoutForPlan(plan)             ─► les trous générés : { tee, hole, par, route }
+layoutForPlan(plan)             ─► les trous générés : { tee, hole, par, route, angle0, angle1 }
+layoutSteps(plan).tick()        ─► le MÊME parcours, en morceaux (un pas par tick)
 parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
 ```
 
@@ -283,7 +284,10 @@ parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
   plan seul : départs sur un anneau (80 % de la demi-taille), greens à
   `insetShare` du rayon de l'anneau (55 %), un tracé par trou (`sectorRoute`,
   une spirale dans son propre secteur angulaire). La route n'est **pas**
-  enregistrée : elle se recalcule, donc elle suit un trou décalé ;
+  enregistrée : elle se recalcule, donc elle suit un trou décalé — mais chaque
+  trou garde le **secteur** (`angle0`/`angle1`) d'où son tracé est parti, et
+  c'est lui qui rend le recalcul fidèle (`routeForHole` retrouve la route du
+  plan, pas une autre) ;
 - **aucun passage ne va sur l'eau**. Deux garde-fous, dans cet ordre :
   `layoutSpots` **fait tourner le parcours** (les trois trous ensemble, donc les
   secteurs restent disjoints) jusqu'à ce que les trois tracés passent à la marge
@@ -567,6 +571,20 @@ au milieu de la zone, sur une plaque du bloc du sol posée à la hauteur du futu
 sol : `until` la rend dès que `rebuild.missing` est nul, et la manche le
 téléporte alors à son départ. `hold` le rattrape s'il passe sous la plaque, et
 le repose à son point de départ au bout de 2 400 ticks si la zone ne vient pas.
+
+**Le parcours se calcule en morceaux.** Un tracé de 256 × 256 coûte de 15 à
+150 ms selon le seed — trois fois le budget d'un tick du moteur, qui coupe alors
+le code du monde (`World code tick: internalError: Interrupted`). `layoutSteps`
+rend donc la main à chaque pas : deux rotations de l'anneau construites, trois
+testées à sec, ou quatre essais de tracé par tick (`SPOTS_BUILD_PER_TICK`,
+`SPOTS_BARE_PER_TICK`, `ROUTE_ATTEMPTS_PER_TICK`) — ~4 ms par tick, pour le même
+parcours au bloc près (`layoutForPlan` = `layoutSteps(...).run()`). Côté joueur,
+le calcul se fait **pendant** que le sol se construit : `zones.markPendingLayout`
+empêche `rebuild` de peindre l'herbe tant que les trous n'existent pas
+(`missing` répond `wait`), et la manche démarre dès que les deux sont finis.
+Même découpage pour la peinture : `rebuild` prépare **un trou par tick**, et les
+colonnes tondues sont prises dans les opérations déjà construites
+(`mowedFromOps`) au lieu d'être recalculées.
 
 **Aucune route n'en croise une autre.** `routesForCourse(plan, trous)` découpe le
 disque en trois secteurs angulaires disjoints (un par trou, dans l'ordre du
@@ -897,7 +915,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 10. Tests
 
-- `tests/gen.test.js` (21 cas) : la zone sans monde Bloxd — même seed = mêmes
+- `tests/gen.test.js` (23 cas) : la zone sans monde Bloxd — même seed = mêmes
   collines, `reliefShape` (l'amplitude suit la taille : 4 blocs sur 128, 8 sur
   256, et jamais deux blocs d'écart entre voisines), les **lacs** (du sable sous
   tous les blocs d'eau, la ligne du lac sort en sable puis en eau, le centre du
@@ -907,6 +925,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   `sectorRoute` + `layoutForPlan` : trois routes qui ne se croisent **jamais** —
   deux axes à plus de 10 blocs, aucune route dans le green d'un autre trou —,
   même seed mêmes routes au bloc près, et le tracé retrouvé par `routeForHole` ;
+  `layoutSteps` : le même parcours, en plus de cinq pas, chacun borné, et la
+  route peinte est bien celle du plan (le secteur d'un trou la retrouve) ;
   **aucune route sur l'eau** : sur six seeds à 256, tous les points d'axe sont à
   plus de trois blocs du bord de l'eau, et les zones plus petites restent
   sèches),

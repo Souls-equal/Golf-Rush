@@ -75,19 +75,28 @@ export function holding(playerId) {
   return holds.get(playerId) || null;
 }
 
-/** Lâche un joueur : il retombe dans le vide s'il était sur une plaque qui n'a
- * jamais reçu son sol, mais il n'est plus déplacé. */
-export function release(playerId) {
-  const timer = holds.get(playerId);
-  if (!timer) return false;
+/**
+ * Lâche un joueur : il n'est plus déplacé.
+ *
+ * @param {string} playerId
+ * @param {{restore?:boolean}} [options] `restore` = le reposer là où il était
+ *   avant la tenue (la map ne sera pas construite, il ne doit pas rester en
+ *   l'air au-dessus du vide).
+ */
+export function release(playerId, options) {
+  const entry = holds.get(playerId);
+  if (!entry) return false;
   holds.delete(playerId);
-  timer.stop();
+  entry.timer.stop();
+  if (options && options.restore && entry.from) {
+    place(playerId, entry.from[0], entry.from[1], entry.from[2]);
+  }
   return true;
 }
 
 export function releaseAll() {
-  holds.forEach(function (timer) {
-    timer.stop();
+  holds.forEach(function (entry) {
+    entry.timer.stop();
   });
   holds.clear();
 }
@@ -167,7 +176,7 @@ export function hold(playerId, point, options) {
    * place, pas au tick d'après — et la plaque doit être posée avant que le
    * terrain ne commence à sortir de terre. */
   const timer = everyTicks(attempt, HOLD_INTERVAL);
-  holds.set(playerId, timer);
+  holds.set(playerId, { timer: timer, from: from });
   attempt();
   return timer;
 }

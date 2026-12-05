@@ -15,11 +15,11 @@
  */
 
 import { GEN } from "../config.js";
-import { DEFAULT_PATH_MODE, PATH_MODES, heightAt, layoutForPlan, normalizeSeed, pathMode, planForSeed, seedFromText } from "../core/gen.js";
+import { DEFAULT_PATH_MODE, PATH_MODES, heightAt, layoutForPlan, layoutSteps, normalizeSeed, pathMode, planForSeed, seedFromText } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
-import { afterTicks } from "../utils/scheduler.js";
+import { afterTicks, everyTicks } from "../utils/scheduler.js";
 import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as forest from "./forest.js";
@@ -246,12 +246,10 @@ export function startCourse(playerId, courseId, options) {
   const holeIndex = options && options.holeIndex;
   /* `validation` : la manche qui fixe le par de la map (voir `publishCourse`). */
   const validation = !!(options && options.validation);
-  if (!Array.isArray(target.holes) || !target.holes.length) {
-    hud.shopError(playerId, [
-      text(target.name + " has no hole yet.", hud.COLOURS.bad),
-    ]);
-    return { ok: false };
-  }
+  /* La map n'est pas prête (sol à tailler, herbe à peindre, parcours en cours
+   * de calcul) : on prépare, et la manche démarrera d'elle-même. C'est AVANT le
+   * test des trous : une map du bouton Play n'a pas encore ses trous quand son
+   * terrain commence à sortir de terre. */
   if (rebuild.missing(target)) {
     rebuild.ensure(target, {
       playerId: playerId,
@@ -261,8 +259,24 @@ export function startCourse(playerId, courseId, options) {
     });
     return { ok: true, pending: true };
   }
+  if (!Array.isArray(target.holes) || !target.holes.length) {
+    hud.shopError(playerId, [
+      text(target.name + " has no hole yet.", hud.COLOURS.bad),
+    ]);
+    return { ok: false };
+  }
 
   const result = session.start(playerId, target, Date.now(), { holeIndex: holeIndex, validation: validation });
+  if (result.ok) {
+    /* La manche a pris le joueur : il n'a plus besoin de sa plaque de chantier,
+     * et la map qu'il regardait se construire n'est plus « en cours ». C'est ici
+     * que la garde tombe, exactement quand la partie démarre — pas au prochain
+     * passage d'une minuterie. */
+    standby.release(playerId);
+    if (!validation && target.kind === GENERATED_KIND && building.get(store.ownerKey(playerId) || String(playerId || "guest")) === target) {
+      building.delete(store.ownerKey(playerId) || String(playerId || "guest"));
+    }
+  }
   if (!result.ok) {
     hud.shopError(playerId, [text(result.reason + ".", hud.COLOURS.bad)]);
     return result;
@@ -358,15 +372,22 @@ export function newGeneratedCourse(playerId) {
  * Une map sans trou (`layout` vide : un seed sans terre ferme) est retirée du
  * lobby plutôt que laissée là, injouable.
  */
-export function layOutGenerated(playerId, made) {
+export function layOutGenerated(playerId, made, computed) {
   if (!made || !made.ok) return made || { ok: false };
-  const layout = layoutForPlan(made.plan);
+  /* `computed` : le parcours déjà calculé en morceaux (`layoutSteps`). Sans lui
+   * (tests, course), il se calcule d'un coup. */
+  const layout = computed || layoutForPlan(made.plan);
   if (!layout.length) {
     store.removeCourse(made.course.id);
     return { ok: false, reason: "layout" };
   }
   for (let i = 0; i < layout.length; i++) {
-    store.addHole(made.course, layout[i].tee, layout[i].hole, layout[i].par);
+    /* Les angles des anneaux partent avec le trou : la peinture retrouve ainsi
+     * exactement la route du plan, au lieu d'en recalculer une autre. */
+    store.addHole(made.course, layout[i].tee, layout[i].hole, layout[i].par, {
+      angle0: layout[i].angle0,
+      angle1: layout[i].angle1,
+    });
   }
   /* Elle est à lui, et elle est nommée : elle part dans sa base avec ses maps
    * bâties à la main (`store.saveOwnMaps`). */
@@ -429,10 +450,9 @@ export function playGenerated(playerId) {
   building.set(key, made.course);
 
   /* Debout sur le chantier : la plaque tombe à la hauteur du futur sol, et le
-   * joueur avec. `until` la rend dès que le terrain est complet — c'est la
-   * manche qui le téléporte ensuite, à son départ. C'est aussi ce qui lève la
-   * garde : une seule map se génère à la fois, tant que celle-ci n'est pas
-   * jouable. */
+   * joueur avec. `until` la rend dès que la map est jouable — c'est la manche
+   * qui le téléporte ensuite, à son départ. C'est aussi ce qui lève la garde :
+   * une seule map se génère à la fois, tant que celle-ci n'est pas jouable. */
   const done = function () {
     if (building.get(key) === made.course) building.delete(key);
   };
@@ -456,24 +476,80 @@ export function playGenerated(playerId) {
     text("· cutting the ground… stand by, you will be taken to the tee.", hud.COLOURS.info),
   ]);
 
+  /* Le tracé du parcours se calcule **en morceaux** : de 15 à 150 ms pour une
+   * zone de 256 × 256, selon le seed — trois fois le budget d'un tick du
+   * moteur, qui coupe alors le code du monde (« World code tick:
+   * internalError: Interrupted ») juste après le téléport. `layoutSteps` donne
+   * un pas par tick (~6 ms), et ce calcul se fait **pendant** que le sol se
+   * construit : `zones.markPendingLayout` dit à `rebuild` de ne pas peindre
+   * l'herbe tant que les trous n'existent pas. Le joueur, lui, voit sa map
+   * sortir de terre tout de suite. */
   afterTicks(function () {
-    let laid = null;
-    try {
-      laid = layOutGenerated(playerId, made);
-    } catch (error) {
-      done();
-      hud.shopError(playerId, [text("The map could not be generated — try again.", hud.COLOURS.bad)]);
-      return;
-    }
-    if (!laid.ok) {
-      done();
-      if (laid.reason === "layout") {
-        hud.shopError(playerId, [text("This seed has no dry ground to play on — try again.", hud.COLOURS.bad)]);
-      }
-      return;
-    }
+    /* Le sol d'abord : `startCourse` trouve une map pas prête et lance la
+     * génération tout de suite (le joueur voit son terrain sortir de terre),
+     * pendant que le parcours se calcule à côté. */
+    zones.markPendingLayout(made.course);
     const started = startCourse(playerId, made.course.id);
-    if (!started || !started.ok) hud.shopError(playerId, [text("The round could not start — try again.", hud.COLOURS.bad)]);
+    if (!started || !started.ok) {
+      zones.clearPendingLayout(made.course);
+      done();
+      standby.release(playerId, { restore: true });
+      return;
+    }
+
+    let timer = null;
+    /* Tout ce qui ne doit pas rester en plan : la map s'en va, l'attente de
+     * reconstruction aussi, et le joueur retourne là où il était (il est debout
+     * sur une plaque au-dessus d'un chantier qui n'aura pas lieu). */
+    const abandon = function (message) {
+      if (timer) timer.stop();
+      rebuild.cancel(made.course);
+      zones.clearPendingLayout(made.course);
+      store.removeCourse(made.course.id);
+      done();
+      standby.release(playerId, { restore: true });
+      hud.shopError(playerId, [text(message, hud.COLOURS.bad)]);
+    };
+
+    const job = layoutSteps(made.plan);
+    let ticks = 0;
+    let gone = false;
+    timer = everyTicks(function () {
+      ticks++;
+      let state = null;
+      try {
+        state = job.tick();
+      } catch (error) {
+        abandon("The map could not be generated — try again.");
+        return;
+      }
+      if (!state.done) {
+        /* Parti pendant le calcul : la map se finit (elle est à lui, elle
+         * l'attendra), mais personne ne sera téléporté à son départ. */
+        if (!gone && typeof api.playerIsInGame === "function" && !api.playerIsInGame(playerId)) gone = true;
+        /* Un parcours se trouve en une centaine de pas ; au-delà, quelque chose
+         * ne vient pas comme prévu et il vaut mieux le dire que tourner en
+         * rond. */
+        if (ticks < 1200) return;
+        abandon("The map could not be generated — try again.");
+        return;
+      }
+      timer.stop();
+      let laid = null;
+      try {
+        laid = layOutGenerated(playerId, made, state.layout);
+      } catch (error) {
+        laid = { ok: false };
+      }
+      if (!laid.ok) {
+        abandon("This seed has no dry ground to play on — try again.");
+        return;
+      }
+      /* Les trous sont là : l'herbe peut y aller. `rebuild` repasse de
+       * lui-même (`wait` → `grass` → la manche), rien à pousser d'ici. */
+      zones.clearPendingLayout(made.course);
+      if (gone) done();
+    }, 1);
   }, 1);
   return { ok: true, pending: true, course: made.course, seed: made.seed };
 }
