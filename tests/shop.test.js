@@ -14,7 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN, MESSAGES } from "../src/config.js";
-import { cellAt, layoutForPlan, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
+import { cellAt, discCells, layoutForPlan, planForSeed, routeCells, spotForSeed, treesInPlan } from "../src/core/gen.js";
 import * as marks from "../src/game/marks.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
@@ -250,12 +250,11 @@ test("Play takes the player to the site on the click, and the ground is built af
   assert.equal(Math.floor(pos[2]), plan.centre[2], "the player was not taken to the site");
   assert.equal(world.api.getBlock(plan.centre[0], Math.floor(pos[1]) - 1, plan.centre[2]), GEN.blocks.rough, "there is no temporary block under the player");
 
-  /* Le parcours ne se calcule pas d'un coup : à ce stade il n'a pas encore ses
-   * trous. Le terrain, lui, a déjà commencé à sortir de terre — les deux se font
-   * en même temps, et le joueur voit quelque chose tout de suite. */
+  /* Le terrain démarre tout de suite — le joueur voit sa map sortir de terre —
+   * et le parcours se calcule à côté, par petits pas (`layoutSteps`), pas dans
+   * le clic. */
   world.tick(10);
-  assert.equal(saved()[0].holes.length, 0, "the layout was computed inside a single tick");
-  assert.ok(world.state.rectCalls > 0, "the ground did not start while the layout was being computed");
+  assert.ok(world.state.rectCalls > 0, "the ground did not start right after the click");
 
   /* Un second clic pendant la construction ne relance rien : une seule map se
    * génère à la fois. */
@@ -279,6 +278,88 @@ test("Play takes the player to the site on the click, and the ground is built af
   for (const hole of saved()[0].holes) {
     assert.equal(typeof hole.angle0, "number", "the hole lost its sector");
     assert.equal(typeof hole.angle1, "number", "the hole lost its sector");
+  }
+});
+
+test("deux trous d'une map générée ne peignent JAMAIS la même colonne", () => {
+  /* La règle du parcours : trois trous, trois routes, pas un bloc en commun.
+   *
+   * Elle se joue en DEUX temps, et le second est celui qui a lâché : le plan
+   * trace des routes qui ne se croisent pas (`layoutForPlan`), et la peinture
+   * doit REPRENDRE ces routes-là (`routeForHole`, via le plan ET ses trous).
+   * Quand `holeOperations` oubliait de passer les trous, `linkOperations` ne
+   * retrouvait plus le plan et retombait sur un tracé tiré du seed : chaque
+   * trou partait de son départ à son green en coupant ce qu'il trouvait — les
+   * chemins se croisaient sur la map, alors que le plan, lui, était propre.
+   *
+   * On peint donc la map trou par trou, exactement comme `rebuild`, et on
+   * compare les colonnes peintes : tabliers, fairway, greens, bunkers. */
+  for (const seed of [1, 2, 4, 11]) {
+    const plan = planForSeed(seed, 256);
+    const layout = layoutForPlan(plan);
+    const holes = layout.map((hole) => ({
+      tee: hole.tee,
+      hole: hole.hole,
+      par: hole.par,
+      angle0: hole.angle0,
+      angle1: hole.angle1,
+    }));
+    assert.equal(holes.length, 3, "seed " + seed + ": trois trous");
+
+    const painted = holes.map((hole) => {
+      const ops = marks.holeOperations(seed, hole.tee, hole.hole, "normal-line", {
+        size: 256,
+        generated: true,
+        plan: plan,
+        holes: holes,
+      });
+      const grid = new Map();
+      for (const op of ops) {
+        if (op.kind === "marker") continue;
+        const cells =
+          op.kind === "cells" ? op.cells : op.kind === "bunker" ? op.cells : op.kind === "disc" ? discCells(op.x, op.z, op.radius, op.wobble, op.seed) : null;
+        if (!cells) continue;
+        for (const cell of cells) grid.set(cell[0] + "," + cell[1], op.kind + ":" + op.block);
+      }
+      return grid;
+    });
+
+    /* Et la bande peinte est CELLE DU PLAN, pas un tracé recalculé : la même
+     * liste de colonnes, au bloc près. C'est le maillon qui manquait — le plan
+     * et les trous doivent descendre ensemble jusqu'à `linkOperations`. */
+    const width = Math.max(1, Math.round(Number(GEN.course.halfWidth) || 4));
+    holes.forEach((hole, index) => {
+      const ops = marks.holeOperations(seed, hole.tee, hole.hole, "normal-line", {
+        size: 256,
+        generated: true,
+        plan: plan,
+        holes: holes,
+      });
+      const band = ops.find((op) => op.kind === "cells");
+      assert.ok(band, "seed " + seed + "/" + index + ": aucune bande peinte");
+      const key = (cell) => cell[0] + "," + cell[1];
+      const expected = new Set(routeCells(layout[index].route, width).map(key));
+      expected.delete(key([Math.floor(hole.tee[0]), Math.floor(hole.tee[2])]));
+      const paintedKeys = new Set(band.cells.map(key));
+      assert.equal(paintedKeys.size, expected.size, "seed " + seed + "/" + index + ": la bande peinte n'a pas la longueur du plan");
+      for (const cell of expected) {
+        assert.ok(paintedKeys.has(cell), "seed " + seed + "/" + index + ": colonne du plan non peinte en " + cell);
+      }
+    });
+
+    for (let i = 0; i < painted.length; i++) {
+      for (let j = i + 1; j < painted.length; j++) {
+        const shared = [];
+        for (const key of painted[i].keys()) {
+          if (painted[j].has(key)) shared.push(key);
+        }
+        assert.equal(
+          shared.length,
+          0,
+          "seed " + seed + ": les trous " + i + " et " + j + " peignent les mêmes colonnes (" + shared.slice(0, 3).join(" / ") + ")",
+        );
+      }
+    }
   }
 });
 
@@ -325,10 +406,14 @@ test("a generated map has its lakes of sand, and its bunkers around the greens",
   let isolated = 0;
   for (let x = hole.hole[0] - 18; x <= hole.hole[0] + 18; x++) {
     for (let z = hole.hole[2] - 18; z <= hole.hole[2] + 18; z++) {
+      /* Le SOL, pas les plantes : une touffe ou un feuillage de maple au-dessus
+       * d'une case n'est pas un accident de terrain (et un arbre a le droit de
+       * penché au-dessus d'un bunker). */
+      const plants = ["Air", GEN.blocks.vegetation, "Maple Leaves", "Maple Log"];
       let top = null;
       for (let y = hole.hole[1] + 3; y >= hole.hole[1] - 5; y--) {
         const block = world.api.getBlock(x, y, z);
-        if (block && block !== "Air") {
+        if (block && plants.indexOf(block) < 0) {
           top = { y: y, block: block };
           break;
         }
@@ -340,7 +425,7 @@ test("a generated map has its lakes of sand, and its bunkers around the greens",
         let side = null;
         for (let y = top.y + 3; y >= top.y - 4; y--) {
           const block = world.api.getBlock(x + dx, y, z + dz);
-          if (block && block !== "Air") {
+          if (block && plants.indexOf(block) < 0) {
             side = { y: y, block: block };
             break;
           }

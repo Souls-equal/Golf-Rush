@@ -281,13 +281,17 @@ parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
   sable **puis** l'eau. Une case de plage plus basse que l'eau est noyée et
   devient du sable aussi : sous chaque bloc d'eau, du sable ;
 - les **trous et les routes** d'un parcours généré (`layoutForPlan`) viennent du
-  plan seul : départs sur un anneau (80 % de la demi-taille), greens à
-  `insetShare` du rayon de l'anneau (55 %), un tracé par trou (`sectorRoute`,
-  une spirale dans son propre secteur angulaire). La route n'est **pas**
-  enregistrée : elle se recalcule, donc elle suit un trou décalé — mais chaque
-  trou garde le **secteur** (`angle0`/`angle1`) d'où son tracé est parti, et
-  c'est lui qui rend le recalcul fidèle (`routeForHole` retrouve la route du
-  plan, pas une autre) ;
+  plan seul : départs sur un anneau (84 % de la demi-taille), greens à
+  `insetShare` du rayon de l'anneau (74 % : eux aussi près du bord), un tracé
+  par trou (`sectorRoute`, une spirale dans son propre secteur angulaire). Le
+  tour de la carte est découpé en `count` secteurs de 120°, et chaque secteur
+  est **écorné** de `min(0.3 × secteur, 0.62 rad)` : le green d'un trou et le
+  départ du suivant ne se touchent jamais, les trois parcours sont **opposés**
+  sur la carte, et le milieu du terrain — souvent occupé par un lac — reste
+  libre. La route n'est **pas** enregistrée : elle se recalcule, donc elle suit
+  un trou décalé — mais chaque trou garde le **secteur** (`angle0`/`angle1`)
+  d'où son tracé est parti, et c'est lui qui rend le recalcul fidèle
+  (`routeForHole` retrouve la route du plan, pas une autre) ;
 - **aucun passage ne va sur l'eau**. Deux garde-fous, dans cet ordre :
   `layoutSpots` **fait tourner le parcours** (les trois trous ensemble, donc les
   secteurs restent disjoints) jusqu'à ce que les trois tracés passent à la marge
@@ -585,6 +589,16 @@ empêche `rebuild` de peindre l'herbe tant que les trous n'existent pas
 Même découpage pour la peinture : `rebuild` prépare **un trou par tick**, et les
 colonnes tondues sont prises dans les opérations déjà construites
 (`mowedFromOps`) au lieu d'être recalculées.
+
+**Aucune route n'en croise une autre — à condition que la peinture prenne CE
+tracé-là.** Le plan est propre par construction (secteurs disjoints), mais
+`marks.holeOperations` passe à `linkOperations` le plan **et ses trous** : c'est
+`routeForHole(plan, holes, …)` qui retrouve la route du plan. Sans les trous,
+`linkOperations` ne retrouve rien et retombe sur `routePoints` — un tracé tiré
+du seed, joli mais libre de couper la route voisine, et c'est ce qu'on voyait
+sur les maps : les chemins se croisaient alors que le plan était bon. Un test
+le vérifie colonne par colonne (deux trous d'une map générée ne peignent jamais
+la même colonne, et la bande peinte est exactement `routeCells(route du plan)`).
 
 **Aucune route n'en croise une autre.** `routesForCourse(plan, trous)` découpe le
 disque en trois secteurs angulaires disjoints (un par trou, dans l'ordre du
@@ -964,7 +978,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   course, les arrivées avec leur place puis la table qui ferme la course, l'Ice
   Cube qui remet la vitesse à zéro, le Fog Horn qui efface puis redessine la
   flèche, et la recharge automatique au bout de 30 s.
-- `tests/shop.test.js` (26 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (27 cas) : charge le bundle, vérifie que le Shop a ses
   **trois** catégories (Play, Create, Race), le seed en premier bouton, aucun
   bouton d'info ni « New map », **plus un seul bouton de trou** (le parcours est
   généré) et **aucun prix**, que `Play` dit exactement « Play in a generated

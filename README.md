@@ -290,21 +290,25 @@ tombe quand la manche démarre. Ensuite :
 
 1. **un seed** (`actions.mapSeed`) et **une taille** : 256 × 256 (`GEN.playSize`) ;
 2. **le terrain** : collines, lacs de sable et d'eau (`src/core/gen.js`) ;
-3. **les trous** (`layoutForPlan`) : trois départs sur un anneau à 80 % de la
-   demi-taille, les greens à 55 % du rayon de l'anneau — le départ d'un trou
-   tombe donc à côté du green du précédent, comme sur un vrai parcours. Chaque
-   trou a de la place : tablier de départ de **10 blocs** de rayon, anneau de
-   **20** autour du trou, green de **11**. Un point noyé est ramené sur la terre
-   ferme (`drySpot`, recherche en couronnes) ; et si un lac barre un secteur, le
-   parcours **tourne** (les trois trous ensemble, donc les secteurs restent
-   disjoints) jusqu'à ce que les trois tracés passent à sec ;
+3. **les trous** (`layoutForPlan`) : trois départs sur un anneau à 84 % de la
+   demi-taille, les greens à 74 % du rayon de l'anneau — les deux près du bord.
+   Chaque trou garde **son tiers de la carte**, en laissant un vide de chaque
+   côté de sa frontière : les trois parcours sont **opposés**, chacun sur son
+   côté, et le milieu du terrain reste libre. Chaque trou a de la place :
+   tablier de départ de **10 blocs** de rayon, anneau de **20** autour du trou,
+   green de **11**. Un point noyé est ramené sur la terre ferme (`drySpot`,
+   recherche en couronnes) ; et si un lac barre un secteur, le parcours
+   **tourne** (les trois trous ensemble, donc les secteurs restent disjoints)
+   jusqu'à ce que les trois tracés passent à sec ;
 4. **les routes** (`sectorRoute`) : chaque route est une **spirale dans son
    propre secteur** du disque — elle tourne de 120° autour du green, du départ
    vers le trou, en ondulant. Les secteurs sont **disjoints** et une route ne
    revient jamais en arrière : deux routes d'une même map **ne peuvent pas se
-   croiser**, pas même se toucher (14 à 29 blocs entre deux axes à 256 × 256,
+   croiser**, pas même se toucher (63 à 75 blocs entre deux axes à 256 × 256,
    pour des bandes de 9). Le tracé n'est **pas** enregistré : il vient du plan
-   (seed + positions des trois trous), et la peinture le retrouve au bloc près.
+   (seed + positions des trois trous) et de son **secteur**, et la peinture le
+   retrouve au bloc près — c'est elle qui peignait autre chose autrefois, et
+   faisait se croiser les chemins d'une map dont le plan, lui, était propre.
    **Aucune route ne passe sur l'eau** : un point qui tombe dans la marge d'un
    lac corrige son **rayon** — il rentre vers le centre ou sort un peu, jamais
    son cap —, donc il **fait le tour du lac** sans sortir de son secteur (et
@@ -312,8 +316,10 @@ tombe quand la manche démarre. Ensuite :
    green, qui ne bougent pas ;
 5. **les bunkers** (`marks.bunkerOperations`) : **un ou deux disques de sable**
    autour de chaque green, de **14 à 20 blocs de diamètre**, à 18 blocs du trou —
-   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec, et rogne le
-   disque au bord du lac plutôt que de descendre dans son lit). Le sable
+   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec ; un disque
+   qui touche la plage est **refusé** — la berge descend de deux blocs sous le
+   sable, le bunker pendrait au-dessus du vide —, quitte à ce que ce trou n'ait
+   pas de bunker de ce côté). Le sable
    est posé **au ras de l'herbe**, à la hauteur lue dans le plan : pas un bloc de
    vide, pas une poche d'air, pas un sable isolé. La hauteur ne se relit jamais
    sur place — sinon la case creusée avant abaissait la surface de sa voisine, et
@@ -333,10 +339,10 @@ liste de colonnes — pas une couleur — qui dit où le parcours passe).
 
 ![Une map générée, vue de dessus](docs/generated-map-preview.png)
 
-*Le seed 2, vu du ciel : trois trous, leurs routes tondues, leurs greens, les
-bunkers de sable, un lac et sa plage, et les bosquets de maple dans le rough.
-Image rendue depuis `src/core/gen.js` — elle n'est pas peinte à la main, comme le
-terrain.*
+*Le seed 1, vu du ciel : trois trous **opposés**, chacun sur son côté de la
+carte, leurs routes tondues (une couleur par trou, pour les distinguer ici), leurs
+greens, les bunkers de sable, et le milieu du terrain laissé libre. Image rendue
+depuis `src/core/gen.js` — elle n'est pas peinte à la main, comme le terrain.*
 
 **Les maps générées s'ajoutent, elles ne se remplacent pas.** Chacune est nommée
 `Course 1`, `Course 2`… — le plus grand numéro déjà pris dans le lobby, plus un,

@@ -2104,9 +2104,14 @@ const SPOTS_BARE_PER_TICK = 3;
 function spotsProgress(plan, options) {
   const settings = GEN.course || {};
   const count = clamp(Math.round(Number(options && options.count) || Number(settings.holes) || 3), 1, 6);
-  const ring = clamp(Number(options && options.ring) || Number(settings.ring) || 0.8, 0.3, 0.95);
+  const ring = clamp(Number(options && options.ring) || Number(settings.ring) || 0.84, 0.3, 0.95);
   const radius = Math.max(20, Math.round(plan.half * ring));
-  const share = clamp(settings.insetShare === undefined ? 0.45 : Number(settings.insetShare), 0.1, 0.9);
+  const share = clamp(settings.insetShare === undefined ? 0.26 : Number(settings.insetShare), 0.05, 0.9);
+  /* L'écart entre deux secteurs : chaque trou laisse un vide de chaque côté de
+   * sa frontière, si bien que le green d'un trou et le départ du suivant ne se
+   * touchent jamais — ils sont « opposés » sur la carte, chacun chez lui. */
+  const wedge = (Math.PI * 2) / count;
+  const gap = Math.min(wedge * 0.3, 0.62);
   const greenRadius = Math.max(10, Math.round(radius * (1 - share)));
   const pads = GEN.pads || {};
   const bunkers = GEN.bunkers || {};
@@ -2122,16 +2127,15 @@ function spotsProgress(plan, options) {
   const spotsAt = function (phase) {
     const spots = [];
     for (let i = 0; i < count; i++) {
-      const tee = drySpot(plan, ringPoint(plan.centre, radius, phase + (i * Math.PI * 2) / count), teeClearance);
-      const hole = drySpot(plan, ringPoint(plan.centre, greenRadius, phase + ((i + 1) * Math.PI * 2) / count), holeClearance);
+      /* Le secteur du trou, écarté de la frontière des deux côtés : le départ
+       * ouvre le secteur, le green le ferme, et la route ne sort jamais de là. */
+      const angle0 = phase + i * wedge + gap / 2;
+      const angle1 = phase + (i + 1) * wedge - gap / 2;
+      const tee = drySpot(plan, ringPoint(plan.centre, radius, angle0), teeClearance);
+      const hole = drySpot(plan, ringPoint(plan.centre, greenRadius, angle1), holeClearance);
       if (!tee || !hole) continue;
       if (Math.hypot(tee[0] - hole[0], tee[2] - hole[2]) < 40) continue;
-      spots.push({
-        tee: tee,
-        hole: hole,
-        angle0: phase + (i * Math.PI * 2) / count,
-        angle1: phase + ((i + 1) * Math.PI * 2) / count,
-      });
+      spots.push({ tee: tee, hole: hole, angle0: angle0, angle1: angle1 });
     }
     return spots;
   };
