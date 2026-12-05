@@ -309,11 +309,20 @@ tombe quand la manche démarre. Ensuite :
    (seed + positions des trois trous) et de son **secteur**, et la peinture le
    retrouve au bloc près — c'est elle qui peignait autre chose autrefois, et
    faisait se croiser les chemins d'une map dont le plan, lui, était propre.
-   **Aucune route ne passe sur l'eau** : un point qui tombe dans la marge d'un
-   lac corrige son **rayon** — il rentre vers le centre ou sort un peu, jamais
-   son cap —, donc il **fait le tour du lac** sans sortir de son secteur (et
-   sans pouvoir croiser la route voisine). L'écart s'éteint près du départ et du
-   green, qui ne bougent pas ;
+   **Aucune route ne touche l'eau — jamais**, et c'est garanti deux fois. Pendant
+   le tracé, un point qui tombe dans la marge d'un lac corrige son **rayon** — il
+   rentre vers le centre ou sort un peu, jamais son cap —, donc il **fait le tour
+   du lac** dans son secteur. Mais ce séchage-là s'arrête aux bords du couloir
+   (l'écart s'éteint près des marques, pour ne pas rejoindre la route voisine) :
+   un lac posé pile sur ces bords y laissait encore passer un point. Alors le
+   **dernier mot est au lac** — un point encore mouillé s'écarte du rivage en
+   s'éloissant *ou* en se rapprochant du centre, autant de blocs qu'il faut, sans
+   limite de couloir ; c'est au plan de vérifier ensuite qu'il ne frôle pas la
+   route d'un autre trou (`routeFits`). Et si aucune des 72 rotations de l'anneau
+   ne donne trois tracés secs, c'est la plus sèche qui part — mais elle non plus
+   ne touche pas l'eau. Mesure : sur 300 seeds, l'axe d'une route reste à **9
+   blocs** au moins du rivage (la marge de la bande peinte), et **aucune colonne
+   peinte n'est sur l'eau** ;
 5. **les bunkers** (`marks.bunkerOperations`) : **un ou deux disques de sable**
    autour de chaque green, de **14 à 20 blocs de diamètre**, à 18 blocs du trou —
    jamais dans l'eau (le code essaie les angles jusqu'à un coin sec ; un disque
@@ -351,6 +360,14 @@ main : elle apparaît dans **Play → A player's map**, se rejoue à volonté, e
 part avec son auteur dans sa sauvegarde personnelle (`store.saveOwnMaps`), donc
 elle revient avec lui sur un autre serveur. **Aucun maximum** : chaque clic pose
 une map de plus, et leurs blocs restent où ils sont, à 100 000 blocs des autres.
+
+Cette liste qui grossit ne tient pas dans une seule écriture de base : Bloxd
+refuse un argument trop long (`InternalError: Argument too large` — une erreur
+qui ne se rattrape **pas**, qui coupe le tick du clic). Elle est donc rangée
+**en morceaux** : jamais plus de 800 caractères par appel, les morceaux dans des
+clés numérotées (`clé#1`, `clé#2`…) et un en-tête `chunks:<n>` dans la clé
+d'origine (`src/game/store.js`). Une valeur courte garde son JSON tel quel — les
+bases déjà remplies se relisent sans rien changer.
 
 ---
 
@@ -398,7 +415,12 @@ le vérifie (`tests/gen.test.js`).
   déborder —, le lit descend de `depth` blocs, et **tout ce qui est sous l'eau
   est du sable** (`Sand` sur toute la colonne immergée, pas seulement la
   dernière couche). Une plage de deux blocs fait le tour du lac : une marche
-  d'un bloc au bord, jamais une falaise. Les lacs sont pour la **map de Play**
+  d'un bloc au bord, jamais une falaise. Le sol, lui, **descend jusqu'au lit**
+  sous la rive (`lakeFloorNear`) : à l'endroit où la berge rencontre une pente
+  qui monte, la colonne se remplit entre le lit et la falaise voisine au lieu de
+  s'arrêter à la hauteur de la berge — sans ça, il restait **quelques blocs
+  d'air** entre le bord du lac et la pente, une fissure qui suivait tout le
+  rivage (jusqu'à 148 colonnes sur une seule map). Les lacs sont pour la **map de Play**
   (256 × 256) : sous cette taille, l'anneau des départs est trop mince pour
   qu'un tracé fasse le tour de l'eau sans sortir de son secteur — une zone de
   test (48/64/96) comme une zone de création (128/192) reste donc **sèche**. Et

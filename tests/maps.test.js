@@ -28,8 +28,7 @@ function surfaceOf(world, spot, x, z) {
 
 /** La fiche d'une map dans la base du LOBBY (là où l'emplacement est noté). */
 function lobbyCourse(world, id) {
-  const raw = world.state.lobbyDb.get("golfrush.courses.v1");
-  const list = raw ? JSON.parse(raw) : [];
+  const list = world.lobbyJson();
   for (let i = 0; i < list.length; i++) {
     if (list[i].id === id) return list[i];
   }
@@ -39,8 +38,8 @@ function lobbyCourse(world, id) {
 /** Le contenu de la sauvegarde personnelle d'un joueur. */
 function archiveOf(world, playerId) {
   const bucket = world.state.playerDb.get(playerId);
-  const raw = bucket ? bucket.get(MAPS_KEY) : null;
-  return raw ? JSON.parse(raw) : null;
+  if (!bucket || !(bucket.has(MAPS_KEY) || bucket.has(MAPS_KEY + "#1"))) return null;
+  return world.playerJson(playerId, MAPS_KEY);
 }
 
 test("une map créée est sauvegardée dans la base personnelle de son auteur", () => {
@@ -227,7 +226,7 @@ test("un lobby qui redémarre retrouve l'emplacement et ne refait pas son sol", 
   first.tick(300);
   first.buy("p1", "create.publish", "Sunset Links");
 
-  const known = JSON.parse(first.state.lobbyDb.get("golfrush.courses.v1"));
+  const known = first.lobbyJson();
   let saved = null;
   for (let i = 0; i < known.length; i++) if (known[i].name === "Sunset Links") saved = known[i];
   assert.ok(saved, "the map is not in the lobby table");
@@ -285,7 +284,7 @@ test("un lobby oublie les maps qu'il a vues il y a le plus longtemps", () => {
   world.state.playerDb.set("p2", new Map([[MAPS_KEY, JSON.stringify(archive2)]]));
   join(world, "p2");
 
-  const list = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const list = world.lobbyJson();
   /* Seules les maps ATTRAPÉES comptent : celles `config.js` et celles créées
    * sur place ne partent jamais. */
   const names = list
