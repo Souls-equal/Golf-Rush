@@ -210,6 +210,11 @@ devenue **Start**, et **tout le monde part en même temps** sur le même trou
 (« Go! »). Le bouton reste **Leave** pour les autres : on sort d'une compétition
 qui n'a pas commencé.
 
+**L'hôte est posé sur la plaque de départ**, et cette plaque ne le lance pas :
+tant qu'une compétition attend, elle est ignorée pour ceux qui y sont. Sans ça,
+l'hôte téléporté sur son propre départ démarrait une manche solo, et la
+compétition se fermait au tick suivant en annonçant qu'il était parti.
+
 C'est une course sur le parcours entier : **le premier au dernier trou gagne**.
 Chaque arrivée est annoncée avec sa place et son temps
 (« Alice finishes 1/2 · 1:24 · 9 strokes »), et la dernière arrivée ferme la

@@ -98,6 +98,71 @@ function sink(world, ballId) {
   world.api.setPosition(ballId, 10.5, 20.5, 10.5);
 }
 
+/* ------------------------------------------------------------------ *\
+ * La plaque de départ ne doit pas voler la compétition
+ * ------------------------------------------------------------------ */
+
+/** Le nombre de balles en jeu (une par coureur). */
+function balls(world) {
+  return Array.from(world.state.mobs.values()).filter((mob) => mob.type === "NPC");
+}
+
+test("the host's own tee does not start a round behind the competition's back", () => {
+  const world = twoRacers();
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.playMap("p1", "Sunset Links", "Start a competition");
+
+  /* Ouvrir la compétition POSE l'hôte sur le départ de la map — donc sur la
+   * plaque qui lance une manche tout seul. Le moteur appelle donc
+   * `onBlockStandStart` juste après. */
+  assert.equal(world.api.getPosition("p1")[1], 21.05, "the host was not put on the tee");
+  world.callbacks.onBlockStandStart("p1", 2, 20, 2);
+  world.tick(20);
+
+  assert.doesNotMatch(world.text(), /Starting "Sunset Links"/, "the tee started a solo round for the host");
+  assert.doesNotMatch(world.text(), /competition is off/, "the competition closed itself");
+  assert.equal(world.courseCase("p1", "Sunset Links").buyButtonText, "Start", "the host lost the competition");
+  assert.equal(balls(world).length, 0, "a ball appeared for the host");
+
+  /* Et le départ groupé fonctionne toujours, avec les deux joueurs. */
+  world.playMap("p2", "Sunset Links");
+  world.playMap("p1", "Sunset Links");
+  waitFor(world, /Go!/, 50);
+  assert.equal(balls(world).length, 2, "the two racers did not get a ball each");
+});
+
+test("a guest who steps on the tee waits for the host as well", () => {
+  const world = twoRacers();
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  world.playMap("p1", "Sunset Links", "Start a competition");
+  world.playMap("p2", "Sunset Links");
+  assert.equal(world.courseCase("p2", "Sunset Links").buyButtonText, "Leave");
+
+  /* Le joueur invité marche sur sa plaque de départ : il attend, il ne part
+   * pas en solo. */
+  world.callbacks.onBlockStandStart("p2", 2, 20, 2);
+  world.tick(20);
+
+  assert.doesNotMatch(world.text(), /Starting "Sunset Links"/, "the tee started a solo round for the guest");
+  assert.equal(world.courseCase("p2", "Sunset Links").buyButtonText, "Leave", "the guest left the competition");
+  assert.equal(balls(world).length, 0, "a ball appeared for the guest");
+});
+
+test("a host who really leaves closes the competition — and says so", () => {
+  const world = twoRacers();
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.playMap("p1", "Sunset Links", "Start a competition");
+  world.playMap("p2", "Sunset Links");
+
+  /* L'hôte quitte le monde : plus personne ne peut donner le départ. */
+  world.state.players.delete("p1");
+  world.tick(5);
+
+  assert.match(world.text(), /The competition is off: its host left/, "the competition stayed open without its host");
+  assert.doesNotMatch(world.text(), /its host started a round/);
+  assert.equal(world.courseCase("p2", "Sunset Links").buyButtonText, "Play", "the guest stayed in a dead competition");
+});
+
 test("two players who join the competition start together, on the same hole", () => {
   const world = twoRacers();
   world.callbacks.onPlayerToggledShopMenu("p1", true);

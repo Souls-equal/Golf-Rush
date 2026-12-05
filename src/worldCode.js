@@ -164,6 +164,12 @@ onBlockStandStart = (playerId, x, y, z) => {
   try {
     bootstrap();
     if (session.isPlaying(playerId)) return;
+    /* Un joueur qui attend une compétition est posé SUR la plaque de départ de
+     * la map (l'hôte y est téléporté à l'ouverture) : c'est le départ groupé
+     * qui le lance, pas la plaque. Sans cette garde, l'hôte téléporté sur sa
+     * propre plaque démarrait une manche solo, et la compétition se fermait au
+     * tick suivant (« its host left »). */
+    if (race.isWaiting(playerId)) return;
     /* N'importe quelle map qui a un trou se lance en marchant sur son départ :
      * elle n'a pas de permission à donner (voir `store.canPlay`). */
     const target = store.courseStartingAt(x, y, z);
