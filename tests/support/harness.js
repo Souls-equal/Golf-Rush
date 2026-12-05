@@ -428,6 +428,34 @@ export function createWorld() {
       for (const [, value] of state.shop) if (value.key === itemKey) return value;
       return null;
     },
+    /** Les cases des maps, telles que CE joueur les voit (visibles, en haut d'abord). */
+    courseCases(playerId) {
+      const own = state.playerShop.get(playerId) || new Map();
+      const list = [];
+      for (const [, value] of own) {
+        if (value.itemKey.indexOf("play.map.") !== 0) continue;
+        if (value.hidden) continue;
+        list.push(value);
+      }
+      list.sort((a, b) => (b.sortPriority || 0) - (a.sortPriority || 0));
+      return list;
+    },
+    /** La case d'une map, par le nom que le joueur voit. */
+    courseCase(playerId, name) {
+      const list = this.courseCases(playerId);
+      for (let i = 0; i < list.length; i++) {
+        const title = String(list[i].customTitle || "");
+        if (title === name || title.indexOf(name + " · ") === 0) return list[i];
+      }
+      return null;
+    },
+    /** Clique la case d'une map. `mode` : « Play alone » ou « Start a competition ». */
+    playMap(playerId, name, mode) {
+      const found = this.courseCase(playerId, name);
+      if (!found) return null;
+      sandbox.onPlayerBoughtShopItem(playerId, found.categoryKey, found.itemKey, found, mode);
+      return found;
+    },
     /** Clique un article du Shop, comme le joueur.
      * Signature du moteur : (joueur, catégorie, clé, article, saisie). */
     buy(playerId, itemKey, input) {

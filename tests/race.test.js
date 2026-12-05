@@ -1,8 +1,12 @@
-/* La course entre joueurs : la salle d'attente, le départ groupé, les items de
- * sabotage et le classement.
+/* La compétition entre joueurs : la map choisie, le départ groupé, les items
+ * de sabotage et le classement.
  *
- * Tout passe par le Shop, comme pour un joueur : `race.join` pour entrer dans
- * la salle, `race.item.<id>` pour lancer un item. Aucun raccourci interne.
+ * Tout passe par le Shop, comme pour un joueur : la **case d'une map** pour
+ * ouvrir ou rejoindre une compétition (menu déroulant, puis le bouton), et
+ * `race.item.<id>` pour lancer un item. Aucun raccourci interne.
+ *
+ * Le départ n'est plus un compte à rebours : **c'est l'hôte qui le donne** en
+ * recliquant la case, remontée en haut du Shop.
  */
 
 import test from "node:test";
@@ -78,13 +82,14 @@ function twoRacers() {
   return world;
 }
 
-/** Les deux joueurs entrent dans la salle d'attente, et le départ tombe. */
+/** p1 ouvre la compétition, p2 la rejoint, et p1 donne le départ. */
 function startRace(world) {
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  world.buy("p1", "race.join", "Sunset Links");
-  world.buy("p2", "race.join", "Sunset Links");
-  waitFor(world, /Go!/, 500);
+  world.playMap("p1", "Sunset Links", "Start a competition");
+  world.playMap("p2", "Sunset Links");
+  world.playMap("p1", "Sunset Links");
+  waitFor(world, /Go!/, 50);
 }
 
 /** Pose une balle dans le trou : le trou se valide en deux ticks. */
@@ -93,19 +98,32 @@ function sink(world, ballId) {
   world.api.setPosition(ballId, 10.5, 20.5, 10.5);
 }
 
-test("two players who join the gate start together, on the same hole", () => {
+test("two players who join the competition start together, on the same hole", () => {
   const world = twoRacers();
   world.callbacks.onPlayerToggledShopMenu("p1", true);
 
-  world.buy("p1", "race.join", "Sunset Links");
-  assert.match(world.shopText(), /Race · Sunset Links · 1 player/, "the gate did not open");
+  world.playMap("p1", "Sunset Links", "Start a competition");
+  assert.match(world.shopText(), /Competition · Sunset Links · you give the start/, "the competition did not open");
 
-  world.buy("p2", "race.join", "Sunset Links");
+  /* La case est remontée en haut du Shop, et elle dit qu'une compétition s'y
+   * prépare. */
+  const top = world.courseCases("p1")[0];
+  assert.equal(top.customTitle, "Sunset Links · competition", "the case was not raised to the top");
+  assert.equal(top.buyButtonText, "Start", "the host does not give the start");
+  assert.match(top.description, /A competition will be played here · 1 player/);
+
+  world.playMap("p2", "Sunset Links");
   assert.match(world.text(), /Bob joins · 2 players/, "the first player was not told about the second");
+  assert.equal(world.courseCase("p2", "Sunset Links").buyButtonText, "Leave", "the guest cannot leave the competition");
 
-  const ticks = waitFor(world, /Go!/, 500);
-  assert.ok(ticks < 500, "the countdown never fired");
-  assert.match(world.text(), /Race · Sunset Links · 2 players/, "the start line does not name the race");
+  /* Rien ne part tout seul : c'est l'hôte qui donne le départ. */
+  world.tick(200);
+  assert.doesNotMatch(world.text(), /Go!/, "the competition started on its own");
+
+  world.playMap("p1", "Sunset Links");
+  const ticks = waitFor(world, /Go!/, 50);
+  assert.ok(ticks < 50, "the host's start did nothing");
+  assert.match(world.text(), /Competition · Sunset Links · 2 players/, "the start line does not name the competition");
 
   /* Une balle chacun, et le kit d'items. */
   const balls = Array.from(world.state.mobs.values()).filter((mob) => mob.type === "NPC");
@@ -123,6 +141,59 @@ test("two players who join the gate start together, on the same hole", () => {
   const bob = tagOf(world, "Bob");
   assert.match(subtitleOf(alice), /1\/2/, "Alice has no race position on her ball");
   assert.match(subtitleOf(bob), /2\/2/, "Bob has no race position on his ball");
+});
+
+test("une compétition remonte la case, et l'hôte y est téléporté", () => {
+  const world = twoRacers();
+
+  /* L'hôte est ailleurs dans le monde quand il ouvre la compétition : il est
+   * déposé au départ de la map, pour voir qui arrive. */
+  world.api.setPosition("p1", 30.5, 21, 30.5);
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.playMap("p1", "Sunset Links", "Start a competition");
+  const at = world.api.getPosition("p1");
+  assert.ok(
+    Math.abs(at[0] - 2.5) < 1.5 && Math.abs(at[2] - 2.5) < 1.5,
+    "the host was not teleported to the tee: " + at.join(","),
+  );
+
+  /* La case monte, SOUS les deux boutons fixes (Quick Create, Practice) et
+   * au-dessus des autres : c'est la priorité qui la place. */
+  const competition = world.shopItem("p1", "play.map.links");
+  assert.equal(competition.customTitle, "Sunset Links · competition");
+  assert.ok(
+    competition.sortPriority < world.shopItem("p1", "play.generated").sortPriority,
+    "the competition is above Quick Create",
+  );
+  assert.ok(
+    competition.sortPriority < world.shopItem("p1", "play.practice").sortPriority,
+    "the competition is above Practice",
+  );
+  assert.ok(competition.sortPriority > 1000, "the competition is not above the other maps");
+  assert.equal(world.courseCases("p1")[0].customTitle, "Sunset Links · competition", "the case is not the first one");
+
+  /* Les autres le voient aussi : la case est chez eux, et elle raconte qu'une
+   * compétition va s'y dérouler. */
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  const invited = world.courseCase("p2", "Sunset Links");
+  assert.equal(invited.customTitle, "Sunset Links · competition");
+  assert.equal(invited.buyButtonText, "Join", "the guest has nothing to click");
+  assert.match(invited.description, /A competition will be played here · 1 player · Alice gives the start/);
+
+  /* Il entre : la case devient son bouton pour sortir. */
+  world.playMap("p2", "Sunset Links");
+  assert.match(world.text(), /Bob joins · 2 players/);
+  assert.equal(world.courseCase("p2", "Sunset Links").buyButtonText, "Leave");
+  assert.match(world.courseCase("p2", "Sunset Links").description, /2 players · Alice gives the start/);
+
+  /* L'hôte s'en va : la compétition s'annule et la case redevient une map
+   * ordinaire, menu déroulant compris. */
+  world.callbacks.onPlayerLeave("p1");
+  world.callbacks.onPlayerToggledShopMenu("p2", true);
+  const back = world.courseCase("p2", "Sunset Links");
+  assert.equal(back.customTitle, "Sunset Links", "the case stayed raised");
+  assert.equal(back.buyButtonText, "Play");
+  assert.ok(back.userInput, "the « alone or competition » menu did not come back");
 });
 
 test("a sabotage item hits the racer just ahead, and warns them", () => {
@@ -150,8 +221,10 @@ test("a sabotage item hits the racer just ahead, and warns them", () => {
 test("an item is not spent when there is nobody to hit", () => {
   const world = twoRacers();
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "race.join", "Sunset Links");
-  waitFor(world, /Go!/, 500);
+  /* Un hôte seul part quand même : c'est alors un chrono. */
+  world.playMap("p1", "Sunset Links", "Start a competition");
+  world.playMap("p1", "Sunset Links");
+  waitFor(world, /Go!/, 50);
 
   world.buy("p1", "race.item.pull");
   assert.match(world.shopText(), /You are alone in this race/, "the item was used on nobody");

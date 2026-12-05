@@ -771,7 +771,10 @@ test("publishing a map plays it, and its par is the round minus one", () => {
    * comparables, et il est écrit dans la base du lobby. */
   assert.equal(saved().holes[0].par, strokes - 1);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  assert.match(world.shopItem("p1", "play.map").description, /1 map/);
+  /* La case de la map dit ce qu'elle contient : un trou, et son par. */
+  const mapCase = world.courseCase("p1", "Sunset Links");
+  assert.ok(mapCase, "the map has no case in Play");
+  assert.match(mapCase.description, /1 hole · par \d+/);
 });
 
 test("a ball that lands on the fairway keeps 40 % of its speed", () => {

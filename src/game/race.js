@@ -3,10 +3,12 @@
  * Le golf est déjà joué en parallèle (chaque session avance seule), mais rien
  * ne faisait partir deux joueurs ENSEMBLE. C'est ce que ce module ajoute :
  *
- *   1. SALLE D'ATTENTE  un joueur lance une course (`Race` dans le Shop), les
- *      autres la rejoignent. La salle se referme toute seule au bout de
- *      `RACE.countdownMs` — personne n'attend indéfiniment, et un joueur seul
- *      part quand même (c'est alors un chrono).
+ *   1. COMPÉTITION OUVERTE  un joueur ouvre une compétition depuis la CASE
+ *      d'une map (menu « Start a competition »), les autres la rejoignent
+ *      depuis la même case, remontée en haut de leur Shop. Il n'y a pas de
+ *      compte à rebours : c'est l'hôte qui donne le départ, en recliquant la
+ *      case (bouton « Start »), et un joueur seul peut partir tout de suite
+ *      (c'est alors un chrono).
  *   2. DÉPART GROUPÉ    tout le monde démarre au même tick, sur le même trou,
  *      avec son kit d'items (`items.giveKit`).
  *   3. COURSE           chacun joue sa balle ; on peut saboter celle du coureur
@@ -24,6 +26,8 @@
 import { RACE, RACE_ITEMS } from "../config.js";
 import { formatDuration } from "../utils/math.js";
 import { text } from "../utils/text.js";
+import * as chunks from "./chunks.js";
+import * as course from "./course.js";
 import * as hud from "./hud.js";
 import * as identity from "./identity.js";
 import * as items from "./items.js";
@@ -31,7 +35,9 @@ import * as session from "./session.js";
 import * as store from "./store.js";
 import * as actions from "./actions.js";
 
-/* La salle d'attente, ou null : { courseId, course, players:[], endsAt, lastSecond } */
+/* La compétition ouverte, ou null : { courseId, course, hostId, players:[] }.
+ * C'est l'HÔTE qui décide du départ (il reclique le même bouton) : pas de
+ * compte à rebours qui tombe tout seul. */
 let gate = null;
 /* Les courses en cours : id → { id, courseId, course, startedAt, racers:[] } */
 let races = new Map();
@@ -86,22 +92,6 @@ function notify(playerId) {
  * État (ce que le Shop affiche)
  * ------------------------------------------------------------------ */
 
-/** La salle d'attente vue par un joueur, ou null. */
-export function gateState(playerId) {
-  if (!gate) return null;
-  return {
-    courseId: gate.courseId,
-    name: gate.course ? gate.course.name : "",
-    players: gate.players.length,
-    waiting: !!playerId && gate.players.indexOf(playerId) >= 0,
-    seconds: Math.max(0, Math.ceil((gate.endsAt - nowMs()) / 1000)),
-  };
-}
-
-export function isWaiting(playerId) {
-  return !!gate && !!playerId && gate.players.indexOf(playerId) >= 0;
-}
-
 /** La course du joueur, ou null. */
 export function raceOfPlayer(playerId) {
   const current = session.get(playerId);
@@ -114,93 +104,171 @@ export function activeCount() {
 }
 
 /* ------------------------------------------------------------------ *
- * Salle d'attente
+ * La compétition : une map, un hôte, des joueurs
  * ------------------------------------------------------------------ */
 
+/** La compétition ouverte, vue par un joueur, ou null si personne n'en prépare. */
+export function gateState(playerId) {
+  if (!gate) return null;
+  const joined = !!playerId && gate.players.indexOf(playerId) >= 0;
+  return {
+    courseId: gate.courseId,
+    name: gate.course ? gate.course.name : "",
+    hostId: gate.hostId,
+    hostName: session.playerName(gate.hostId),
+    players: gate.players.length,
+    joined: joined,
+    isHost: !!playerId && gate.hostId === playerId,
+  };
+}
+
+export function isWaiting(playerId) {
+  return !!gate && !!playerId && gate.players.indexOf(playerId) >= 0;
+}
+
+/** La course en cours sur cette map, ou null. */
+export function raceOn(courseId) {
+  let found = null;
+  races.forEach(function (race) {
+    if (!found && race.courseId === courseId) found = race;
+  });
+  return found;
+}
+
+/** Le joueur est-il déjà sur le départ de cette map ? */
+function visitCourse(playerId, courseRef) {
+  const hole = courseRef && Array.isArray(courseRef.holes) ? courseRef.holes[0] : null;
+  const spawn = hole ? course.teeSpawn(hole) : null;
+  if (!spawn) return false;
+  /* Demander le chunk AVANT d'y déposer le joueur : un chunk non chargé le fait
+   * tomber dans le vide le temps qu'il arrive. */
+  chunks.touch(spawn[0], spawn[1], spawn[2]);
+  try {
+    api.setPosition(playerId, spawn[0], spawn[1], spawn[2]);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /**
- * Rejoindre (ou quitter) la course. Le premier joueur choisit la map ; les
- * suivants courent la même, même s'ils en demandaient une autre — une course
- * est une course, pas un départ éparpillé.
+ * Ouvrir une compétition sur une map. L'hôte y est **téléporté tout de suite**
+ * (il voit le départ et attend les autres), la compétition s'annonce à tout le
+ * monde, et **c'est lui qui donne le départ** en recliquant le même bouton
+ * (`startGateNow`). Rien ne part tout seul : une compétition attend son hôte.
  *
- * @returns {{ok:boolean, reason?:string, left?:boolean, course?:object}}
+ * @returns {{ok:boolean, reason?:string, course?:object, already?:boolean}}
  */
-export function join(playerId, courseId) {
+export function open(playerId, courseId) {
   if (!playerId) return { ok: false, reason: "none" };
   if (session.isPlaying(playerId)) return { ok: false, reason: "round" };
-  const at = nowMs();
-
-  if (gate && gate.players.indexOf(playerId) >= 0) {
-    leave(playerId);
-    return { ok: true, left: true, course: gate ? gate.course : null };
-  }
-
-  let courseRef = gate ? gate.course : store.findCourse(courseId) || store.findCourse("main") || store.firstCourse();
-  /* Aucune map dans ce monde : la course s'ouvre sur une map générée, comme le
-   * bouton Play. Une course qui ne peut pas partir n'est pas une course. */
-  if ((!courseRef || !courseRef.holes || !courseRef.holes.length) && !gate) {
-    const made = actions.generatedCourse(playerId);
-    if (made.ok) courseRef = made.course;
-  }
-  if (!courseRef || !courseRef.holes || !courseRef.holes.length) {
+  const courseRef = store.findCourse(courseId);
+  if (!courseRef || !Array.isArray(courseRef.holes) || !courseRef.holes.length) {
     return { ok: false, reason: "map" };
   }
-  let opened = false;
-  if (!gate) {
-    gate = {
-      courseId: courseRef.id,
-      course: courseRef,
-      players: [],
-      endsAt: at + Math.max(1000, Number(RACE.countdownMs) || 15000),
-      lastSecond: 0,
-    };
-    opened = true;
-  }
-  courseRef = gate.course;
-  gate.players.push(playerId);
+  /* Une map que quelqu'un joue SEUL n'est à personne d'autre : on ne vient pas
+   * y poser une compétition sous son nez. */
+  const alone = session.soloPlayerOn(courseRef.id);
+  if (alone && alone !== playerId) return { ok: false, reason: "solo" };
+  if (raceOn(courseRef.id)) return { ok: false, reason: "racing" };
 
-  /* Une course que personne ne voit n'existe pas : la salle qui s'ouvre
-   * s'annonce à tout le monde, une seule fois. */
-  if (opened) {
-    broadcast([
-      text(session.playerName(playerId), identity.colourOf(playerId)),
-      text(" opens a race · ", hud.COLOURS.good),
-      text(courseRef.name, hud.COLOURS.title),
-      text(" · join from the Shop.", hud.COLOURS.info),
-    ]);
+  if (gate) {
+    if (gate.courseId === courseRef.id) {
+      if (gate.players.indexOf(playerId) >= 0) return { ok: true, already: true, course: gate.course };
+      return joinGate(playerId);
+    }
+    return { ok: false, reason: "gate", name: gate.course ? gate.course.name : "" };
   }
 
-  /* Le strict nécessaire : la map, combien de joueurs, combien de temps. */
+  gate = { courseId: courseRef.id, course: courseRef, hostId: playerId, players: [playerId] };
+  visitCourse(playerId, courseRef);
+  broadcast([
+    text(session.playerName(playerId), identity.colourOf(playerId)),
+    text(" opens a competition · ", hud.COLOURS.good),
+    text(courseRef.name, hud.COLOURS.title),
+    text(" · join it from the Shop.", hud.COLOURS.info),
+  ]);
   hud.overShop(
     playerId,
-    text("Race · " + courseRef.name + " · " + gate.players.length + " player" + (gate.players.length > 1 ? "s" : "") + " · " + Math.ceil((gate.endsAt - at) / 1000) + "s", hud.COLOURS.info),
+    text("Competition · " + courseRef.name + " · you give the start by clicking the same button again.", hud.COLOURS.info),
   );
-  hud.sound(playerId, "beep", 0.5, 1.4);
-  /* Les autres attendent aussi : ils doivent voir arriver du monde. */
+  hud.sound(playerId, "beep", 0.5, 1.2);
+  notify(playerId);
+  return { ok: true, course: courseRef };
+}
+
+/** Rejoindre la compétition ouverte. */
+export function joinGate(playerId) {
+  if (!gate || !playerId) return { ok: false, reason: "none" };
+  if (gate.players.indexOf(playerId) >= 0) return { ok: true, already: true, course: gate.course };
+  if (session.isPlaying(playerId)) return { ok: false, reason: "round" };
+  const alone = session.soloPlayerOn(gate.courseId);
+  if (alone && alone !== playerId) return { ok: false, reason: "solo" };
+  gate.players.push(playerId);
+  const courseRef = gate.course;
+  const count = gate.players.length;
+  hud.overShop(
+    playerId,
+    text("Competition · " + (courseRef ? courseRef.name : "") + " · " + count + " player" + (count > 1 ? "s" : "") + " · waiting for " + session.playerName(gate.hostId) + " to start.", hud.COLOURS.info),
+  );
+  hud.sound(playerId, "beep", 0.5, 1.5);
   for (let i = 0; i < gate.players.length; i++) {
     const other = gate.players[i];
     if (other === playerId) continue;
-    hud.info(other, [text(session.playerName(playerId) + " joins · " + gate.players.length + " players", hud.COLOURS.info)]);
+    hud.info(other, [
+      text(session.playerName(playerId), identity.colourOf(playerId)),
+      text(" joins · " + count + " player" + (count > 1 ? "s" : "") + " · ", hud.COLOURS.info),
+      text(courseRef ? courseRef.name : "", hud.COLOURS.title),
+    ]);
   }
   notify(playerId);
   return { ok: true, course: courseRef };
 }
 
-/** Sortir de la salle d'attente. */
-export function leave(playerId) {
+/** Fermer la compétition ouverte (l'hôte est parti, ou il a changé d'avis). */
+function closeGate(message) {
+  if (!gate) return;
+  const courseRef = gate.course;
+  const players = gate.players.slice();
+  gate = null;
+  for (let i = 0; i < players.length; i++) notify(players[i]);
+  if (message && courseRef) {
+    broadcast([text(message + " · ", hud.COLOURS.warn), text(courseRef.name, hud.COLOURS.info)]);
+  }
+}
+
+/** Sortir de la compétition. L'hôte qui sort l'annule pour tout le monde. */
+export function leaveGate(playerId) {
   if (!gate || !playerId) return false;
   const index = gate.players.indexOf(playerId);
   if (index < 0) return false;
+  const wasHost = gate.hostId === playerId;
   gate.players.splice(index, 1);
-  hud.overShop(playerId, text("Left the race gate.", hud.COLOURS.info));
+  if (wasHost) {
+    closeGate("The competition is off: its host left");
+    return true;
+  }
+  hud.overShop(playerId, text("Left the competition.", hud.COLOURS.info));
   notify(playerId);
-  if (!gate.players.length) gate = null;
+  if (!gate.players.length) {
+    closeGate(null);
+    return true;
+  }
   return true;
 }
 
-/* ------------------------------------------------------------------ *
- * Départ
- * ------------------------------------------------------------------ */
+/**
+ * Donner le départ : **l'hôte seulement**, et seulement s'il reste des joueurs
+ * dans la compétition. Un hôte seul part quand même (c'est alors un chrono).
+ */
+export function startGateNow(playerId, atMs) {
+  if (!gate) return { ok: false, reason: "none" };
+  if (gate.hostId !== playerId) return { ok: false, reason: "host" };
+  startGate(Number(atMs) || nowMs());
+  return { ok: true };
+}
 
+/* Départ groupé : tout le monde démarre au même tick, sur la même map. */
 function startGate(at) {
   const waiting = gate.players.slice();
   const courseRef = gate.course;
@@ -238,7 +306,7 @@ function startGate(at) {
     const entry = race.racers[i];
     hud.flying(entry.playerId, text("Go!", hud.COLOURS.good), 1200);
     hud.info(entry.playerId, [
-      text("Race · ", hud.COLOURS.title),
+      text("Competition · ", hud.COLOURS.title),
       text(courseRef.name, hud.COLOURS.good),
       text(" · " + count + " player" + (count > 1 ? "s" : "") + " · first to the last hole wins.", hud.COLOURS.info),
     ]);
@@ -408,7 +476,8 @@ export function onTick(atMs) {
 
   if (gate) {
     /* Un joueur qui quitte le lobby (ou démarre une partie tout seul) sort de
-     * la salle : la course ne doit pas attendre un fantôme. */
+     * la compétition : elle ne doit pas attendre un fantôme. */
+    const before = gate.players.length;
     gate.players = gate.players.filter(function (playerId) {
       let inGame = true;
       try {
@@ -416,15 +485,11 @@ export function onTick(atMs) {
       } catch (_) {}
       return inGame && !session.isPlaying(playerId);
     });
-    if (!gate.players.length) {
-      gate = null;
-    } else {
-      const seconds = Math.max(0, Math.ceil((gate.endsAt - at) / 1000));
-      if (seconds > 0 && seconds <= 3 && seconds !== gate.lastSecond) {
-        gate.lastSecond = seconds;
-        for (let i = 0; i < gate.players.length; i++) hud.flying(gate.players[i], text(String(seconds), hud.COLOURS.title), 700);
-      }
-      if (at >= gate.endsAt) startGate(at);
+    if (gate.players.indexOf(gate.hostId) < 0) {
+      /* L'hôte est parti : personne ne peut plus donner le départ. */
+      closeGate("The competition is off: its host left");
+    } else if (gate.players.length !== before) {
+      for (let i = 0; i < gate.players.length; i++) notify(gate.players[i]);
     }
   }
 
@@ -458,7 +523,7 @@ export function onTick(atMs) {
 /** Le joueur quitte le lobby : il ne court plus, il n'attend plus. */
 export function forget(playerId) {
   if (!playerId) return;
-  leave(playerId);
+  leaveGate(playerId);
   const race = raceOfPlayer(playerId);
   if (!race) return;
   for (let i = 0; i < race.racers.length; i++) {

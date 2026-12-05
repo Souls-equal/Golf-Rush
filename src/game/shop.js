@@ -83,6 +83,12 @@ export const UTIL = "classicGame:utilities";
  * Une troisième catégorie, et c'est tout : Play et Create ne changent pas. */
 export const RACE_CAT = "golf.race";
 const RACE_ITEM_PREFIX = "race.item.";
+/* Une case par map jouable : `play.map.<identifiant>`. L'identifiant est celui
+ * de la map, donc la case d'une map ne change jamais de place dans le Shop. */
+const COURSE_PREFIX = "play.map.";
+/* Les deux choix du menu déroulant d'une case. */
+const MODE_SOLO = "Play alone";
+const MODE_RACE = "Start a competition";
 
 const SIZES = [48, 64, 96, 128, 192, 256];
 /* Le nombre de coups d'un trou se tape au clavier : on borne quand même. */
@@ -181,76 +187,6 @@ export function playerCourses(playerId) {
   return store.playableCourses(playerId);
 }
 
-/**
- * Le libellé d'une option de liste : **le nom de la map, et rien d'autre**.
- * `gen-1` est un identifiant, pas un nom — il reste interne. Deux maps qui
- * portent le même nom sont numérotées dans la liste, sinon choisir l'une
- * reviendrait à choisir l'autre.
- *
- * `optionIds` retient la correspondance libellé → identifiant de la dernière
- * liste écrite : un clic sur la liste retrouve donc exactement la map visée,
- * même quand le libellé est joli.
- */
-let optionIds = new Map();
-
-function optionsFor(list) {
-  const labels = [];
-  const ids = new Map();
-  const seen = new Map();
-  for (let i = 0; i < list.length; i++) {
-    const entry = list[i];
-    const name = String(entry.name || entry.id);
-    const count = (seen.get(name) || 0) + 1;
-    seen.set(name, count);
-    const label = count === 1 ? name : name + " (" + count + ")";
-    labels.push(label);
-    ids.set(label, entry.id);
-  }
-  optionIds = ids;
-  return labels;
-}
-
-/** L'identifiant derrière un libellé. Les anciens libellés `id · nom` et les
- * identifiants nus passent encore : une liste périmée ne casse rien. */
-function courseIdFromOption(option) {
-  const raw = String(option || "").trim();
-  if (!raw) return null;
-  if (optionIds.has(raw)) return optionIds.get(raw);
-  const cut = raw.indexOf(" · ");
-  const head = (cut >= 0 ? raw.slice(0, cut) : raw).trim();
-  const all = store.allCourses();
-  for (let i = 0; i < all.length; i++) {
-    if (all[i].id === head || all[i].name === raw) return all[i].id;
-  }
-  /* Un ancien libellé `id · nom` : on rend l'identifiant tel quel, et c'est
-   * l'appelant qui dira qu'il ne connaît pas cette map. */
-  return cut >= 0 && head ? head : null;
-}
-
-/**
- * La liste déroulante des maps de Play (« A player's map »). Create n'en a
- * plus : le joueur construit sur sa dernière map, sans rien choisir.
- * `currentId` devient la sélection de départ. Pas d'`autoSubmit` — on choisit,
- * puis on valide avec le bouton de l'article.
- */
-function mapInput(list, currentId) {
-  if (!list.length) return undefined;
-  const labels = optionsFor(list);
-  let initial = labels[0];
-  for (let i = 0; i < list.length; i++) {
-    if (list[i].id === currentId) initial = labels[i];
-  }
-  return {
-    type: "dropdown",
-    dropdownOptions: labels,
-    /* Pas de `shouldResetSelectionOnOptionsChange` : ce drapeau remet la
-     * sélection sur la PREMIÈRE option quand la liste change, alors que
-     * `initialValue` désigne la map réellement éditée. La liste est réécrite à
-     * chaque fois, `initialValue` suffit et ne peut pas mentir. */
-    initialValue: initial,
-  };
-}
-
 /** Une liste de nombres, avec la valeur courante déjà sélectionnée. */
 function numberInput(values, current) {
   const options = values.map(String);
@@ -272,9 +208,9 @@ export function boot() {
   built = true;
   if (typeof api.createShopItem !== "function") return;
 
-  category(PLAY, "Play", "A generated map, practice where you stand, or a player's map.", 400);
+  category(PLAY, "Play", "Quick Create, Practice — then any map made here, alone or as a competition.", 400);
   category(CREATE, "Create", "You can build your own courses here.", 300);
-  category(RACE_CAT, "Race", "Start together, sabotage each other, first to the last hole wins.", 350);
+  category(RACE_CAT, "Race", "Sabotage the player ahead of you. Items show up during a competition.", 350);
 
   buildPlay();
   buildCreate();
@@ -308,40 +244,8 @@ function hasBall(playerId) {
 }
 
 /* ------------------------------------------------------------------ *
- * La course
+ * La course : les items de sabotage
  * ------------------------------------------------------------------ */
-
-/**
- * L'article qui ouvre la salle d'attente (dans Play). Il bascule en
- * « Leave the gate » quand le joueur y est déjà, et n'a pas de prix : c'est un
- * bouton, comme les autres.
- *
- * @param {object|null} state ce que `race.gateState` répond pour ce joueur
- * @param {Array<object>} maps les maps jouables (la même liste que Play)
- */
-function raceJoinSpec(state, maps) {
-  if (state && state.waiting) {
-    return {
-      image: "Snowball",
-      title: "Leave the gate",
-      description: "Starts in " + state.seconds + "s · " + state.players + " player" + (state.players > 1 ? "s" : "") + " · " + state.name,
-      buy: "Leave",
-      priority: 900,
-    };
-  }
-  const waiting = state && !state.waiting ? "Racing in " + state.seconds + "s · " + state.name : "";
-  const spec = {
-    image: "Snowball",
-    title: "Race",
-    description: waiting || "Everyone who joins starts together. First to the last hole wins.",
-    buy: "Join",
-    priority: 900,
-  };
-  /* La map se choisit comme dans Play : le premier arrivé décide de la course,
-   * les suivants courent la même. */
-  if (maps && maps.length) spec.userInput = mapInput(maps, null);
-  return spec;
-}
 
 /** Un item de sabotage : un clic, un effet sur le coureur juste devant. */
 function raceItemSpec(item, ammo, inRace) {
@@ -365,17 +269,158 @@ function buildRace() {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Play : deux boutons fixes, puis une case par map
+ * ------------------------------------------------------------------ */
+
+/**
+ * Les deux boutons qui ne changent jamais : **Quick Create** (une map générée
+ * d'un clic) et **Practice** (une balle à ses pieds). Ils sont en haut du Shop,
+ * toujours à la même place, toujours les mêmes mots.
+ */
+function generatedSpec() {
+  return {
+    image: "Snowdash",
+    title: "Quick Create",
+    description: "Play in a generated map, may take some time to generate.",
+    buy: "Create",
+    priority: 2000,
+  };
+}
+
+function practiceSpec() {
+  return {
+    image: "Grass Block",
+    title: "Practice",
+    description: "Spawn a ball here, practice with it",
+    buy: "Practice",
+    priority: 1900,
+  };
+}
+
+/** Le menu déroulant d'une case : jouer seul, ou lancer une compétition. */
+function modeInput() {
+  return {
+    type: "dropdown",
+    dropdownOptions: [MODE_SOLO, MODE_RACE],
+    initialValue: MODE_SOLO,
+  };
+}
+
+/** Le nombre de trous et le par total d'une map, pour la description. */
+function courseSummary(courseRef) {
+  const holes = Array.isArray(courseRef.holes) ? courseRef.holes.length : 0;
+  if (!holes) return "no hole yet";
+  let par = 0;
+  for (let i = 0; i < courseRef.holes.length; i++) par += Number(courseRef.holes[i].par) || 0;
+  return holes + " hole" + (holes > 1 ? "s" : "") + (par ? " · par " + par : "");
+}
+
+/**
+ * La case d'une map : son nom, ce qu'elle contient, et le choix entre la jouer
+ * **seul** ou d'y **lancer une compétition** (le bouton valide).
+ *
+ * Trois états changent la case, et rien d'autre :
+ *   - une compétition est ouverte sur cette map : la case **monte en haut**
+ *     (sous les deux boutons fixes) et dit qui la lance ; l'hôte y donne le
+ *     départ, les autres la rejoignent (ou en sortent) ;
+ *   - quelqu'un la joue **seul** : la case **disparaît** pour les autres — il y
+ *     est seul, comme demandé ;
+ *   - une compétition y est en cours : on le dit, et on n'y touche pas.
+ *
+ * @param {object} courseRef la map
+ * @param {number} index son rang dans la liste (l'ordre des cases)
+ * @param {{gate:object|null, soloOwner:string|null, racing:boolean, self:string}} state
+ */
+function courseSpec(courseRef, index, state, label) {
+  const name = String(label || courseRef.name || courseRef.id);
+  const spec = {
+    image: "Compass",
+    title: name,
+    description: courseSummary(courseRef),
+    buy: "Play",
+    priority: 1000 - index,
+    userInput: modeInput(),
+  };
+
+  const gate = state.gate;
+  if (gate && gate.courseId === courseRef.id) {
+    /* La compétition ouverte : la case est en haut, et elle parle. */
+    const players = gate.players;
+    const count = players + " player" + (players > 1 ? "s" : "");
+    spec.priority = 1800;
+    spec.title = name + " · competition";
+    delete spec.userInput;
+    if (gate.isHost) {
+      spec.description = "A competition will be played here · " + count + " · you give the start.";
+      spec.buy = "Start";
+    } else if (gate.joined) {
+      spec.description = "A competition will be played here · " + count + " · " + gate.hostName + " gives the start.";
+      spec.buy = "Leave";
+    } else {
+      spec.description = "A competition will be played here · " + count + " · " + gate.hostName + " gives the start.";
+      spec.buy = "Join";
+    }
+    return spec;
+  }
+
+  if (state.soloOwner && state.soloOwner !== state.self) {
+    /* Jouée seule par quelqu'un d'autre : la case n'existe pas pour nous. */
+    spec.hidden = true;
+    return spec;
+  }
+  if (state.soloOwner === state.self) {
+    spec.description = "You are playing this map alone.";
+    return spec;
+  }
+  if (state.racing) {
+    spec.description = "A competition is running here · " + courseSummary(courseRef);
+    spec.buy = "—";
+    spec.canBuy = false;
+    delete spec.userInput;
+    return spec;
+  }
+  return spec;
+}
+
+/**
+ * Toutes les cases : une par map jouable, dans l'ordre de la liste.
+ *
+ * Deux maps qui portent le **même nom** sont numérotées (« Twin Links »,
+ * « Twin Links (2) ») : deux cases identiques dans le Shop, et le joueur ne
+ * saurait pas laquelle il clique.
+ */
+function courseSpecs(playerId) {
+  const list = playerCourses(playerId);
+  const gate = race.gateState(playerId);
+  const seen = new Map();
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    const base = String(entry.name || entry.id);
+    const count = (seen.get(base) || 0) + 1;
+    seen.set(base, count);
+    out.push({
+      key: COURSE_PREFIX + entry.id,
+      spec: courseSpec(
+        entry,
+        i,
+        {
+          gate: gate,
+          soloOwner: session.soloPlayerOn(entry.id),
+          racing: !!race.raceOn(entry.id),
+          self: playerId,
+        },
+        count === 1 ? base : base + " (" + count + ")",
+      ),
+    });
+  }
+  return out;
+}
+
 function buildPlay() {
   put(PLAY, "play.generated", generatedSpec());
-  put(PLAY, "race.join", raceJoinSpec(null, null));
-  put(PLAY, "play.practice", {
-    image: "Grass Block",
-    title: "Practice here",
-    description: "Spawn a ball at your feet",
-    buy: "Practice",
-    priority: 500,
-  });
-  put(PLAY, "play.map", playMapSpec(playerCourses()));
+  put(PLAY, "play.practice", practiceSpec());
   put(PLAY, "play.again", {
     image: "Iron Hoe",
     title: "Play again",
@@ -508,38 +553,6 @@ function buildCreate() {
   writeCreate(null);
 }
 
-/**
- * Le bouton `Play` : **une map entièrement générée**, tirée au clic. C'est le
- * seul parcours du jeu — il n'y a plus de trous écrits à la main, donc plus
- * rien à exporter.
- */
-function generatedSpec() {
-  return {
-    image: "Homing Beacon",
-    title: "Play",
-    description: "Play in a generated map",
-    buy: "Play",
-    priority: 2000,
-  };
-}
-
-/** Le bouton « A player's map » : liste déroulante + Play. Global et par
- * joueur passent par ici, pour que les deux ne divergent jamais. */
-function playMapSpec(list) {
-  const empty = list.length === 0;
-  return {
-    image: "Compass",
-    title: empty ? "A player's map (none yet)" : "A player's map",
-    description: empty
-      ? "Nobody has built a map here yet. Create one!"
-      : "Pick one of the " + list.length + " map(s) made here, then press Play.",
-    buy: empty ? "—" : "Play",
-    priority: 400,
-    canBuy: !empty,
-    userInput: mapInput(list, null),
-  };
-}
-
 /* ------------------------------------------------------------------ *
  * Ce qui dépend du joueur
  * ------------------------------------------------------------------ */
@@ -557,13 +570,13 @@ export function refresh(playerId) {
   if (typeof api.createShopItemForPlayer !== "function") return;
   if (!playerId) return;
 
-  const maps = playerCourses(playerId);
   const draft = actions.draftOf(playerId);
   const inRound = playing(playerId);
 
-  /* --- Play --- */
+  /* --- Play : les deux boutons fixes, puis une case par map --- */
   putFor(playerId, PLAY, "play.generated", generatedSpec());
-  putFor(playerId, PLAY, "play.map", playMapSpec(maps));
+  putFor(playerId, PLAY, "play.practice", practiceSpec());
+  putCases(playerId);
   putFor(playerId, PLAY, "play.again", {
     image: "Iron Hoe",
     title: "Play again",
@@ -581,9 +594,7 @@ export function refresh(playerId) {
     hidden: !inRound,
   });
 
-  /* --- Race : la salle d'attente et les items de la manche --- */
-  const gateState = race.gateState(playerId);
-  putFor(playerId, PLAY, "race.join", raceJoinSpec(gateState, maps));
+  /* --- Race : les items de la manche (hors course, ils sont cachés) --- */
   const inRace = !!race.raceOfPlayer(playerId);
   const ammo = items.ammoOf(playerId);
   for (let i = 0; i < RACE_ITEMS.length; i++) {
@@ -597,6 +608,31 @@ export function refresh(playerId) {
   /* --- Utilitaires (catégorie de Bloxd) : seulement avec une balle --- */
   putFor(playerId, UTIL, "util.ball", ballSpec(hasBall(playerId)));
 }
+
+/**
+ * Écrit les cases des maps pour un joueur, et **cache celles qui ne sont plus
+ * là** : une map supprimée, ou une map que quelqu'un joue seul, ne doit pas
+ * laisser derrière elle un bouton fantôme (Bloxd n'a pas de « supprimer un
+ * article » — `hidden` fait le travail).
+ */
+function putCases(playerId) {
+  const specs = courseSpecs(playerId);
+  const live = new Set();
+  for (let i = 0; i < specs.length; i++) {
+    live.add(specs[i].key);
+    putFor(playerId, PLAY, specs[i].key, specs[i].spec);
+  }
+  if (written.has(playerId)) {
+    written.get(playerId).forEach(function (key) {
+      if (live.has(key)) return;
+      putFor(playerId, PLAY, key, { image: "Compass", title: "—", description: "", buy: "—", hidden: true });
+    });
+  }
+  written.set(playerId, live);
+}
+
+/* Les cases déjà écrites, par joueur : de quoi cacher celles qui s'en vont. */
+const written = new Map();
 
 /* ------------------------------------------------------------------ *
  * Le clic
@@ -617,35 +653,23 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     return true;
   }
 
+  /* Une case de map : le bouton valide le choix du menu déroulant. */
+  if (key.indexOf(COURSE_PREFIX) === 0) {
+    playCourse(playerId, key.slice(COURSE_PREFIX.length), input);
+    refresh(playerId);
+    return true;
+  }
+
   switch (key) {
-    case "race.join": {
-      /* Le premier joueur choisit la map ; les suivants rejoignent la sienne,
-       * même s'ils en demandaient une autre. */
-      const joined = race.join(playerId, input ? courseIdFromOption(input) : null);
-      if (!joined.ok) {
-        if (joined.reason === "round") hud.shopError(playerId, [text("Finish or leave the round first.", hud.COLOURS.bad)]);
-        else if (joined.reason === "map") hud.shopError(playerId, [text("That map has no hole.", hud.COLOURS.bad)]);
-      }
-      refresh(playerId);
-      return true;
-    }
     case "play.generated":
-      /* Un clic = un terrain neuf, et la manche démarre dessus. */
+      /* Un clic = un terrain neuf, et la manche démarre dessus. La map naît
+       * dans le clic : sa case doit apparaître chez tout le monde. */
       actions.playGenerated(playerId);
-      refresh(playerId);
+      rebuild();
       break;
     case "play.practice":
       actions.practice(playerId);
       break;
-    case "play.map": {
-      const chosen = courseIdFromOption(input);
-      if (!chosen) {
-        hud.overShop(playerId, text("Pick a map first.", hud.COLOURS.info));
-        break;
-      }
-      actions.startCourse(playerId, chosen);
-      break;
-    }
     case "util.ball":
       actions.bringBall(playerId);
       break;
@@ -673,6 +697,9 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
     case "create.hole":
       actions.markHole(playerId);
+      /* Le premier trou rend la map jouable : sa case apparaît dans Play pour
+       * tout le monde, pas seulement pour son auteur. */
+      rebuild();
       break;
     case "create.mode": {
       actions.applyPathMode(playerId, input);
@@ -688,6 +715,8 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
     }
     case "create.remove":
       actions.deleteCourse(playerId);
+      /* La map s'en va : sa case aussi, chez tout le monde. */
+      rebuild();
       break;
     default:
       return false;
@@ -700,6 +729,53 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
   return true;
 }
 
+/**
+ * Un clic sur la case d'une map. Trois cas, et un seul message chacun :
+ *
+ *   - une compétition est ouverte sur cette map : l'hôte donne le départ, les
+ *     autres la rejoignent (ou en sortent) ;
+ *   - le menu déroulant dit « Start a competition » : on ouvre la compétition,
+ *     et l'hôte est téléporté sur le départ ;
+ *   - sinon : on joue la map, seul.
+ */
+function playCourse(playerId, courseId, input) {
+  if (!courseId) return;
+
+  const open = race.gateState(playerId);
+  if (open && open.courseId === courseId) {
+    if (open.isHost) {
+      race.startGateNow(playerId);
+      return;
+    }
+    if (open.joined) {
+      race.leaveGate(playerId);
+      return;
+    }
+    const joined = race.joinGate(playerId);
+    if (!joined.ok) sayRefused(playerId, joined);
+    return;
+  }
+
+  if (String(input || "").trim() === MODE_RACE) {
+    const opened = race.open(playerId, courseId);
+    if (!opened.ok) sayRefused(playerId, opened);
+    return;
+  }
+
+  actions.startCourse(playerId, courseId);
+}
+
+/** Pourquoi une compétition ne peut pas s'ouvrir (ou s'y rejoindre). */
+function sayRefused(playerId, result) {
+  const reason = result && result.reason;
+  if (reason === "round") hud.shopError(playerId, [text("Finish or leave the round first.", hud.COLOURS.bad)]);
+  else if (reason === "map") hud.shopError(playerId, [text("That map has no hole yet.", hud.COLOURS.bad)]);
+  else if (reason === "solo") hud.shopError(playerId, [text("Someone is playing that map alone.", hud.COLOURS.bad)]);
+  else if (reason === "racing") hud.shopError(playerId, [text("A competition is already running there.", hud.COLOURS.bad)]);
+  else if (reason === "gate") hud.overShop(playerId, text("A competition is being prepared on " + (result.name || "another map") + ".", hud.COLOURS.info));
+  else hud.overShop(playerId, text("That is not possible right now.", hud.COLOURS.info));
+}
+
 /* ------------------------------------------------------------------ *
  * Rechargement
  * ------------------------------------------------------------------ */
@@ -710,13 +786,38 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
  * nous rappelle ici, sans dépendre de `shop`. */
 actions.setChangeHook(refresh);
 
+/**
+ * Réécrit le Shop de **tout le monde**. Les cases des maps dépendent de qui
+ * joue quoi : une partie qui démarre (ou s'arrête) change ce que les AUTRES
+ * voient — la case d'une map jouée seule disparaît chez eux. Ce n'est pas un
+ * calcul, juste quelques écritures d'articles, et ça n'arrive qu'aux moments
+ * rares : départ, fin de manche, map créée ou supprimée.
+ */
+function refreshAll() {
+  let ids = [];
+  try {
+    ids = api.getPlayerIds() || [];
+  } catch (_) {
+    ids = [];
+  }
+  for (let i = 0; i < ids.length; i++) refresh(ids[i]);
+}
+
 /* Une manche démarre — parfois loin du clic qui l'a demandée (le terrain d'une
- * map générée se construit d'abord) : le Shop se réécrit pour ce joueur. */
+ * map générée se construit d'abord) : le Shop se réécrit. */
 session.addStartHook(function (started) {
   refresh(started.playerId);
+  refreshAll();
 });
 
-/* Une manche de validation vient de fixer le par d'une map : la liste de Play
+/* Une manche s'arrête (bouton Leave, trou manqué, partie finie) : la map
+ * redevient libre pour les autres. */
+session.addStopHook(function (stopped) {
+  refresh(stopped.playerId);
+  refreshAll();
+});
+
+/* Une manche de validation vient de fixer le par d'une map : la case de Play
  * l'affiche, elle doit être réécrite. */
 session.setFinishHook(function (finished) {
   refresh(finished.playerId);
@@ -730,7 +831,16 @@ race.setChangeHook(refresh);
 export function rebuild() {
   if (!built) return;
   if (typeof api.createShopItem !== "function") return;
-  put(PLAY, "play.map", playMapSpec(playerCourses()));
+  /* Les cases sont PAR JOUEUR (chacune peut être cachée pour l'un et pas pour
+   * l'autre) : une map qui apparaît ou disparaît se réécrit chez tous ceux qui
+   * sont là, pas seulement chez celui qui vient de la créer. */
+  let ids = [];
+  try {
+    ids = api.getPlayerIds() || [];
+  } catch (_) {
+    ids = [];
+  }
+  for (let i = 0; i < ids.length; i++) refresh(ids[i]);
   /* Les listes de Create suivent les maps : une map créée ou supprimée doit
    * apparaître / disparaître de tous les boutons, pas seulement du Shop d'un
    * joueur. */

@@ -103,7 +103,7 @@ test("à l'arrivée, ses maps reviennent pour tout le monde", () => {
    * construit. */
   join(world, "p2", [4.5, 21, 4.5]);
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  const options = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions);
+  const options = world.courseCases("p2").map((entry) => entry.customTitle);
   assert.ok(options.indexOf("Sunset Links") >= 0, "the restored map is not playable by others: " + options.join("|"));
 });
 
@@ -156,7 +156,7 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
   assert.equal(world.state.blocks.size, 0, "the new world should have no zone");
 
   world.callbacks.onPlayerToggledShopMenu("p1", true);
-  world.buy("p1", "play.map", "Sunset Links");
+  world.playMap("p1", "Sunset Links");
   assert.match(world.text(), /Rebuilding Sunset Links/);
 
   ticks = 0;
@@ -196,7 +196,7 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
   world.callbacks.playerCommand("p1", "/gr stop");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   const before = world.state.rectCalls;
-  world.buy("p1", "play.map", "Sunset Links");
+  world.playMap("p1", "Sunset Links");
   world.tick(20);
   assert.equal(world.state.rectCalls, before, "the map was rebuilt a second time");
   assert.match(world.text(), /Hole 1\/1/);
@@ -241,7 +241,7 @@ test("un lobby qui redémarre retrouve l'emplacement et ne refait pas son sol", 
 
   join(world, "p2");
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  world.buy("p2", "play.map", "Sunset Links");
+  world.playMap("p2", "Sunset Links");
   ticks = 0;
   while (!/Hole 1\/1/.test(world.text()) && ticks < 2000) {
     world.tick(1);
@@ -301,7 +301,7 @@ test("un lobby oublie les maps qu'il a vues il y a le plus longtemps", () => {
    * auteur republie... elles le sont, mais l'ancienne a bien disparu. */
   join(world, "p3", [4.5, 21, 4.5]);
   world.callbacks.onPlayerToggledShopMenu("p3", true);
-  const options = Array.from(world.shopItem("p3", "play.map").userInput.dropdownOptions);
+  const options = world.courseCases("p3").map((entry) => entry.customTitle);
   assert.equal(options.indexOf("Map p1"), -1, "the forgotten map is still playable");
   assert.ok(options.indexOf("Map p2") >= 0, "the kept map is not playable: " + options.join("|"));
 
