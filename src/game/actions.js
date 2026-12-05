@@ -19,6 +19,7 @@ import { DEFAULT_PATH_MODE, PATH_MODES, layoutForPlan, normalizeSeed, pathMode, 
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
+import { afterTicks } from "../utils/scheduler.js";
 import * as clubs from "./clubs.js";
 import * as course from "./course.js";
 import * as forest from "./forest.js";
@@ -331,21 +332,51 @@ export function generatedCourse(playerId) {
   return { ok: true, course: courseRef, seed: seed };
 }
 
+/* Les générations en cours, par propriétaire : un clic pendant qu'une map se
+ * construit ne relance rien (elle remplaçait la map en cours de route, et deux
+ * générations se marchaient dessus). */
+const building = new Map();
+
 /**
  * Le bouton `Play` : une map entièrement générée, jouée tout de suite.
  *
- * @returns {{ok:boolean, course?:object, seed?:number}}
+ * Le clic **programme** le travail au lieu de le faire : une map de 256 × 256
+ * coûte une centaine de millisecondes de calcul (plan, trois tracés, tabliers,
+ * bunkers). Fait dans le rappel du Shop, ça finissait en
+ * « InternalError: interrupted » quand on cliquait deux fois de suite — et le
+ * joueur n'avait aucun retour, puisque le rappel n'arrivait jamais au bout.
+ * Ici, le clic répond tout de suite (« Generating a new map… »), le travail se
+ * fait au tick suivant, et la manche démarre derrière.
+ *
+ * @returns {{ok:boolean, pending?:boolean, reason?:string, course?:object, seed?:number}}
  */
 export function playGenerated(playerId) {
-  const made = generatedCourse(playerId);
-  if (!made.ok) {
-    if (made.reason === "layout") {
-      hud.shopError(playerId, [text("This seed has no dry ground to play on — try again.", hud.COLOURS.bad)]);
-    }
-    return made;
+  const key = store.ownerKey(playerId) || String(playerId || "guest");
+  if (building.has(key)) {
+    hud.info(playerId, [text("Your map is being built — one moment.", hud.COLOURS.info)]);
+    return { ok: false, reason: "pending" };
   }
-  const started = startCourse(playerId, made.course.id);
-  return { ok: !!started.ok, course: made.course, seed: made.seed };
+  building.set(key, true);
+  hud.info(playerId, [text("Generating a new map…", hud.COLOURS.title), text(" one moment.", hud.COLOURS.info)]);
+  afterTicks(function () {
+    building.delete(key);
+    let made = null;
+    try {
+      made = generatedCourse(playerId);
+    } catch (error) {
+      hud.shopError(playerId, [text("The map could not be generated — try again.", hud.COLOURS.bad)]);
+      return;
+    }
+    if (!made.ok) {
+      if (made.reason === "layout") {
+        hud.shopError(playerId, [text("This seed has no dry ground to play on — try again.", hud.COLOURS.bad)]);
+      }
+      return;
+    }
+    const started = startCourse(playerId, made.course.id);
+    if (!started || !started.ok) hud.shopError(playerId, [text("The round could not start — try again.", hud.COLOURS.bad)]);
+  }, 1);
+  return { ok: true, pending: true };
 }
 
 /** Pratique sur place : rien n'est construit, rien n'est compté. */

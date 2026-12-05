@@ -203,13 +203,21 @@ export function bunkerOperations(seed, hole, options) {
         (attempt * Math.PI * 2) / BUNKER_ANGLES;
       const x = Math.round(hole[0] + Math.cos(angle) * distance);
       const z = Math.round(hole[2] + Math.sin(angle) * distance);
-      const raw = discCells(x, z, radius, wobble, mixSeeds(seed, x, z, i, 103));
+      /* Le sable ne descend jamais dans l'eau : une case de lac a la hauteur de
+       * son lit, et le bunker se creuserait de trois blocs au bord. On garde les
+       * cases de terre ferme — le disque est rogné au bord du lac, c'est tout. */
+      const raw = discCells(x, z, radius, wobble, mixSeeds(seed, x, z, i, 103)).filter(function (cell) {
+        if (!plan) return true;
+        const here = cellAt(plan, cell[0], cell[1]);
+        return !here.water && here.kind !== "shore";
+      });
       /* La hauteur du sable est lue dans le plan, case par case : `paint` pose
        * le sable exactement à cette hauteur, au ras du sol, et ne relit jamais
        * la surface du moment. Sans ça, la case creusée juste avant abaissait la
        * surface de sa voisine, qui se creusait à son tour : deux crans, un trou
        * d'air entre le sable et l'herbe. */
       const cells = plan ? raw.map((cell) => [cell[0], cell[1], cellAt(plan, cell[0], cell[1]).y]) : raw;
+      if (!cells.length) continue;
       const dry = dryCells(plan, cells);
       if (!best || dry > best.dry) best = { cells: cells, dry: dry };
       if (dry >= cells.length * BUNKER_DRY) break;

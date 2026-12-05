@@ -286,7 +286,12 @@ parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
 - **aucun passage ne va sur l'eau**. Deux garde-fous, dans cet ordre :
   `layoutSpots` **fait tourner le parcours** (les trois trous ensemble, donc les
   secteurs restent disjoints) jusqu'à ce que les trois tracés passent à la marge
-  voulue du bord de l'eau — c'est le placement qui évite le lac ; puis
+  voulue du bord de l'eau — c'est le placement qui évite le lac. Chaque rotation
+  se juge d'abord sur la spirale **nue** (`sectorRoute(…, { dry:false })`) : si
+  elle est déjà sèche, le tracé définitif l'est aussi, et c'est cent fois moins
+  cher que de calculer les trois tracés séchés ; les huit premières rotations ne
+  passant pas ce test sont ensuite mesurées séchées, et la plus sèche gagne.
+  Puis
   `sectorRoute` corrige le **rayon** de chaque point qui touche encore la marge
   (`dryAt`/`reachDry` : un point rentre vers le centre, ou sort un peu, jamais il
   ne change de cap). Le tracé **fait donc le tour du lac** en restant dans son
@@ -513,9 +518,11 @@ Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis grand disque d'herbe (finishRadius, 20)
                   puis green d'herbe de jungle (greenRadius, 11)
                   puis les BUNKERS : 1 → 2 disques de sable (rayon 7 → 10) à
-                  GEN.bunkers.ring du trou, dans un coin sec, chaque case posée
-                  au ras de l'herbe, à la hauteur lue dans le plan (case[2]) —
-                  pas de vide, pas de poche d'air entre le sable et l'herbe
+                  GEN.bunkers.ring du trou, dans un coin sec, rognés au bord du
+                  lac (jamais une case d'eau ou de plage : leur hauteur est
+                  celle du lit), chaque case posée au ras de l'herbe, à la
+                  hauteur lue dans le plan (case[2]) — pas de vide, pas de poche
+                  d'air entre le sable et l'herbe
                   · la marque du départ (reposée)
                   puis la surface du centre → "Finish Block"
 (les deux)     ─► store.addHole(tee, hole, par provisoire 3) — le trou est posé
@@ -910,13 +917,17 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   course, les arrivées avec leur place puis la table qui ferme la course, l'Ice
   Cube qui remet la vitesse à zéro, le Fog Horn qui efface puis redessine la
   flèche, et la recharge automatique au bout de 30 s.
-- `tests/shop.test.js` (24 cas) : charge le bundle, vérifie que le Shop a ses
+- `tests/shop.test.js` (25 cas) : charge le bundle, vérifie que le Shop a ses
   **trois** catégories (Play, Create, Race), le seed en premier bouton, aucun
   bouton d'info ni « New map », **plus un seul bouton de trou** (le parcours est
   généré) et **aucun prix**, que `Play` dit exactement « Play in a generated
-  map » et qu'un clic taille une map de 256 × 256 de trois trous et démarre la
-  manche au trou 1 (un second clic donne un AUTRE seed, et il n'y a jamais deux
-  maps générées pour un joueur), qu'une map générée porte bien ses **lacs de
+  map », que le clic de Play **ne construit rien** (il répond « Generating a new
+  map… » et programme le travail au tick suivant : le Shop ne doit jamais porter
+  une centaine de millisecondes de calcul, c'est le « InternalError: interrupted »
+  du double clic — un second clic répond « Your map is being built » et laisse
+  une seule map), puis qu'un clic taille une map de 256 × 256 de trois trous et
+  démarre la manche au trou 1 (un second clic donne un AUTRE seed, et il n'y a
+  jamais deux maps générées pour un joueur), qu'une map générée porte bien ses **lacs de
   sable sous l'eau** et ses **bunkers au ras de l'herbe** (aucun vide, aucun
   sable isolé) autour du green, que la
   pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans

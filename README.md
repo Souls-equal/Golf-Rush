@@ -260,7 +260,14 @@ ligne annonce seulement le score.
 
 ## Le parcours généré (`Play`)
 
-Un clic sur **Play**, et il n'y a rien à construire, rien à exporter :
+Un clic sur **Play**, et il n'y a rien à construire, rien à exporter. Le clic
+lui-même ne calcule **rien** : il répond `Generating a new map… one moment.` et
+programme le travail au tick suivant (`afterTicks`) — une map coûte une
+centaine de millisecondes de calcul (plan, trois tracés, tabliers, bunkers), et
+un rappel de Shop qui les passait sur place finissait en
+`InternalError: interrupted` dès qu'on cliquait deux fois. Un second clic
+pendant la construction répond `Your map is being built — one moment.` et ne
+relance rien. Ensuite :
 
 1. **un seed** (`actions.mapSeed`) et **une taille** : 256 × 256 (`GEN.playSize`) ;
 2. **le terrain** : collines, lacs de sable et d'eau (`src/core/gen.js`) ;
@@ -286,7 +293,8 @@ Un clic sur **Play**, et il n'y a rien à construire, rien à exporter :
    green, qui ne bougent pas ;
 5. **les bunkers** (`marks.bunkerOperations`) : **un ou deux disques de sable**
    autour de chaque green, de **14 à 20 blocs de diamètre**, à 18 blocs du trou —
-   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec). Le sable
+   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec, et rogne le
+   disque au bord du lac plutôt que de descendre dans son lit). Le sable
    est posé **au ras de l'herbe**, à la hauteur lue dans le plan : pas un bloc de
    vide, pas une poche d'air, pas un sable isolé. La hauteur ne se relit jamais
    sur place — sinon la case creusée avant abaissait la surface de sa voisine, et
