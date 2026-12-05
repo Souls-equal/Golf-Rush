@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { TERRAIN } from "../src/config.js";
-import { dragOf, materialOf, reactToTerrain } from "../src/core/terrain.js";
+import { CLUBS, TERRAIN } from "../src/config.js";
+import { dragOf, materialOf, reactToTerrain, rollNext, rollPlan, rollsOn } from "../src/core/terrain.js";
 
 const TUNING = { sandDrag: 0.9, iceGlide: 0.99, bounceImpulse: 7 };
 
@@ -104,4 +104,58 @@ test("le rough et le fairway divisent la puissance de la balle par deux et demi"
   /* Sur le green, rien ne change. */
   const green = reactToTerrain({ vx: 25, vy: 0, vz: 0 }, materialOf("Overgrown Jungle Grass Block"), TUNING, 0, { impact: true });
   assert.equal(green.vx, 25);
+});
+
+test("l'herbe roule, le sable et la glace non", () => {
+  assert.equal(rollsOn(materialOf("Overgrown Grass Block")), true, "le fairway");
+  assert.equal(rollsOn(materialOf("Overgrown Jungle Grass Block")), true, "le green");
+  assert.equal(rollsOn(TERRAIN.default), true);
+  assert.equal(rollsOn(materialOf("Sand")), false, "un bunker arrête la balle");
+  assert.equal(rollsOn(materialOf("Ice")), false, "la glace a son propre glissement");
+  assert.equal(rollsOn(materialOf("Slime Block")), false);
+});
+
+/* Le roulement d'un club : la distance qu'il fait faire à la balle, à vitesse
+ * d'atterrissage égale. `v0 × rollMs / 2000`, plafonnée. */
+function rollDistance(club, speed) {
+  const plan = rollPlan(speed, club, 0.05);
+  if (!plan) return 0;
+  let state = plan;
+  let ticks = 1;
+  while ((state = rollNext(state, 0.05))) ticks++;
+  /* Décélération linéaire de `v0` à zéro en `ticks` ticks. */
+  return (plan.floor * ticks * 0.05) / 2;
+}
+
+test("le putter roule beaucoup plus que le wedge", () => {
+  const club = (id) => CLUBS.filter((entry) => entry.id === id)[0];
+  const putter = rollDistance(club("putter"), 12);
+  const iron = rollDistance(club("iron"), 12);
+  const driver = rollDistance(club("driver"), 12);
+  const wedge = rollDistance(club("wedge"), 12);
+
+  assert.ok(putter > iron, "le putter doit rouler plus que l'Iron : " + putter + " / " + iron);
+  assert.ok(iron > wedge && driver > wedge, "le Wedge doit rouler le moins");
+  assert.ok(iron > wedge * 1.8, "les deux clubs du milieu roulent « assez beaucoup »");
+  assert.ok(wedge < 8, "le Wedge pique et s'arrête : " + wedge);
+  assert.ok(putter > 20, "le putter roule énormément : " + putter);
+});
+
+test("le roulement s'éteint tout seul, et respire le plafond du club", () => {
+  const club = { rollMs: 1000, rollMax: 3 };
+  const plan = rollPlan(40, club, 0.05);
+  assert.ok(plan, "un roulement de 40 b/s doit exister");
+  /* Plafond : 3 blocs, donc 40 b/s ne tiennent que ~0.15 s. */
+  let state = plan;
+  let ticks = 0;
+  while (state) {
+    state = rollNext(state, 0.05);
+    ticks++;
+  }
+  assert.ok(ticks * 0.05 < 0.4, "le plafond du club n'est pas respecté : " + ticks * 0.05 + " s");
+
+  /* Et un club sans roulement n'en donne pas. */
+  assert.equal(rollPlan(12, null, 0.05), null);
+  assert.equal(rollPlan(0, { rollMs: 6000, rollMax: 45 }, 0.05), null);
+  assert.equal(rollPlan(12, { rollMs: 0, rollMax: 45 }, 0.05), null);
 });

@@ -74,48 +74,67 @@ export const PLAYER_COLOURS = [
  *   scatter    maximum aim error, in degrees, applied to the horizontal
  *              direction (0 = perfectly straight)
  *
+ *   rollMs     how long the club keeps the ball rolling after it lands
+ *   rollMax    the most blocks that roll may cover
+ *
  * The numbers are chosen so each club has a clear job:
  *   Putter   ~2°   of arc, 30% power -> rolls, never flies
  *   Iron     17°   of arc, 90% power -> the all-rounder
  *   Driver   20°   of arc, 120% power, 5° of scatter -> long and loose
  *   Wedge    46°   of arc, 62% power -> high, drops steeply, clears walls
+ *
+ * Le ROULEMENT, c'est le second métier de chaque club : la balle ne s'arrête
+ * plus où elle touche l'herbe, elle continue sur sa lancée. Le putter roule
+ * énormément (6 s, jusqu'à 45 blocs : c'est SA façon de jouer — la balle part à
+ * plat et finit par s'arrêter au bord du trou), l'Iron et le Driver roulent
+ * beaucoup (2,4 s et 2 s, ~20 blocs), le Wedge presque pas (0,8 s, 7 blocs :
+ * il pique et s'arrête). Le sable, lui, arrête tout le monde.
  */
 export const CLUBS = [
   {
     id: "putter",
     name: "Putter",
     item: "Iron Hoe",
-    description: "Short, flat and dead straight: the ball rolls along the ground. For the last few blocks.",
+    description: "Short, flat and dead straight: the ball rolls a LONG way. For the last few blocks — and beyond.",
     speed: 0.3,
     loftAdd: -0.28,
     scatter: 0,
+    /* LE club qui roule : 6 s de roulement, jusqu'à 45 blocs. */
+    rollMs: 6000,
+    rollMax: 45,
   },
   {
     id: "iron",
     name: "Iron",
     item: "Iron Hammer",
-    description: "The all-rounder: good distance, tight aim. The club you will use most.",
+    description: "The all-rounder: good distance, tight aim, and the ball runs on after it lands. The club you will use most.",
     speed: 0.9,
     loftAdd: 0,
     scatter: 1.2,
+    rollMs: 2400,
+    rollMax: 24,
   },
   {
     id: "driver",
     name: "Driver",
     item: "Homing Beacon",
-    description: "Maximum power and a wide arc, but a loose aim. For the long par 5s — and a long walk if you miss.",
+    description: "Maximum power, a wide arc and a long run-out, but a loose aim. For the long holes — and a long walk if you miss.",
     speed: 1.2,
     loftAdd: 0.05,
     scatter: 5,
+    rollMs: 2000,
+    rollMax: 26,
   },
   {
     id: "wedge",
     name: "Wedge",
     item: "Wrench",
-    description: "A steep, high arc: clears a wall and drops fast. Short shots with almost no roll.",
+    description: "A steep, high arc: clears a wall and drops fast, and stops nearly where it lands.",
     speed: 0.62,
     loftAdd: 0.42,
     scatter: 2,
+    rollMs: 800,
+    rollMax: 7,
   },
 ];
 

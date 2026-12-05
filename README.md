@@ -166,20 +166,29 @@ Les deux items natifs sont donnés au départ avec leur nom et leur description
 ## Les clubs
 
 Un club est un **item Bloxd tenu en main** : c'est lui qui décide de la
-puissance, de l'arc et de la précision du coup.
+puissance, de l'arc, de la précision du coup — et de combien la balle **roule**
+après avoir touché le sol.
 
-| Club | Item à tenir | Comportement |
-| --- | --- | --- |
-| **Putter** | `Iron Hoe` | court, très plat, **aucune dispersion** : la balle roule |
-| **Iron** | `Iron Hammer` | l'équilibre : bonne distance, visée serrée |
-| **Driver** | `Homing Beacon` | 120 % de puissance, arc large, **5° de dispersion** |
-| **Wedge** | `Wrench` | arc très haut, courte distance, retombe vite |
+| Club | Item à tenir | Comportement | Roulement |
+| --- | --- | --- | --- |
+| **Putter** | `Iron Hoe` | court, très plat, **aucune dispersion** : la balle roule | **énorme** : 6 s, jusqu'à 45 blocs |
+| **Iron** | `Iron Hammer` | l'équilibre : bonne distance, visée serrée | beaucoup : 2,4 s, ~24 blocs |
+| **Driver** | `Homing Beacon` | 120 % de puissance, arc large, **5° de dispersion** | beaucoup : 2 s, ~26 blocs |
+| **Wedge** | `Wrench` | arc très haut, courte distance, retombe vite | presque rien : 0,8 s, 7 blocs |
 
 ```
 /gr clubs            ← la liste, l'item et ce que fait chaque club
 /gr clubs give       ← reçoit les clubs manquants
 /gr clubs rename     ← remplace les items nus déjà possédés
 ```
+
+**La balle ne s'arrête plus où elle tombe.** À l'atterrissage, le club choisit
+la vitesse que la balle garde en continuant (`CLUBS[].rollMs` / `rollMax`) :
+le moteur freine, le jeu lui rend la vitesse que le club entretient, tick après
+tick, en décélération linéaire — le roulement est donc le même quelle que soit
+la friction du serveur. Le putter roule énormément, l'Iron et le Driver
+« assez beaucoup », le Wedge pique et s'arrête. Le **sable** (bunker) et la
+**glace** coupent le roulement : ils ont leur propre physique.
 
 (Le Clubhouse n'est plus dans le Shop : ces gestes restent au propriétaire, par
 la console.)
@@ -335,10 +344,13 @@ tombe quand la manche démarre. Ensuite :
    le bord se creusait de deux blocs (le trou qu'on voyait entre le sable et
    l'herbe) ;
 6. **la manche** démarre au trou 1, et le joueur reçoit une seule ligne :
-   `Hole 1/3 · par 5 · 133 blocks · Course 1`.
+   `Hole 1/3 · par 8 · 133 blocks · Course 1`.
 
 Le **par** vient de la longueur de la route (`parForLength`), pas de la ligne
-droite. Le rough est de l'herbe **sur toutes les faces** (`Overgrown Grass
+droite — et il est **doublé** : un trou de ces maps ne se joue pas en deux
+coups de référence (il faut contourner, viser entre deux collines, sortir d'un
+bunker), et un « par 4 » se terminait en huit coups. Le par va donc de 6 à 14,
+et un écart au par veut dire quelque chose. Le rough est de l'herbe **sur toutes les faces** (`Overgrown Grass
 Block`) avec ses touffes (`Grass`) : pas un bloc de terre apparent, même dans
 les pentes. Le fairway est **le même bloc**, tondu — c'est la tonte qui se voit,
 et elle seule ; le green est de l'herbe de jungle. Les bosquets de maple évitent
@@ -432,8 +444,10 @@ le vérifie (`tests/gen.test.js`).
 - **Le rough et le fairway freinent à l'atterrissage** : la balle qui touche
   l'herbe **perd sa puissance divisée par 2.5** — elle garde 40 % de sa vitesse
   horizontale, une fois, au contact. Elle ne dévale donc plus les collines
-  pendant trente blocs ; une balle qui *roule* ensuite n'est plus freinée. Le
-  green et le sable ne changent rien à ça.
+  pendant trente blocs ; une balle qui *roule* ensuite n'est plus freinée — et
+  c'est là que le **roulement du club** prend le relais (voir [Les
+  clubs](#les-clubs)). Le green et le sable ne changent rien à ça ; le sable
+  arrête le roulement, lui.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
   1 500 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas. Une
   zone de 256 × 256 fait ~200 000 blocs : une dizaine de secondes.
@@ -732,8 +746,15 @@ par = 2 + ceil(distance / shotEstimate), borné 3 → 7
 
 Les pars d'un parcours généré viennent de la **longueur de la route**, pas de la
 ligne droite : `2 + longueur / shotEstimate` (90 blocs, la portée d'un coup
-plein), borné 3 → 7 (`parForLength`). Une route qui serpente fait 1,3 à 1,8 fois
-la distance directe, donc un trou de 133 blocs joue **par 4 ou 5**.
+plein), borné 3 → 7, **puis doublé** (`parForLength`) — donc 6 → 14. Une route
+qui serpente fait 1,3 à 1,8 fois la distance directe : un trou de 133 blocs joue
+**par 8 ou 10**. Un trou de ces maps ne se joue pas en deux coups de référence
+(contourner un lac, viser entre deux collines, sortir d'un bunker), et un
+« par 4 » se terminait en huit coups : le par affiché suit le jeu réel.
+
+Les maps **bâties à la main** gardent leur par (`Mark the tee` / `Mark the
+hole`, puis la manche de validation, et `/gr autopar` pour recalculer depuis
+les distances réelles).
 
 ### À la main
 
@@ -833,7 +854,9 @@ ne peuvent se vérifier qu'en jeu et sont donc **réglables** :
 1. **la force d'une impulsion** sur un mob (`maxSpeed`) — commence par
    `Play → Practice here`, puis `Create → Recompute the pars` ;
 2. **la friction du moteur** : si la balle s'arrête trop vite ou trop lentement,
-   ajuste `restSpeed`/`restTicks` puis les matériaux ;
+   ajuste `restSpeed`/`restTicks` puis les matériaux — et, pour la distance que
+   la balle fait après l'atterrissage, le **roulement de chaque club**
+   (`CLUBS[].rollMs` / `rollMax`) ;
 3. **`setClientOption(playerId, "groundArrowPath", …)`** : flèche au sol côté
    client (documentée depuis mai 2026). Si ta version l'ignore, la balle reste
    jouable mais il faut la chercher à la vue — `/gr status` donne sa

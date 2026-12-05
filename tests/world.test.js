@@ -446,6 +446,116 @@ test("each club gives its own power and arc", () => {
   assert.match(wedge.text, /Wedge · Shot 1/);
 });
 
+test("la balle roule après l'atterrissage — et chaque club à sa façon", () => {
+  /* Le moteur freine la balle à chaque tick ; le monde lui rend la vitesse que
+   * le club entretient (`rollPlan`, `src/core/terrain.js`). On simule donc le
+   * moteur : 10 % de vitesse en moins par tick, et la position qui suit.
+   *
+   * Ce que le joueur voit : un putt continue de rouler longtemps, un coup
+   * d'Iron ou de Driver roule « assez beaucoup », et un Wedge pique et
+   * s'arrête. */
+  const rollOf = function (held, ground) {
+    const world = createWorld();
+    world.addFloor(-60, 60, -60, 60, 20, ground || "Overgrown Grass Block");
+    world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+    world.callbacks.onPlayerJoin("p1");
+    world.callbacks.playerCommand("p1", "/gr practice");
+    world.tick(5);
+    world.setHeld("p1", held);
+    const ball = world.ballOf("p1");
+    const pos = world.api.getPosition(ball.id);
+    world.api.setPosition("p1", pos[0] + 1, 21, pos[2]);
+    world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+    world.state.clock += 900;
+    world.callbacks.onPlayerClickUp("p1");
+    assert.match(world.text(), /Shot 1/, "the shot never happened");
+
+    /* Atterrissage contrôlé : posée sur l'herbe, 12 blocs/s plein +X. */
+    world.api.setPosition(ball.id, 0.5, 20.4, 0.5);
+    world.api.setVelocity(ball.id, 12, 0, 0);
+    for (let i = 0; i < 40; i++) {
+      const v = world.api.getVelocity(ball.id);
+      world.api.setVelocity(ball.id, v[0] * 0.9, v[1], v[2] * 0.9);
+      const at = world.api.getPosition(ball.id);
+      world.api.setPosition(ball.id, at[0] + v[0] * 0.05, at[1], at[2] + v[2] * 0.05);
+      world.tick(1);
+    }
+    const at = world.api.getPosition(ball.id);
+    return { speed: Math.abs(world.api.getVelocity(ball.id)[0]), travelled: at[0] - 0.5 };
+  };
+
+  const putter = rollOf("Iron Hoe");
+  const iron = rollOf("Iron Hammer");
+  const driver = rollOf("Homing Beacon");
+  const wedge = rollOf("Wrench");
+
+  /* Deux secondes après l'atterrissage, le putter roule encore franchement. */
+  assert.ok(putter.speed > 2, "le putter doit rouler : " + putter.speed);
+  assert.ok(putter.travelled > iron.travelled, "le putter roule plus que l'Iron");
+  assert.ok(iron.travelled > wedge.travelled, "l'Iron roule plus que le Wedge");
+  assert.ok(driver.travelled > wedge.travelled, "le Driver roule plus que le Wedge");
+  assert.ok(wedge.speed < 0.5, "le Wedge pique et s'arrête : " + wedge.speed);
+
+  /* Le sable arrête tout le monde, putter compris : un bunker n'est pas une
+   * piste de bowling. */
+  const bunker = rollOf("Iron Hoe", "Sand");
+  assert.ok(bunker.speed < 0.3, "la balle roule encore dans le bunker : " + bunker.speed);
+  assert.ok(bunker.travelled < 5, "le sable arrête la balle en quelques blocs : " + bunker.travelled);
+
+  /* Le PUTT, lui, ne quitte jamais le sol d'un millimètre : la balle est encore
+   * posée au tick du coup. Sans le délai de deux ticks qui suit la frappe
+   * (`session.launchTicks`), il n'y avait jamais d'atterrissage — donc jamais
+   * de roulement, et le putt s'arrêtait au bout de dix blocs. On joue le coup
+   * en entier, moteur simulé (gravité, 10 % de vitesse en moins par tick). */
+  const putt = function (held) {
+    const world = createWorld();
+    world.addFloor(-200, 200, -200, 200, 20, "Overgrown Grass Block");
+    world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+    world.callbacks.onPlayerJoin("p1");
+    world.callbacks.playerCommand("p1", "/gr practice");
+    world.tick(5);
+    world.setHeld("p1", held);
+    const ball = world.ballOf("p1");
+    const tee = world.api.getPosition(ball.id);
+    world.api.setPosition("p1", tee[0] + 1, 21, tee[2]);
+    world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
+    world.state.clock += 900;
+    world.callbacks.onPlayerClickUp("p1");
+
+    const ground = 20.4;
+    let v = world.api.getVelocity(ball.id).slice();
+    world.api.setPosition(ball.id, tee[0], ground, tee[2]);
+    let p = world.api.getPosition(ball.id).slice();
+    const start = p.slice();
+    let ticks = 0;
+    let rest = 0;
+    for (; ticks < 2000 && rest < 10; ticks++) {
+      v[1] -= 20 * 0.05;
+      if (p[1] <= ground + 0.05) {
+        v[0] *= 0.9;
+        v[2] *= 0.9;
+      }
+      p[0] += v[0] * 0.05;
+      p[1] += v[1] * 0.05;
+      p[2] += v[2] * 0.05;
+      if (p[1] < ground) {
+        p[1] = ground;
+        if (v[1] < 0) v[1] = 0;
+      }
+      world.api.setPosition(ball.id, p[0], p[1], p[2]);
+      world.api.setVelocity(ball.id, v[0], v[1], v[2]);
+      world.tick(1);
+      v = world.api.getVelocity(ball.id).slice();
+      p = world.api.getPosition(ball.id).slice();
+      rest = Math.hypot(v[0], v[2]) < 0.6 ? rest + 1 : 0;
+    }
+    return { travelled: Math.hypot(p[0] - start[0], p[2] - start[2]), ticks };
+  };
+  const putted = putt("Iron Hoe");
+  assert.ok(putted.travelled > 12, "un putt à pleine puissance doit rouler : " + putted.travelled);
+  assert.ok(putted.ticks > 60, "et rouler longtemps : " + putted.ticks / 20 + " s");
+});
+
 test("the player is never teleported to the ball after a shot", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
@@ -796,7 +906,9 @@ test("no map is written by hand: everything comes from a seed", () => {
   for (const hole of layout) {
     assert.equal(hole.tee.length, 3);
     assert.equal(hole.hole.length, 3);
-    assert.ok(hole.par >= 3 && hole.par <= 7, "par hors bornes: " + hole.par);
+    /* Le par est DOUBLÉ (un « par 4 » se jouait en huit coups) : 6 → 14. */
+    assert.ok(hole.par >= 6 && hole.par <= 14, "par hors bornes: " + hole.par);
+    assert.equal(hole.par % 2, 0, "par impair: " + hole.par);
     /* Un vrai parcours : la route fait le tour du green (120° de spirale), donc
      * bien plus long que la ligne droite — et elle serpente par-dessus. */
     const straight = Math.hypot(hole.tee[0] - hole.hole[0], hole.tee[2] - hole.hole[2]);

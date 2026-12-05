@@ -258,7 +258,7 @@ routePoints(from, to, seed)     ─► le tracé d'une route, 4 à 6 virages (Ca
 routeCells(points, halfWidth)   ─► les colonnes d'une route
 layoutForPlan(plan)             ─► les trous générés : { tee, hole, par, route, angle0, angle1 }
 layoutSteps(plan).tick()        ─► le MÊME parcours, en morceaux (un pas par tick)
-parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
+parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7 puis DOUBLÉ (6 → 14)
 ```
 
 **Une zone est une fonction pure de son seed.** Une map, c'est un **seed**, une
