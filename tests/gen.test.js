@@ -55,13 +55,13 @@ test("le même seed donne exactement la même zone", () => {
   assert.notEqual(hash2D(3, 4, 1), hash2D(4, 3, 1));
 });
 
-test("toute la zone est du fairway, végétation comprise", () => {
+test("toute la zone est du rough, végétation comprise", () => {
   const reliefs = new Set();
   for (let z = PLAN.minZ; z <= PLAN.maxZ; z++) {
     for (let x = PLAN.minX; x <= PLAN.maxX; x++) {
       const cell = cellAt(PLAN, x, z);
-      assert.equal(cell.block, GEN.blocks.fairway);
-      assert.equal(cell.kind, "fairway");
+      assert.equal(cell.block, GEN.blocks.rough);
+      assert.equal(cell.kind, "rough");
       assert.equal(cell.vegetation, true);
       assert.equal(cell.y, heightAt(PLAN, x, z));
       reliefs.add(cell.y - PLAN.baseY);
@@ -111,7 +111,7 @@ test("les rectangles couvrent la ligne, avec l'épaisseur et la végétation", (
     const cell = cellAt(PLAN, x, z);
     const rect = ground.get(x);
     assert.ok(rect, "case non couverte: " + x);
-    assert.equal(rect.block, GEN.blocks.fairway);
+    assert.equal(rect.block, GEN.blocks.rough);
     assert.equal(rect.p2[1], cell.y, "surface au mauvais Y");
     assert.equal(rect.p1[1], cell.y - thick + 1, "épaisseur fausse");
     const plant = plants.get(x);
@@ -301,29 +301,52 @@ test("la génération ne tire rien au sort : pas un seul Math.random", () => {
   }
 });
 
-test("les arbres : une grille décalée, trois essences, même seed = même forêt", () => {
-  const plan = createPlan({ seed: 9, centre: [1000, 60, -500], size: 96 });
+test("les arbres : des bosquets de maple, même seed = même forêt", () => {
+  const size = 256;
+  const plan = createPlan({ seed: 9, centre: [1000, 60, -500], size });
   const forest = treesInPlan(plan);
   const again = treesInPlan(plan);
 
-  /* « Très dense » : une case de 5 blocs sur dix porte un arbre. Une zone de
-   * 96 × 96 en compte donc quelques centaines. */
-  assert.ok(forest.length > 250, "not dense enough: " + forest.length);
+  /* « Très peu » : environ quatre arbres par 50 × 50 blocs, donc une centaine
+   * sur 256 × 256 — là où la grille serrée de la v0.30 en posait deux mille
+   * trois cents. */
+  const per50 = (forest.length * 2500) / (size * size);
+  assert.ok(per50 > 2.5 && per50 < 6, "density out of range: " + per50.toFixed(2));
   assert.deepEqual(
     forest.map((tree) => [tree.x, tree.z, tree.y, tree.height, tree.log, tree.leaves].join(",")),
     again.map((tree) => [tree.x, tree.z, tree.y, tree.height, tree.log, tree.leaves].join(",")),
     "the same seed must plant the same forest",
   );
 
-  /* Trois essences, et rien d'autre : les six blocs de `GEN.trees.species`. */
+  /* Une seule essence : le maple. */
   const kinds = new Set(forest.map((tree) => tree.log + "/" + tree.leaves));
-  assert.deepEqual(Array.from(kinds).sort(), [
-    "Cedar Log/Cedar Leaves",
-    "Maple Log/Maple Leaves",
-    "Pine Log/Pine Leaves",
-  ]);
+  assert.deepEqual(Array.from(kinds), ["Maple Log/Maple Leaves"]);
 
-  /* Un tronc de 1 à 3 blocs, posé sur la surface du plan. */
+  /* Des bosquets, pas un semis : les arbres vont par quatre ou cinq, serrés
+   * (leur houppier se touche), et deux bosquets ne se rejoignent pas. */
+  const radius = GEN.trees.groveRadius;
+  const seen = new Set();
+  const sizes = [];
+  for (const tree of forest) {
+    if (seen.has(tree)) continue;
+    const group = [tree];
+    seen.add(tree);
+    for (let i = 0; i < group.length; i++) {
+      for (const other of forest) {
+        if (seen.has(other)) continue;
+        if (Math.hypot(other.x - group[i].x, other.z - group[i].z) > radius * 2.5) continue;
+        seen.add(other);
+        group.push(other);
+      }
+    }
+    sizes.push(group.length);
+  }
+  const fourOrFive = sizes.filter((n) => n >= 4 && n <= 5).length;
+  assert.ok(sizes.length > 10, "not enough groves: " + sizes.length);
+  assert.ok(fourOrFive / sizes.length > 0.8, "groves of four or five: " + sizes.join(","));
+  assert.ok(Math.max.apply(null, sizes) <= 6, "two groves merged: " + sizes.join(","));
+
+  /* Un tronc de 1 à 3 blocs, posé sur la surface du plan, jamais dans l'eau. */
   for (const tree of forest) {
     assert.ok(tree.height >= 1 && tree.height <= 3, "trunk height out of range: " + tree.height);
     assert.equal(tree.y, heightAt(plan, tree.x, tree.z), "the tree does not stand on the ground");
@@ -332,7 +355,7 @@ test("les arbres : une grille décalée, trois essences, même seed = même for�
   }
 
   /* Un autre seed, une autre forêt. */
-  const other = treesInPlan(createPlan({ seed: 10, centre: [1000, 60, -500], size: 96 }));
+  const other = treesInPlan(createPlan({ seed: 10, centre: [1000, 60, -500], size }));
   assert.notDeepEqual(
     forest.map((tree) => tree.x + "," + tree.z),
     other.map((tree) => tree.x + "," + tree.z),
@@ -380,7 +403,7 @@ test("la forme d'un arbre : tronc, 5×2×5, 3×1×3, puis la croix", () => {
   assert.equal(trunk[0].block, "Maple Log");
 
   /* Une hauteur de 1 comme de 3 monte le houppier avec le tronc. */
-  const tall = treeRects({ x: 0, z: 0, y: 10, height: 3, log: "Pine Log", leaves: "Pine Leaves" });
+  const tall = treeRects({ x: 0, z: 0, y: 10, height: 3, log: "Maple Log", leaves: "Maple Leaves" });
   assert.deepEqual(tall[0].p2, [0, 13, 0]);
   assert.deepEqual(tall[1].p1, [0 - 2, 14, 0 - 2]);
 });

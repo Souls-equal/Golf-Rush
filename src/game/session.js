@@ -151,7 +151,7 @@ export function start(playerId, courseRef, nowMs, options) {
     /* La course dont cette manche fait partie (`race.js`), 0 sinon : c'est ce
      * qui permet de rattacher une arrivée à son classement. */
     race: options && options.raceId ? Number(options.raceId) : 0,
-    /* La balle est-elle en vol ? Sert à repérer l'atterrissage (fairway). */
+    /* La balle est-elle en vol ? Sert à repérer l'atterrissage (herbe). */
     airborne: true,
     startedAt: nowMs,
   };
@@ -614,7 +614,7 @@ function tickSession(session, nowMs) {
 
   /* Posée ou en vol ? `groundUnder` lit 0.4 bloc sous le centre de la balle :
    * en l'air, c'est de l'air. Le premier tick posé après un vol est un
-   * ATTERRISSAGE — c'est le moment où le fairway prend sa vitesse. */
+   * ATTERRISSAGE — c'est le moment où l'herbe prend sa vitesse. */
   const grounded = !!ground && ground !== "Air" && ground !== "Unloaded";
   const landed = grounded && session.airborne;
   session.airborne = !grounded;

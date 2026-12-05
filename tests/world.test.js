@@ -42,7 +42,7 @@ test("the bundle loads and defines every expected callback", () => {
 
 test("nothing spawns by itself: only the ball (an NPC) may be born", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.tick(2);
@@ -63,7 +63,7 @@ test("nothing spawns by itself: only the ball (an NPC) may be born", () => {
 
 test("the ball is always white, carries a coloured name tag, and the player gets an arrow", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.tick(2);
@@ -111,7 +111,7 @@ test("the ball is always white, carries a coloured name tag, and the player gets
 
 test("a built hole: tee, charge, shot, hole, end of course", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
 
@@ -128,7 +128,7 @@ test("a built hole: tee, charge, shot, hole, end of course", () => {
   assert.match(world.text(), /hole: \[10, 20, 10\]/);
 
   /* Walking onto the tee block starts the round, with no command. */
-  world.callbacks.onBlockStandStart("p1", 0, 20, 0, "Grass");
+  world.callbacks.onBlockStandStart("p1", 0, 20, 0, "Grass Block");
   world.tick(5);
   assert.match(world.text(), /Starting "My course"/);
   assert.match(world.text(), /Hole 1\/1/);
@@ -166,7 +166,7 @@ test("a built hole: tee, charge, shot, hole, end of course", () => {
 
 test("hitting someone else's ball counts the stroke for its owner", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.addPlayer("p2", "Bob", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
@@ -202,7 +202,7 @@ test("hitting someone else's ball counts the stroke for its owner", () => {
 
 test("water costs a stroke and puts the ball back at the last safe spot", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -228,7 +228,7 @@ test("water costs a stroke and puts the ball back at the last safe spot", () => 
 
 test("a click with no ball in reach breaks nothing and says so", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -246,7 +246,7 @@ test("a click with no ball in reach breaks nothing and says so", () => {
 
 test("no charge without a club in hand", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -270,7 +270,7 @@ test("no charge without a club in hand", () => {
 
 test("no charge when the player is not next to their own ball", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -292,7 +292,7 @@ test("no charge when the player is not next to their own ball", () => {
 
 test("walking away mid-charge cancels the shot without a stroke", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -315,7 +315,7 @@ test("walking away mid-charge cancels the shot without a stroke", () => {
 
 test("clubs only exist during a round, given renamed", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.setItems("p1", []); /* empty inventory: nothing to skip */
   world.callbacks.onPlayerJoin("p1");
@@ -355,7 +355,7 @@ test("clubs only exist during a round, given renamed", () => {
 
 test("the wind pushes the ball in the air, never on the ground", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -411,7 +411,7 @@ test("the wind pushes the ball in the air, never on the ground", () => {
 test("each club gives its own power and arc", () => {
   const shoot = (item) => {
     const world = createWorld();
-    world.addFloor(-20, 20, -20, 40, 20, "Grass");
+    world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
     world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
     world.callbacks.onPlayerJoin("p1");
     world.callbacks.playerCommand("p1", "/gr practice");
@@ -448,7 +448,7 @@ test("each club gives its own power and arc", () => {
 
 test("the player is never teleported to the ball after a shot", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -476,7 +476,7 @@ test("the player is never teleported to the ball after a shot", () => {
 
 test("la flèche du HUD montre la fin du parcours en cours, et rien d'autre", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
 
@@ -531,7 +531,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   /* Fairway and its vegetation — nothing else: no rough, no green, no
    * corridor, and no tree either. The forest comes later, once the player has
    * finished painting the normal grass (`src/game/forest.js`). */
-  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
+  const palette = new Set([GEN.blocks.rough, GEN.blocks.vegetation]);
   const placed = [...world.state.blocks.values()];
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block in the zone: " + [...new Set(placed)].join(","));
   for (const block of palette) assert.ok(placed.includes(block), "missing block: " + block);
@@ -563,7 +563,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   const tee = [Math.floor(pos[0]), Math.floor(pos[1] - 0.5), Math.floor(pos[2])];
   assert.equal(world.api.getBlock(tee[0], tee[1], tee[2]), GEN.blocks.tee, "no Block of Gold under the tee");
   assert.ok(
-    [...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0,
+    [...world.state.blocks.values()].indexOf(GEN.blocks.fairway) >= 0,
     "no grass apron around the tee",
   );
 
@@ -587,7 +587,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.match(world.text(), /Hole 1 added\./);
   assert.equal(world.api.getBlock(holeX, surface, holeZ), GEN.blocks.finish, "no Finish Block");
   assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.green) >= 0, "no jungle-grass green");
-  assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.grass) >= 0, "no grass ring");
+  assert.ok([...world.state.blocks.values()].indexOf(GEN.blocks.fairway) >= 0, "no grass ring");
 
   /* La bande part du départ : elle ne doit pas repeindre la colonne du bloc
    * d'or, sinon la marque disparaît sous l'herbe du chemin. */
@@ -609,7 +609,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
 
 test("publishing a map plays it, and its par is the round minus one", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [2.5, 21, 2.5]);
   world.callbacks.onPlayerJoin("p1");
   world.tick(2);
@@ -666,7 +666,7 @@ test("publishing a map plays it, and its par is the round minus one", () => {
 
 test("a ball that lands on the fairway keeps 40 % of its speed", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, GEN.blocks.fairway);
+  world.addFloor(-20, 20, -20, 40, 20, GEN.blocks.rough);
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -695,7 +695,7 @@ test("a ball that lands on the fairway keeps 40 % of its speed", () => {
 
 test("a ball resting in a tree is dropped on the ground", () => {
   const world = createWorld();
-  world.addFloor(-10, 10, -10, 10, 20, "Grass");
+  world.addFloor(-10, 10, -10, 10, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");
@@ -720,12 +720,12 @@ test("a ball resting in a tree is dropped on the ground", () => {
   assert.ok(pos[1] < 23, "the ball is still in the tree: " + pos.join(","));
   assert.match(world.chat(), /Ball dropped out of the tree\./);
   const under = world.api.getBlock(Math.floor(pos[0]), Math.floor(pos[1]) - 1, Math.floor(pos[2]));
-  assert.equal(under, "Grass", "the ball did not land on the ground: " + under);
+  assert.equal(under, "Grass Block", "the ball did not land on the ground: " + under);
 });
 
 test("\"Bring my ball\" refuses to put the ball next to the hole", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [2.5, 21, 2.5]);
   world.callbacks.onPlayerJoin("p1");
   world.tick(2);
@@ -810,7 +810,7 @@ test("no map is written by hand: everything comes from a seed", () => {
 test("owner-only commands are refused to others", () => {
   const world = createWorld();
   world.api.ownerDbId = "db-owner";
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr set maxSpeed 99");
@@ -821,7 +821,7 @@ test("owner-only commands are refused to others", () => {
 
 test("no internal error is logged during a round", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
   world.callbacks.onPlayerJoin("p1");
   world.callbacks.playerCommand("p1", "/gr practice");

@@ -17,7 +17,7 @@ function join(world, id, pos) {
 
 /** Un sol plat de 41 × 41 et une map maison avec un trou. */
 function floorCourse(world) {
-  world.addFloor(0, 40, 0, 40, 20, "Grass");
+  world.addFloor(0, 40, 0, 40, 20, "Grass Block");
   join(world);
   world.callbacks.playerCommand("p1", "/gr new links My course");
   world.tick(2);
@@ -33,7 +33,7 @@ function floorCourse(world) {
 function pathCellsIn(world) {
   const cells = new Set();
   for (const [k, v] of world.state.blocks) {
-    if (v !== GEN.blocks.path) continue;
+    if (v !== GEN.blocks.fairway) continue;
     const parts = k.split(",").map(Number);
     /* Le pad du départ et celui du trou partagent le bloc : on ne garde que
      * les colonnes de surface, jamais les pads eux-mêmes. */
@@ -123,13 +123,13 @@ test("appliquer un mode refait le parcours de zéro, sans le superposer", () => 
   const kept = Array.from(wide).filter((cell) => line.has(cell)).slice(0, 40);
   for (let i = 0; i < kept.length; i++) {
     const parts = kept[i].split(",").map(Number);
-    assert.equal(world.api.getBlock(parts[0], 20, parts[1]), GEN.blocks.path, "the line is missing at " + kept[i]);
+    assert.equal(world.api.getBlock(parts[0], 20, parts[1]), GEN.blocks.fairway, "the line is missing at " + kept[i]);
   }
 
   /* Chaque colonne effacée est redevenue du fairway, avec son herbe dessus. */
   for (let i = 0; i < gone.length; i++) {
     const parts = gone[i].split(",").map(Number);
-    assert.equal(world.api.getBlock(parts[0], 20, parts[1]), GEN.blocks.fairway, "old path left at " + gone[i]);
+    assert.equal(world.api.getBlock(parts[0], 20, parts[1]), GEN.blocks.rough, "old path left at " + gone[i]);
     assert.equal(world.api.getBlock(parts[0], 21, parts[1]), GEN.blocks.vegetation, "no grass at " + gone[i]);
   }
 

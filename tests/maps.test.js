@@ -20,7 +20,7 @@ function join(world, id, pos) {
 function surfaceOf(world, spot, x, z) {
   for (let y = spot[1] + 4; y > spot[1] - 12; y--) {
     const name = world.api.getBlock(x, y, z);
-    if (name === "Air" || name === "Unloaded" || name === "Pine Grass") continue;
+    if (name === "Air" || name === "Unloaded" || name === GEN.blocks.vegetation) continue;
     return y;
   }
   return null;
@@ -45,7 +45,7 @@ function archiveOf(world, playerId) {
 
 test("une map créée est sauvegardée dans la base personnelle de son auteur", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
 
   world.callbacks.playerCommand("p1", "/gr new links My course");
@@ -82,7 +82,7 @@ test("une map créée est sauvegardée dans la base personnelle de son auteur", 
 test("à l'arrivée, ses maps reviennent pour tout le monde", () => {
   /* Un premier monde : le joueur y crée et publie une map. */
   const first = createWorld();
-  first.addFloor(0, 20, 0, 30, 20, "Grass");
+  first.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(first, "p1", [2.5, 21, 2.5]);
   first.callbacks.playerCommand("p1", "/gr new links My course");
   first.buy("p1", "create.tee");
@@ -128,7 +128,7 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
   function surface(x, z) {
     for (let y = spawn[1] + 4; y > spawn[1] - 12; y--) {
       const name = first.api.getBlock(x, y, z);
-      if (name === "Air" || name === "Unloaded" || name === "Pine Grass") continue;
+      if (name === "Air" || name === "Unloaded" || name === GEN.blocks.vegetation) continue;
       return y;
     }
     return null;
@@ -189,7 +189,7 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
    * ailleurs, sinon tous les lobbies auraient la même forêt au même endroit. */
   assert.notEqual(here.spot.join(","), saved.spot.join(","), "the map did not move to a new spot");
   const flat = Array.from(world.state.blocks.values());
-  assert.ok(flat.indexOf(GEN.blocks.fairway) >= 0, "no fairway after the rebuild");
+  assert.ok(flat.indexOf(GEN.blocks.rough) >= 0, "no fairway after the rebuild");
 
   /* Et une deuxième partie ne reconstruit pas : tout est déjà là. On laisse
    * d'abord la forêt finir de pousser, sinon ses blocs compteraient. */
@@ -260,7 +260,7 @@ test("un lobby qui redémarre retrouve l'emplacement et ne refait pas son sol", 
 test("un lobby oublie les maps qu'il a vues il y a le plus longtemps", () => {
   /* Un monde où deux joueurs construisent chacun leur map. */
   const first = createWorld();
-  first.addFloor(0, 20, 0, 40, 20, "Grass");
+  first.addFloor(0, 20, 0, 40, 20, "Grass Block");
   for (const id of ["p1", "p2"]) {
     join(first, id, [2.5, 21, 2.5]);
     first.callbacks.playerCommand(id, "/gr new " + id + "-links My course");
@@ -276,7 +276,7 @@ test("un lobby oublie les maps qu'il a vues il y a le plus longtemps", () => {
   /* Un lobby qui ne garde qu'une map attrapée au passage : la première arrive,
    * la seconde prend sa place. */
   const world = createWorld();
-  world.addFloor(0, 20, 0, 40, 20, "Grass");
+  world.addFloor(0, 20, 0, 40, 20, "Grass Block");
   world.state.lobbyDb.set("golfrush.tuning.v1", JSON.stringify({ maxLobbyMaps: 1 }));
   world.state.playerDb.set("p1", new Map([[MAPS_KEY, JSON.stringify(archive1)]]));
   join(world, "p1");

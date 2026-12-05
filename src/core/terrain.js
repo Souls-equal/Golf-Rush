@@ -65,8 +65,8 @@ export function reactToTerrain(velocity, entry, tuning, cruise, options) {
   let nextCruise = Number.isFinite(cruise) ? cruise : speedH;
   let changed = false;
 
-  /* Le fairway freine à l'ATTERRISSAGE : `slow` divise la vitesse horizontale
-   * une seule fois (2.5 → la balle garde 40 %). Appliqué à chaque tick, il
+  /* L'herbe (le rough comme le fairway tondu) freine à l'ATTERRISSAGE : `slow`
+   * divise la vitesse horizontale une seule fois (2.5 → la balle garde 40 %). Appliqué à chaque tick, il
    * arrêterait net une balle qui roule — ce n'est pas la même chose. */
   if (entry && Number(entry.slow) > 1 && options && options.impact) {
     const factor = 1 / Number(entry.slow);

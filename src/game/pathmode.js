@@ -8,7 +8,7 @@
  *
  * Quatre temps, dans cet ordre (l'ordre EST la règle) :
  *
- *   1. EFFACER   chaque colonne de l'ancien chemin redevient du fairway ;
+ *   1. EFFACER   chaque colonne de l'ancien chemin redevient du rough ;
  *   2. REPOUSSER la végétation revient au-dessus de ces colonnes (`plants`) —
  *                sans elle, l'ancien tracé resterait une bande pelée ;
  *   3. REDESSINER les tabliers, le chemin neuf, l'anneau, le green et les
@@ -91,10 +91,10 @@ export function apply(course, options) {
   const oldCells = oldPathCells(course, seed, previous);
 
   const operations = [];
-  /* 1. et 2. L'ancien chemin redevient du fairway, puis l'herbe repousse. */
+  /* 1. et 2. L'ancien chemin redevient du rough, puis l'herbe repousse. */
   if (oldCells.length) {
     const centreY = centreYOf(holes[0]);
-    operations.push({ kind: "cells", cells: oldCells, block: GEN.blocks.fairway, centreY: centreY, style: "-" });
+    operations.push({ kind: "cells", cells: oldCells, block: GEN.blocks.rough, centreY: centreY, style: "-" });
     operations.push({ kind: "plants", cells: oldCells, block: GEN.blocks.vegetation, centreY: centreY });
   }
   /* 3. Le parcours neuf, trou après trou. */
