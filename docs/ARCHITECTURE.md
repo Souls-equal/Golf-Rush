@@ -270,7 +270,9 @@ parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
   **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé).
   L'**amplitude** suit la taille (`reliefShape`) : 4 blocs sur 128, 8 sur 256.
   Même pente, collines plus hautes ;
-- les **lacs** (`GEN.lakes.chance`, une zone de 128+ sur deux) posent leur
+- les **lacs** (`GEN.lakes.chance`, la map de 256 sur deux ; en dessous, jamais
+  de lac : l'anneau des départs est trop mince pour qu'un tracé puisse en faire
+  le tour sans sortir de son secteur) posent leur
   surface un bloc sous le point le plus bas du rivage — l'eau ne déborde jamais —
   et le lit, `depth` blocs plus bas, est du **sable** : `cellAt` renvoie
   `{ kind:"water", y:bed, block:"Sand", water:level }`, et `rowRects` pose le
@@ -281,6 +283,18 @@ parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
   `insetShare` du rayon de l'anneau (55 %), un tracé par trou (`sectorRoute`,
   une spirale dans son propre secteur angulaire). La route n'est **pas**
   enregistrée : elle se recalcule, donc elle suit un trou décalé ;
+- **aucun passage ne va sur l'eau**. Deux garde-fous, dans cet ordre :
+  `layoutSpots` **fait tourner le parcours** (les trois trous ensemble, donc les
+  secteurs restent disjoints) jusqu'à ce que les trois tracés passent à la marge
+  voulue du bord de l'eau — c'est le placement qui évite le lac ; puis
+  `sectorRoute` corrige le **rayon** de chaque point qui touche encore la marge
+  (`dryAt`/`reachDry` : un point rentre vers le centre, ou sort un peu, jamais il
+  ne change de cap). Le tracé **fait donc le tour du lac** en restant dans son
+  secteur, et deux routes ne peuvent toujours pas se croiser. L'écart s'éteint
+  près du départ et du green, qui ne bougent pas. La marge est
+  `routeWaterMargin(halfWidth) = ceil(1.5 × largeur) + 3` : la bande peinte fait
+  `largeur` blocs de rayon, et la plage d'un lac est noyée deux ou trois blocs
+  au-delà du bord de l'eau ;
 - `mixSeeds(seed de la map, position)` sème les tabliers, l'anneau et le tracé
   du chemin : mêmes positions, mêmes blocs ; autre trou, autre tracé.
 
@@ -499,8 +513,9 @@ Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis grand disque d'herbe (finishRadius, 20)
                   puis green d'herbe de jungle (greenRadius, 11)
                   puis les BUNKERS : 1 → 2 disques de sable (rayon 7 → 10) à
-                  GEN.bunkers.ring du trou, dans un coin sec, chaque case
-                  creusée d'un bloc (sable à y−1, Air à y)
+                  GEN.bunkers.ring du trou, dans un coin sec, chaque case posée
+                  au ras de l'herbe, à la hauteur lue dans le plan (case[2]) —
+                  pas de vide, pas de poche d'air entre le sable et l'herbe
                   · la marque du départ (reposée)
                   puis la surface du centre → "Finish Block"
 (les deux)     ─► store.addHole(tee, hole, par provisoire 3) — le trou est posé
@@ -848,7 +863,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 10. Tests
 
-- `tests/gen.test.js` (20 cas) : la zone sans monde Bloxd — même seed = mêmes
+- `tests/gen.test.js` (21 cas) : la zone sans monde Bloxd — même seed = mêmes
   collines, `reliefShape` (l'amplitude suit la taille : 4 blocs sur 128, 8 sur
   256, et jamais deux blocs d'écart entre voisines), les **lacs** (du sable sous
   tous les blocs d'eau, la ligne du lac sort en sable puis en eau, le centre du
@@ -857,7 +872,10 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   arrivée exacts, deux seeds deux tracés, et `routeCells` ne laisse aucun trou ;
   `sectorRoute` + `layoutForPlan` : trois routes qui ne se croisent **jamais** —
   deux axes à plus de 10 blocs, aucune route dans le green d'un autre trou —,
-  même seed mêmes routes au bloc près, et le tracé retrouvé par `routeForHole`),
+  même seed mêmes routes au bloc près, et le tracé retrouvé par `routeForHole` ;
+  **aucune route sur l'eau** : sur six seeds à 256, tous les points d'axe sont à
+  plus de trois blocs du bord de l'eau, et les zones plus petites restent
+  sèches),
   les **tabliers** (green ≥ 10, anneau ≥ 18, départ ≥ 8) et les **bunkers** (un
   ou deux, rayon ≥ 6, jamais sur le trou), même seed = même endroit
   (`spotForSeed`), `planForSeed` stable,
@@ -899,7 +917,8 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   map » et qu'un clic taille une map de 256 × 256 de trois trous et démarre la
   manche au trou 1 (un second clic donne un AUTRE seed, et il n'y a jamais deux
   maps générées pour un joueur), qu'une map générée porte bien ses **lacs de
-  sable sous l'eau** et ses **bunkers un bloc plus bas** autour du green, que la
+  sable sous l'eau** et ses **bunkers au ras de l'herbe** (aucun vide, aucun
+  sable isolé) autour du green, que la
   pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans
   la liste déroulante et se joue, que **tout joueur construit sa map** (même
   quand un autre est propriétaire du monde) et que celle d'un autre n'apparaît

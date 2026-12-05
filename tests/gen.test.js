@@ -32,6 +32,7 @@ import {
   routeCells,
   routePoints,
   rowRects,
+  shoreDistance,
   seedFromText,
   spotForMap,
   spotForSeed,
@@ -591,4 +592,41 @@ test("les tabliers sont larges, et les bunkers rares mais gros", () => {
   assert.ok(GEN.bunkers.radius[1] >= 6, "bunkers trop petits: " + GEN.bunkers.radius[1]);
   /* Ils restent autour du green, et n'atteignent jamais le trou. */
   assert.ok(GEN.bunkers.ring - GEN.bunkers.radius[1] > 4, "un bunker couvre le trou");
+});
+
+test("aucune route ne passe sur l'eau : le tracé fait le tour du lac", () => {
+  let lakes = 0;
+  let closest = Infinity;
+  for (const size of [256]) {
+    for (let seed = 1; seed <= 6; seed++) {
+      const plan = planForSeed(seed, size);
+      lakes += plan.lakes.length;
+      const layout = layoutForPlan(plan);
+      assert.equal(layout.length, 3, "seed " + seed + "/" + size + " : il manque un trou");
+      for (let i = 0; i < layout.length; i++) {
+        const route = layout[i].route;
+        for (let k = 0; k < route.length; k++) {
+          const gap = shoreDistance(plan, route[k][0], route[k][1]);
+          closest = Math.min(closest, gap);
+          assert.ok(gap >= 0, "seed " + seed + "/" + size + " trou " + i + " : la route passe sur l'eau en " + route[k][0] + "," + route[k][1]);
+        }
+        /* Et le tracé reste entre les deux marques : c'est un passage, pas un
+         * lac traversé à la nage. */
+        assert.deepEqual([route[0][0], route[0][1]], [layout[i].tee[0], layout[i].tee[2]]);
+        assert.deepEqual(
+          [route[route.length - 1][0], route[route.length - 1][1]],
+          [layout[i].hole[0], layout[i].hole[2]],
+        );
+      }
+    }
+  }
+  assert.ok(lakes >= 3, "aucun lac dans l'échantillon: " + lakes);
+  assert.ok(closest >= 3, "une route frôle l'eau de trop près: " + closest.toFixed(2));
+
+  /* Les zones plus petites restent sèches : on ne leur donne pas de lac. */
+  for (const size of [96, 128, 192]) {
+    for (let seed = 1; seed <= 6; seed++) {
+      assert.equal(planForSeed(seed, size).lakes.length, 0, "un lac dans une zone de " + size + " blocs");
+    }
+  }
 });
