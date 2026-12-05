@@ -57,6 +57,10 @@ let stopListeners = [];
 /* Des morceaux à ajouter au sous-titre de la balle (la course y met la place
  * du coureur : « Hole 3/14 · 2 strokes · 2/4 »). */
 let labelHooks = [];
+/* Une manche qui DÉMARRE : le Shop s'y inscrit, parce qu'une manche peut
+ * commencer loin du clic qui l'a demandée (le terrain d'une map se reconstruit
+ * d'abord). Sans ça, « Leave the round » resterait gris. */
+let startListeners = [];
 
 export function setFinishHook(fn) {
   finishHook = typeof fn === "function" ? fn : null;
@@ -65,6 +69,11 @@ export function setFinishHook(fn) {
 /** S'inscrire aux arrivées (`fn(session, totaux)`). */
 export function addFinishHook(fn) {
   if (typeof fn === "function" && finishListeners.indexOf(fn) < 0) finishListeners.push(fn);
+}
+
+/** S'inscrire aux départs (`fn(session)`), une fois la manche en place. */
+export function addStartHook(fn) {
+  if (typeof fn === "function" && startListeners.indexOf(fn) < 0) startListeners.push(fn);
 }
 
 /** S'inscrire aux abandons (`fn(session)`), avant que la balle ne parte. */
@@ -157,6 +166,11 @@ export function start(playerId, courseRef, nowMs, options) {
       chatText("Putter, Iron, Driver, Wedge", hud.COLOURS.stroke),
       chatText(" — hold one to swing.", hud.COLOURS.info),
     ]);
+  }
+  for (let i = 0; i < startListeners.length; i++) {
+    try {
+      startListeners[i](session);
+    } catch (_) {}
   }
   return { ok: true, session };
 }

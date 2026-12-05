@@ -29,6 +29,7 @@ import * as identity from "./identity.js";
 import * as items from "./items.js";
 import * as session from "./session.js";
 import * as store from "./store.js";
+import * as actions from "./actions.js";
 
 /* La salle d'attente, ou null : { courseId, course, players:[], endsAt, lastSecond } */
 let gate = null;
@@ -134,6 +135,12 @@ export function join(playerId, courseId) {
   }
 
   let courseRef = gate ? gate.course : store.findCourse(courseId) || store.findCourse("main") || store.firstCourse();
+  /* Aucune map dans ce monde : la course s'ouvre sur une map générée, comme le
+   * bouton Play. Une course qui ne peut pas partir n'est pas une course. */
+  if ((!courseRef || !courseRef.holes || !courseRef.holes.length) && !gate) {
+    const made = actions.generatedCourse(playerId);
+    if (made.ok) courseRef = made.course;
+  }
   if (!courseRef || !courseRef.holes || !courseRef.holes.length) {
     return { ok: false, reason: "map" };
   }

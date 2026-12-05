@@ -143,7 +143,7 @@ export function rank(entries) {
  * Par estimé d'un trou, à partir de sa longueur horizontale et de la portée
  * d'un coup plein (`shotEstimate`, en blocs).
  *
- * Pur, donc testable : c'est ce qui permet de recalculer les 14 pars sans
+ * Pur, donc testable : c'est ce qui permet de recalculer le par des trous sans
  * monde Bloxd, et donc de ne pas dépendre d'un chiffre tapé à la main.
  * Borné 3 → 7 : un par 2 n'existe pas au golf, un par 9 non plus.
  *

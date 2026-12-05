@@ -15,7 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { firstAirCell, randomBallSpawn } from "../src/game/course.js";
 import { BALL, COURSES, GEN } from "../src/config.js";
-import { spotForSeed } from "../src/core/gen.js";
+import { layoutForPlan, planForSeed, polylineLength, spotForSeed } from "../src/core/gen.js";
 import { createWorld, flatten } from "./support/harness.js";
 
 test("the bundle loads and defines every expected callback", () => {
@@ -780,17 +780,31 @@ test("the ball spawn point is random, in a circle, and always in air", () => {
   assert.ok(randomBallSpawn(hole, 3, () => 0.5, () => "Stone"));
 });
 
-test("the course table has the 14 holes and their pars", () => {
-  const main = COURSES.find((course) => course.id === "main");
-  assert.ok(main, "no main course");
-  assert.equal(main.holes.length, 14);
-  const par = main.holes.reduce((sum, hole) => sum + hole.par, 0);
-  assert.equal(par, 63);
-  for (const hole of main.holes) {
+test("no map is written by hand: everything comes from a seed", () => {
+  /* Plus un seul trou dans la config : c'est ce qui rend le jeu exportable. La
+   * table reste vide, et le parcours vient du code. */
+  assert.equal(COURSES.length, 0, "a hand-built map is still in the config");
+
+  /* Le parcours généré, lui, ne dépend que du seed : mêmes trous, mêmes pars,
+   * mêmes routes. */
+  const plan = planForSeed(7, 256);
+  const layout = layoutForPlan(plan);
+  assert.equal(layout.length, GEN.course.holes, "a generated map must have its holes");
+  const again = layoutForPlan(planForSeed(7, 256));
+  assert.deepEqual(layout.map((hole) => hole.tee.join(",")), again.map((hole) => hole.tee.join(",")));
+  assert.deepEqual(layout.map((hole) => hole.hole.join(",")), again.map((hole) => hole.hole.join(",")));
+  for (const hole of layout) {
     assert.equal(hole.tee.length, 3);
     assert.equal(hole.hole.length, 3);
-    assert.ok(hole.par >= 3 && hole.par <= 7);
+    assert.ok(hole.par >= 3 && hole.par <= 7, "par hors bornes: " + hole.par);
+    /* Un vrai parcours : la route est bien plus longue que la ligne droite. */
+    const straight = Math.hypot(hole.tee[0] - hole.hole[0], hole.tee[2] - hole.hole[2]);
+    assert.ok(straight > 100, "a generated hole is too short: " + Math.round(straight));
+    assert.ok(polylineLength(hole.route) > straight * 1.4, "the route is a straight line");
   }
+  /* Deux trous n'ont jamais la même route. */
+  const shapes = layout.map((hole) => hole.route.map((point) => point.map(Math.round).join(",")).join("|"));
+  assert.equal(new Set(shapes).size, shapes.length, "two holes share the same route");
 });
 
 test("owner-only commands are refused to others", () => {

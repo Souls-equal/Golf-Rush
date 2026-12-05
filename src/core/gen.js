@@ -206,8 +206,35 @@ export function planForSeed(seed, size, centre) {
  * ------------------------------------------------------------------ */
 
 /**
+ * La grandeur des collines d'une zone : `amplitude` blocs de haut, `waves`
+ * collines en travers.
+ *
+ * `GEN.hills` est réglé pour une zone de 128 blocs ; on met les deux à
+ * l'échelle de la zone demandée. Les deux EN MÊME TEMPS, c'est ce qui garde la
+ * pente identique (un bloc de dénivelé par bloc de distance, jamais plus) tout
+ * en donnant au terrain de 256 des collines deux fois plus hautes et deux fois
+ * plus nombreuses : de vraies collines, pas un plateau.
+ *
+ * @param {number} size
+ * @returns {{amplitude:number, waves:number}}
+ */
+export function reliefShape(size) {
+  const factor = clamp((Number(size) || Number(GEN.size) || 128) / 128, 0.5, 4);
+  return {
+    /* L'amplitude suit la taille, donc la pente reste la même partout ; le
+     * nombre de collines, lui, ne change pas : deux grandes collines sur un
+     * terrain de 256, deux petites sur une zone de test. Une zone de test garde
+     * tout de même deux blocs de relief : plate, elle n'aurait plus rien à
+     * voir. */
+    amplitude: clamp(Math.round((Number(GEN.hills.amplitude) || 4) * factor), 2, 12),
+    waves: Math.max(1, Number(GEN.hills.waves) || 2),
+  };
+}
+
+/**
  * Décrit une zone : un carré de `size` blocs centré sur `centre`, dont la
- * surface ondule de 0 à `GEN.hills.amplitude` blocs.
+ * surface ondule de 0 à `plan.amplitude` blocs, et qui porte parfois un ou deux
+ * lacs (`plan.lakes`).
  *
  * @param {{seed:number, centre:number[], size?:number}} options
  * @returns {object} plan (coordonnées monde, en blocs)
@@ -220,8 +247,9 @@ export function createPlan(options) {
   const centreX = Math.round(centre[0]);
   const centreY = Math.round(centre[1]);
   const centreZ = Math.round(centre[2]);
+  const shape = reliefShape(size);
 
-  return {
+  const plan = {
     seed,
     size,
     centre: [centreX, centreY, centreZ],
@@ -233,16 +261,30 @@ export function createPlan(options) {
     /* Le Y choisi au hasard est le pied des collines : la surface est entre
      * `baseY` et `baseY + amplitude`. */
     baseY: centreY,
-    /* Fréquence du bruit : toujours ~2 collines par zone, quelle que soit sa
-     * taille. */
-    scale: Math.max(0.001, (Number(GEN.hills.waves) || 2) / Math.max(8, size)),
+    /* Le relief de CETTE zone (voir `reliefShape`). */
+    amplitude: shape.amplitude,
+    waves: shape.waves,
+    /* Fréquence du bruit : `waves` collines en travers de la zone. */
+    scale: Math.max(0.001, shape.waves / Math.max(8, size)),
+    /* Rempli juste après : les lacs ont besoin du relief pour connaître leur
+     * niveau d'eau. */
+    lakes: [],
   };
+  plan.lakes = lakesInPlan(plan);
+  return plan;
 }
 
-/** Hauteur (relative au Y du plan) d'une colonne : 0 → `GEN.hills.amplitude`. */
+/** L'amplitude d'un plan (celle du plan, sinon celle de la config). */
+function amplitudeOf(plan) {
+  const own = Number(plan && plan.amplitude);
+  if (Number.isFinite(own) && own >= 0) return own;
+  return Math.max(0, Number(GEN.hills.amplitude) || 0);
+}
+
+/** Hauteur (relative au Y du plan) d'une colonne : 0 → `plan.amplitude`. */
 export function reliefAt(plan, x, z) {
   const value = fractalNoise(x, z, plan.seed, plan.scale, GEN.hills.octaves);
-  return Math.round(value * Math.max(0, Number(GEN.hills.amplitude) || 0));
+  return Math.round(value * amplitudeOf(plan));
 }
 
 /** Y de la surface (le bloc sur lequel on marche) d'une colonne. */
@@ -250,16 +292,154 @@ export function heightAt(plan, x, z) {
   return plan.baseY + reliefAt(plan, x, z);
 }
 
+/* ------------------------------------------------------------------ *
+ * Les lacs
+ * ------------------------------------------------------------------ */
+
 /**
- * La case (x, z) de la zone.
- * @returns {{kind:string, y:number, block:string, vegetation:boolean}}
+ * Les lacs d'une zone : aucun, un, ou deux. Un tirage sur le seed décide S'IL Y
+ * EN A (`GEN.lakes.chance`) ; le reste — place, rayon, niveau — est tiré du
+ * même seed, donc le même seed donne toujours les mêmes lacs.
+ *
+ * Le niveau de l'eau est posé **un bloc sous le point le plus bas du rivage** :
+ * l'eau ne peut donc pas déborder, quel que soit le relief. Le lit descend
+ * `GEN.lakes.depth` blocs plus bas, et tout ce qui est sous l'eau est du sable
+ * (`GEN.blocks.sand`) : le sable remonte jusqu'à la surface, pas seulement sur
+ * la dernière couche.
+ *
+ * @param {object} plan
+ * @returns {Array<object>}
+ */
+export function lakesInPlan(plan) {
+  const settings = GEN.lakes || {};
+  const chance = clamp(settings.chance === undefined ? 0 : Number(settings.chance), 0, 1);
+  if (!(chance > 0)) return [];
+  /* Une zone de test (48, 64, 96) est trop petite pour un lac : on y garde un
+   * terrain sec, où le joueur arrive toujours au sec. */
+  if (plan.size < 128) return [];
+  if (hash2D(plan.seed, 3, 991) > chance) return [];
+  const count = 1 + Math.floor(hash2D(plan.seed, 5, 997) * Math.max(1, Math.round(Number(settings.max) || 1)));
+  const radiusRange = Array.isArray(settings.radius) ? settings.radius : [14, 30];
+  const minRadius = Math.max(4, Math.round(Number(radiusRange[0]) || 14));
+  const maxRadius = Math.max(minRadius, Math.round(Number(radiusRange[1]) || minRadius));
+  const depth = Math.max(1, Math.round(Number(settings.depth) || 2));
+  const shore = Math.max(1, Math.round(Number(settings.shore) || 2));
+  const lakes = [];
+
+  for (let i = 0; i < count; i++) {
+    const angle = hash2D(plan.seed, 11 + i, 431) * Math.PI * 2;
+    const radius = clamp(
+      Math.round(minRadius + hash2D(plan.seed, 19 + i, 437) * (maxRadius - minRadius)),
+      4,
+      Math.max(4, plan.half - 16),
+    );
+    /* Le lac reste loin du centre — c'est là que le joueur arrive — et ne sort
+     * jamais de la zone. */
+    const nearest = radius + 16;
+    const farthest = Math.max(nearest, Math.min(0.42 * plan.size, plan.half - radius - 8));
+    const drawn = (0.2 + 0.22 * hash2D(plan.seed, 17 + i, 433)) * plan.size;
+    const reach = clamp(drawn, nearest, farthest);
+    const cx = Math.round(plan.centre[0] + Math.cos(angle) * reach);
+    const cz = Math.round(plan.centre[2] + Math.sin(angle) * reach);
+    /* Le rivage : le point le plus bas de ce qui entoure le lac. L'eau se pose
+     * un bloc en dessous, elle ne peut pas passer par-dessus. */
+    let lowest = Infinity;
+    for (let step = 0; step < 24; step++) {
+      const theta = (step / 24) * Math.PI * 2;
+      const rx = Math.round(cx + Math.cos(theta) * (radius + shore + 1));
+      const rz = Math.round(cz + Math.sin(theta) * (radius + shore + 1));
+      if (rx < plan.minX || rx > plan.maxX || rz < plan.minZ || rz > plan.maxZ) continue;
+      lowest = Math.min(lowest, heightAt(plan, rx, rz));
+    }
+    if (!Number.isFinite(lowest)) continue;
+    const level = lowest - 1;
+    /* Deux lacs qui se touchent se ressembleraient à une seule flaque : on
+     * garde le premier. */
+    let clashes = false;
+    for (let j = 0; j < lakes.length; j++) {
+      if (Math.hypot(lakes[j].x - cx, lakes[j].z - cz) < lakes[j].radius + radius + shore * 2 + 2) clashes = true;
+    }
+    if (clashes) continue;
+    lakes.push({
+      x: cx,
+      z: cz,
+      radius,
+      wobble: clamp(Number(settings.wobble === undefined ? 0.18 : settings.wobble), 0, 1),
+      shore,
+      depth,
+      seed: mixSeeds(plan.seed, cx, cz, i + 1, 613),
+      /* Le bloc de surface de l'eau (le dernier bloc d'eau, pas le premier). */
+      level,
+      /* Le bloc de surface du lit. */
+      bed: level - depth,
+    });
+  }
+  return lakes;
+}
+
+/**
+ * Le lac qui couvre une colonne, et à quelle distance de son centre.
+ * `null` quand la colonne est du terrain sec.
+ *
+ * @returns {{lake:object, distance:number, shore:boolean}|null}
+ */
+export function lakeAt(plan, x, z) {
+  const lakes = plan && plan.lakes;
+  if (!Array.isArray(lakes) || !lakes.length) return null;
+  for (let i = 0; i < lakes.length; i++) {
+    const lake = lakes[i];
+    const dx = x - lake.x;
+    const dz = z - lake.z;
+    const distance = Math.sqrt(dx * dx + dz * dz);
+    if (distance > lake.radius * (1 + lake.wobble) + lake.shore + 1) continue;
+    const allowed = organicRadius(lake.radius, Math.atan2(dz, dx), lake.wobble, lake.seed);
+    if (distance <= allowed) return { lake: lake, distance: distance, shore: false };
+    if (distance <= allowed + lake.shore) return { lake: lake, distance: distance, shore: true };
+  }
+  return null;
+}
+
+/**
+ * La case (x, z) de la zone : du fairway avec sa végétation, une plage à la
+ * hauteur de l'eau autour d'un lac, ou le lit d'un lac (du sable, sous
+ * `depth` blocs d'eau).
+ *
+ * @returns {{kind:string, y:number, block:string, vegetation:boolean, water:number}}
+ *   `y` = le bloc de surface (le sable du lit dans l'eau), `water` = le bloc
+ *   de surface de l'eau (0 quand la colonne est sèche).
  */
 export function cellAt(plan, x, z) {
+  const near = lakeAt(plan, x, z);
+  if (near && !near.shore) {
+    const lake = near.lake;
+    return {
+      kind: "water",
+      y: lake.bed,
+      block: GEN.blocks.sand,
+      vegetation: false,
+      water: lake.level,
+    };
+  }
+  if (near && near.shore) {
+    /* La plage : à la hauteur de l'eau, donc une marche d'un bloc au bord au
+     * lieu d'une falaise. Une case de plage plus basse que l'eau est noyée —
+     * et sous l'eau, c'est du sable, comme le lit. */
+    const y = Math.min(heightAt(plan, x, z), near.lake.level);
+    const drowned = y < near.lake.level;
+    return {
+      kind: drowned ? "water" : "shore",
+      y: y,
+      block: drowned ? GEN.blocks.sand : GEN.blocks.fairway,
+      vegetation: !drowned,
+      water: drowned ? near.lake.level : 0,
+    };
+  }
   return {
     kind: "fairway",
     y: heightAt(plan, x, z),
     block: GEN.blocks.fairway,
     vegetation: true,
+    water: 0,
   };
 }
 
@@ -299,12 +479,15 @@ export function treesInPlan(plan) {
       const z = clamp(gz + Math.floor(hash2D(gx, gz, plan.seed + 303) * spacing), plan.minZ, plan.maxZ);
       /* Le rond où le joueur apparaît reste dégagé. */
       if (clearing > 0 && Math.max(Math.abs(x - centre[0]), Math.abs(z - centre[2])) <= clearing) continue;
+      /* Ni dans l'eau ni sur la plage : un arbre au fond d'un lac, non. */
+      const cell = cellAt(plan, x, z);
+      if (cell.water > 0 || cell.kind === "shore") continue;
       const kind = species[Math.min(species.length - 1, Math.floor(hash2D(gx, gz, plan.seed + 404) * species.length))];
       const height = minTrunk + Math.floor(hash2D(gx, gz, plan.seed + 505) * (maxTrunk - minTrunk + 1));
       trees.push({
         x: x,
         z: z,
-        y: heightAt(plan, x, z),
+        y: cell.y,
         height: Math.min(maxTrunk, Math.max(minTrunk, height)),
         log: kind.log,
         leaves: kind.leaves,
@@ -626,17 +809,22 @@ export function pathCells(from, to, options) {
  * ------------------------------------------------------------------ */
 
 /**
- * Les rectangles d'une ligne `z`, groupés par hauteur.
+ * Les rectangles d'une ligne `z`, groupés par hauteur ET par matière.
  *
  * Un rect de sol fait `thick` blocs d'épaisseur (de `y - thick + 1` à `y`) :
  * la zone flotte, deux couches suffisent et coûtent deux fois moins qu'un
- * remplissage massif. La végétation est un rect de plus, à `y + 1`.
+ * remplissage massif. La végétation est un rect de plus, à `y + 1`, et l'eau
+ * d'un lac un autre, de `y + 1` au niveau de l'eau.
+ *
+ * Une ligne « à plat » (une plage, un lit de lac, une colline douce) donne donc
+ * UN rectangle par matière au lieu d'un par colonne.
  *
  * @returns {{p1:number[], p2:number[], block:string, cost:number}[]}
  */
 export function rowRects(plan, z) {
   const thick = Math.max(1, Math.round(Number(GEN.thick) || 1));
   const maxRect = Math.max(1, Math.round(Number(GEN.budget.maxRectBlocks) || 360));
+  const water = GEN.blocks.water || "Water";
   const rects = [];
   let run = null;
 
@@ -649,7 +837,7 @@ export function rowRects(plan, z) {
       rects.push({
         p1: [start, run.y - thick + 1, z],
         p2: [end, run.y, z],
-        block: GEN.blocks.fairway,
+        block: run.block,
         cost: length * thick,
       });
       if (run.vegetation) {
@@ -660,6 +848,14 @@ export function rowRects(plan, z) {
           cost: length,
         });
       }
+      if (run.water > run.y) {
+        rects.push({
+          p1: [start, run.y + 1, z],
+          p2: [end, run.water, z],
+          block: water,
+          cost: length * (run.water - run.y),
+        });
+      }
       start = end + 1;
     }
     run = null;
@@ -667,11 +863,12 @@ export function rowRects(plan, z) {
 
   for (let x = plan.minX; x <= plan.maxX; x++) {
     const cell = cellAt(plan, x, z);
-    if (run && run.y === cell.y) {
+    const same = run && run.y === cell.y && run.block === cell.block && run.vegetation === cell.vegetation && run.water === cell.water;
+    if (same) {
       run.end = x;
     } else {
       flush();
-      run = { start: x, end: x, y: cell.y, vegetation: cell.vegetation };
+      run = { start: x, end: x, y: cell.y, block: cell.block, vegetation: cell.vegetation, water: cell.water };
     }
   }
   flush();
@@ -703,4 +900,256 @@ export function createStream(plan) {
       return pending.shift();
     },
   };
+}
+
+/* ------------------------------------------------------------------ *
+ * Le parcours généré : les trous, et la route de chacun
+ * ------------------------------------------------------------------ *
+ * Plus de trous écrits à la main : `layoutForPlan` pose `GEN.course.holes`
+ * départs et autant de greens sur un anneau, dans la zone, et donne à chacun sa
+ * route. Trois choses en sortent, et rien d'autre :
+ *
+ *   la position du départ   [x, y, z] sur un sol sec, avec son Y réel ;
+ *   la position du trou     idem ;
+ *   le par                  estimé sur la LONGUEUR DE LA ROUTE (une route qui
+ *                           serpente est plus longue que la ligne droite).
+ *
+ * La route, elle, n'est pas enregistrée : elle se recalcule à partir du seed et
+ * des deux positions (`routePoints`), exactement comme l'herbe d'un trou
+ * (`src/game/marks.js`). Une map transportée dans un autre lobby voit ses trous
+ * se décaler, et sa route suit — rien à retenir, rien à exporter.
+ */
+
+/** Un point de l'anneau, en colonnes (x, z). */
+function ringPoint(centre, radius, angle) {
+  return [Math.round(centre[0] + Math.cos(angle) * radius), Math.round(centre[2] + Math.sin(angle) * radius)];
+}
+
+/**
+ * Le premier sol SEC près d'un point : un départ ou un trou ne se pose jamais
+ * dans l'eau ni sur une plage. On rentre dans les terres, quart de la distance
+ * par quart, jusqu'à trouver de l'herbe.
+ *
+ * @returns {number[]|null} `[x, y, z]`, ou null si tout est noyé
+ */
+export function drySpot(plan, point) {
+  let x = clamp(Math.round(point[0]), plan.minX + 3, plan.maxX - 3);
+  let z = clamp(Math.round(point[1]), plan.minZ + 3, plan.maxZ - 3);
+  for (let tries = 0; tries < 16; tries++) {
+    const cell = cellAt(plan, x, z);
+    if (!cell.water && cell.kind !== "shore") return [x, cell.y, z];
+    if (Math.abs(x - plan.centre[0]) < 2 && Math.abs(z - plan.centre[2]) < 2) break;
+    x = Math.round(x + (plan.centre[0] - x) * 0.25);
+    z = Math.round(z + (plan.centre[2] - z) * 0.25);
+  }
+  return null;
+}
+
+/** Longueur d'une ligne brisée, en blocs. */
+export function polylineLength(points) {
+  const list = Array.isArray(points) ? points : [];
+  let total = 0;
+  for (let i = 1; i < list.length; i++) {
+    total += Math.hypot(list[i][0] - list[i - 1][0], list[i][1] - list[i - 1][1]);
+  }
+  return total;
+}
+
+/**
+ * Les points d'une route entre deux colonnes : un vrai tracé, celui d'un
+ * parcours, et pas « un virage ou deux ».
+ *
+ * Autour de l'axe départ → trou, on pose `turns` points de passage alternés
+ * (droite, gauche, droite…), dont l'écart varie fortement d'un virage à
+ * l'autre : la route serpente franchement, revient sur l'axe, repart de l'autre
+ * côté. Les extrémités restent SUR l'axe (`sin(π t)` s'annule en 0 et en 1),
+ * donc la route sort du départ et entre dans le green bien droit.
+ *
+ * Les points sont ensuite reliés par une **spline de Catmull-Rom** (elle passe
+ * par les points, contrairement à un lissage qui rabote les sommets) : ce sont
+ * de grandes courbes, pas des angles, et l'ampleur des virages est conservée.
+ *
+ * @param {number[]} from `[x, z]`
+ * @param {number[]} to `[x, z]`
+ * @param {number} seed
+ * @param {{turns?:number, sway?:number, plan?:object}} [options]
+ *   `turns` = nombre de virages, `sway` = écart maximal (× la longueur du trou)
+ * @returns {number[][]} au moins deux points, `[x, z]`
+ */
+export function routePoints(from, to, seed, options) {
+  const start = [Number(from && from[0]) || 0, Number(from && from[1]) || 0];
+  const end = [Number(to && to[0]) || 0, Number(to && to[1]) || 0];
+  const value = Math.round(Number(seed) || 1);
+  const settings = GEN.course || {};
+  const positive = function (candidate, fallback) {
+    const number = Number(candidate);
+    return Number.isFinite(number) && number > 0 ? number : fallback;
+  };
+
+  const dx = end[0] - start[0];
+  const dz = end[1] - start[1];
+  const length = Math.hypot(dx, dz);
+  if (!(length > 4)) return [start, end];
+
+  const turnRange = Array.isArray(settings.turns) ? settings.turns : [5, 8];
+  const swayRange = Array.isArray(settings.sway) ? settings.sway : [0.2, 0.34];
+  const lowTurns = Math.max(2, Math.round(positive(turnRange[0], 5)));
+  const highTurns = Math.max(lowTurns, Math.round(positive(turnRange[1], lowTurns)));
+  const turns = clamp(
+    Math.round(Number(options && options.turns) || lowTurns + hash2D(value, 3, 83) * (highTurns - lowTurns + 1)),
+    lowTurns,
+    highTurns,
+  );
+  const lowSway = positive(swayRange[0], 0.2);
+  const highSway = Math.max(lowSway, positive(swayRange[1], lowSway));
+  const sway = clamp(Number(options && options.sway) || lowSway + hash2D(value, 5, 89) * (highSway - lowSway), lowSway, highSway);
+
+  const ux = dx / length;
+  const uz = dz / length;
+  const nx = -uz;
+  const nz = ux;
+  const amplitude = sway * length;
+  const firstSide = hash2D(value, 1, 187) < 0.5 ? -1 : 1;
+
+  /* Les points de passage : un côté par virage, un écart qui va de 45 % à
+   * 100 % de l'amplitude, et un léger décalage le long de l'axe pour que deux
+   * virages ne tombent jamais face à face. */
+  const controls = [start];
+  for (let i = 1; i < turns; i++) {
+    const t = i / turns;
+    const side = i % 2 === 0 ? firstSide : -firstSide;
+    const reach = amplitude * (0.45 + 0.55 * hash2D(value, i, 193)) * Math.sin(Math.PI * t) * side;
+    const along = t * length + (hash2D(value, i, 197) - 0.5) * 0.05 * length;
+    controls.push([start[0] + ux * along + nx * reach, start[1] + uz * along + nz * reach]);
+  }
+  controls.push(end);
+
+  /* Spline de Catmull-Rom : huit pas par segment. Les extrémités sont
+   * dupliquées pour que la courbe démarre et finisse exactement dessus. */
+  const point = function (index) {
+    return controls[clamp(index, 0, controls.length - 1)];
+  };
+  const steps = 8;
+  const points = [start];
+  for (let i = 0; i < controls.length - 1; i++) {
+    const p0 = point(i - 1);
+    const p1 = point(i);
+    const p2 = point(i + 1);
+    const p3 = point(i + 2);
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const x = 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+      const z = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      points.push([x, z]);
+    }
+  }
+  points[points.length - 1] = end;
+
+  /* Le tracé ne sort jamais de la zone. */
+  const plan = options && options.plan;
+  if (plan && Number.isFinite(Number(plan.minX))) {
+    const margin = 1;
+    for (let i = 0; i < points.length; i++) {
+      points[i][0] = clamp(points[i][0], plan.minX + margin, plan.maxX - margin);
+      points[i][1] = clamp(points[i][1], plan.minZ + margin, plan.maxZ - margin);
+    }
+  }
+  return points;
+}
+
+/**
+ * Les colonnes d'une route : un disque de rayon `halfWidth` tous les demi-blocs
+ * le long du tracé. Les disques se recouvrent, la bande est continue et ses
+ * bords sont arrondis — un chemin, pas un escalier.
+ *
+ * @param {number[][]} points le tracé (voir `routePoints`)
+ * @param {number} halfWidth demi-largeur du chemin, en blocs
+ * @returns {number[][]} liste de `[x, z]`, sans doublon
+ */
+export function routeCells(points, halfWidth) {
+  const list = Array.isArray(points) ? points : [];
+  const width = Math.max(1, Math.round(Number(halfWidth) || 4));
+  const cells = [];
+  const seen = new Set();
+
+  const stamp = function (cx, cz) {
+    for (let ox = -width; ox <= width; ox++) {
+      for (let oz = -width; oz <= width; oz++) {
+        if (ox * ox + oz * oz > width * width) continue;
+        const x = Math.round(cx + ox);
+        const z = Math.round(cz + oz);
+        const key = x + "," + z;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cells.push([x, z]);
+      }
+    }
+  };
+
+  if (!list.length) return cells;
+  stamp(list[0][0], list[0][1]);
+  for (let i = 1; i < list.length; i++) {
+    const a = list[i - 1];
+    const b = list[i];
+    const distance = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const steps = Math.max(1, Math.ceil(distance / 0.5));
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      stamp(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+    }
+  }
+  return cells;
+}
+
+/** Le par estimé d'un trou : `2 + longueur / coup de référence`, borné 3 → 7. */
+export function parForLength(length, estimate) {
+  const reach = Math.max(1, Number(estimate) || 55);
+  return clamp(2 + Math.round((Number(length) || 0) / reach), 3, 7);
+}
+
+/**
+ * Le parcours d'une zone : des trous posés sur un anneau, à la manière d'un
+ * vrai golf — le départ d'un trou est à côté du green du précédent, ce qui fait
+ * le tour de la map, et chaque trou a SA route, longue, qui serpente.
+ *
+ * Rien n'est tiré au moment de jouer : tout vient du seed du plan, donc une map
+ * regénérée dans un autre monde a exactement les mêmes trous.
+ *
+ * @param {object} plan
+ * @param {{count?:number, ring?:number}} [options]
+ * @returns {Array<{tee:number[], hole:number[], par:number, route:number[][]}>}
+ */
+export function layoutForPlan(plan, options) {
+  const settings = GEN.course || {};
+  const count = clamp(Math.round(Number(options && options.count) || Number(settings.holes) || 3), 1, 6);
+  const ring = clamp(Number(options && options.ring) || Number(settings.ring) || 0.68, 0.3, 0.95);
+  const radius = Math.max(20, Math.round(plan.half * ring));
+  const inset = Math.max(4, Math.round(Number(settings.inset) || 0));
+  const greenRadius = Math.max(10, radius - inset);
+  const estimate = Math.max(1, Number(settings.shotEstimate) || 55);
+  const halfWidth = Math.max(1, Math.round(Number(settings.halfWidth) || 4));
+  const start = -Math.PI / 2 + (hash2D(plan.seed, 1, 71) - 0.5) * 0.5;
+  const layout = [];
+
+  for (let i = 0; i < count; i++) {
+    const teeAngle = start + (i * Math.PI * 2) / count;
+    const holeAngle = start + ((i + 1) * Math.PI * 2) / count;
+    const tee = drySpot(plan, ringPoint(plan.centre, radius, teeAngle));
+    const green = drySpot(plan, ringPoint(plan.centre, greenRadius, holeAngle));
+    if (!tee || !green) continue;
+    if (Math.hypot(tee[0] - green[0], tee[2] - green[2]) < 40) continue;
+
+    const seed = mixSeeds(plan.seed, tee[0], tee[2], green[0], green[2]);
+    const route = routePoints([tee[0], tee[2]], [green[0], green[2]], seed, { plan: plan });
+    layout.push({
+      tee: tee,
+      hole: green,
+      par: parForLength(polylineLength(route), estimate),
+      route: route,
+      halfWidth: halfWidth,
+    });
+  }
+  return layout;
 }

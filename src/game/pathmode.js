@@ -39,7 +39,10 @@ function oldPathCells(course, seed, mode) {
   for (let i = 0; i < holes.length; i++) {
     const hole = holes[i];
     if (!hole || !hole.tee || !hole.hole) continue;
-    const link = marks.linkOperations(hole.tee, hole.hole, seed, mode);
+    const link = marks.linkOperations(hole.tee, hole.hole, seed, mode, {
+      size: course.size,
+      generated: course.kind === "generated",
+    });
     for (let j = 0; j < link.length; j++) {
       const list = link[j].cells || [];
       for (let k = 0; k < list.length; k++) {
@@ -96,7 +99,10 @@ export function apply(course, options) {
   }
   /* 3. Le parcours neuf, trou après trou. */
   for (let i = 0; i < holes.length; i++) {
-    const list = marks.holeOperations(seed, holes[i].tee, holes[i].hole, course.mode);
+    const list = marks.holeOperations(seed, holes[i].tee, holes[i].hole, course.mode, {
+      size: course.size,
+      generated: course.kind === "generated",
+    });
     for (let j = 0; j < list.length; j++) operations.push(list[j]);
   }
 

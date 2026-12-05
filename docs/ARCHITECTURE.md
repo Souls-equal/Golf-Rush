@@ -199,20 +199,21 @@ retombe sur `src/config.js`.
 ## 9. Structure
 
 ```
-src/config.js            réglages, matériaux, maps — le seul fichier à éditer
+src/config.js            réglages, matériaux, palettes — le seul fichier à éditer
+                         (aucune coordonnée de terrain : tout est généré)
 src/core/swing.js        puissance + trajectoire   (pur)
 src/core/terrain.js      réaction des blocs        (pur)
 src/core/round.js        carnet de score           (pur)
 src/core/wind.js         vent : cap, rafales, poussée (pur)
-src/core/gen.js          plan de zone procédurale, bruit, rectangles (pur)
+src/core/gen.js          plan de zone, bruit, lacs, trous et routes, rectangles (pur)
 src/game/ball.js         spawn, habillage, propriété des mobs
 src/game/session.js      la boucle : suivi, arrêt, trou, pénalités, fin
 src/game/clubs.js        club tenu (item Bloxd) → vitesse / arc / dispersion,
                          et les quatre items, donnés/retirés avec la partie
 src/game/wind.js         vent du monde : horloge, panneau de droite, particules
-src/game/generator.js    pose la zone par paquets, téléporte, enregistre la map
+src/game/generator.js    pose la zone par paquets (sol, sable, eau), vérifie, téléporte
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
-src/game/marks.js        les opérations d'un trou (tablier, chemin, green, marques)
+src/game/marks.js        les opérations d'un trou (tablier, route, green, bunkers, marques)
 src/game/forest.js       les arbres du fairway, plantés une fois l'herbe posée
 src/game/zones.js        ce qui existe déjà dans ce monde (sol par emplacement, tabliers)
 src/game/rebuild.js      refaire une map absente du monde, depuis son seed
@@ -239,15 +240,22 @@ seedFromText(texte)             ─► un seed stable (« golf » → toujours l
 mixSeeds(a, b, c, d, e)         ─► un seed dérivé (map + positions → peinture)
 spotForSeed(seed)               ─► [x, y, z] de la zone, dans GEN.range
 planForSeed(seed, size)         ─► le plan complet, à partir du seed seul
-createPlan({seed, centre, size}) ─► plan (coordonnées monde, baseY, fréquence)
-reliefAt(plan, x, z)            ─► 0 → GEN.hills.amplitude
-cellAt(plan, x, z)              ─► { kind:"fairway", y, block, vegetation }
-rowRects(plan, z)               ─► rectangles [p1, p2, block, cost]
+createPlan({seed, centre, size}) ─► plan (coordonnées monde, baseY, amplitude, lacs)
+reliefShape(size)               ─► { amplitude, waves } : l'amplitude suit la taille
+reliefAt(plan, x, z)            ─► 0 → plan.amplitude
+lakesInPlan(plan)               ─► 0, 1 ou 2 lacs (place, rayon, niveau d'eau)
+lakeAt(plan, x, z)              ─► { lake, distance, shore } | null
+cellAt(plan, x, z)              ─► { kind, y, block, vegetation, water }
+rowRects(plan, z)               ─► rectangles [p1, p2, block, cost] (sol, végétation, eau)
 createStream(plan)              ─► les rectangles, ligne par ligne
 treesInPlan(plan)               ─► la forêt : { x, z, y, height, log, leaves }
 treeRects(arbre, {only})        ─► les rectangles d'un arbre (feuilles ou tronc)
 discCells(x, z, r, wobble, seed) ─► les colonnes d'un tablier organique
-pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
+pathCells(from, to, opts)       ─► les colonnes du chemin départ → green (map à la main)
+routePoints(from, to, seed)     ─► le tracé d'une route, 4 à 6 virages (Catmull-Rom)
+routeCells(points, halfWidth)   ─► les colonnes d'une route
+layoutForPlan(plan)             ─► les trous générés : { tee, hole, par, route }
+parForLength(longueur, coup)    ─► le par d'un trou, 3 → 7
 ```
 
 **Une zone est une fonction pure de son seed.** Une map, c'est un **seed**, une
@@ -258,7 +266,19 @@ pathCells(from, to, opts)       ─► les colonnes du chemin départ → green
   le même relief. Un autre seed tombe ailleurs ;
 - le bruit est un value noise sur hash entier, deux octaves, fréquence
   `GEN.hills.waves / size` : la même allure quelle que soit la taille, et
-  **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé) ;
+  **jamais plus d'un bloc d'écart entre deux colonnes voisines** (testé).
+  L'**amplitude** suit la taille (`reliefShape`) : 4 blocs sur 128, 8 sur 256.
+  Même pente, collines plus hautes ;
+- les **lacs** (`GEN.lakes.chance`, une zone de 128+ sur deux) posent leur
+  surface un bloc sous le point le plus bas du rivage — l'eau ne déborde jamais —
+  et le lit, `depth` blocs plus bas, est du **sable** : `cellAt` renvoie
+  `{ kind:"water", y:bed, block:"Sand", water:level }`, et `rowRects` pose le
+  sable **puis** l'eau. Une case de plage plus basse que l'eau est noyée et
+  devient du sable aussi : sous chaque bloc d'eau, du sable ;
+- les **trous et les routes** d'un parcours généré (`layoutForPlan`) viennent du
+  plan seul : départs sur un anneau, greens `inset` blocs en dedans, un tracé par
+  trou (`routePoints`, semé par les deux positions). La route n'est **pas**
+  enregistrée : elle se recalcule, donc elle suit un trou décalé ;
 - `mixSeeds(seed de la map, position)` sème les tabliers, l'anneau et le tracé
   du chemin : mêmes positions, mêmes blocs ; autre trou, autre tracé.
 
@@ -271,9 +291,10 @@ lit les sources et le vérifie. (Le jeu garde son hasard : dispersion de la
 balle au départ, vent, sons. Ce n'est pas de la génération.)
 
 La zone sort de terre **sans trou** : `src/game/generator.js` pose les
-rectangles (900 blocs et 60 appels par tick), vérifie le sol, enregistre la map
-(`gen-N`, zéro trou), puis téléporte le joueur au milieu — pas avant, il n'y
-aurait pas de sol. **Aucun arbre à ce moment-là** : la zone est nue.
+rectangles (1 500 blocs et 90 appels par tick), vérifie le sol, enregistre la
+map, puis téléporte le joueur au milieu — pas avant, il n'y aurait pas de sol.
+**Aucun arbre à ce moment-là** : la zone est nue. Une zone de 256 × 256 fait
+~200 000 blocs : une dizaine de secondes.
 
 **Et le sol est vérifié avant l'arrivée.** Une écriture perdue (chunk refusé,
 rectangle avalé par le moteur) laisserait un trou dans la map, et le joueur
@@ -288,10 +309,15 @@ passe 2   toutes les colonnes (stride 1)      ─► la garantie
 fin       seulement là on téléporte
 ```
 
-Le contrôle lit `heightAt(plan, x, z)` et attend `GEN.blocks.fairway` ; un chunk
-non chargé est demandé (`loader.ensure`) et la colonne repassera. Le joueur ne
-reçoit qu'une ligne, `Zone ready · <nom> · mark the tee, then the hole.`, et
-`GEN.budget.verifyPerTick` (900) règle le nombre de colonnes relues par tick.
+Le contrôle lit `cellAt(plan, x, z)` et attend **le bloc de la case** — de
+l'herbe, ou le sable du lit d'un lac — plus l'eau au-dessus quand la case est
+noyée ; un chunk non chargé est demandé (`loader.ensure`) et la colonne
+repassera. `repairColumn` repose la matière de la case, pas « du fairway » :
+c'est ce qui permet à un lac de survivre à une réparation.
+`GEN.budget.verifyPerTick` (1 500) règle le nombre de colonnes relues par tick.
+Le joueur ne reçoit une ligne, `Zone ready · <nom> · mark the tee, then the
+hole.`, que pour une map **toute neuve** : une map reconstruite a déjà ses trous
+et sa manche va démarrer.
 
 ### Les arbres
 
@@ -345,8 +371,9 @@ ensuite**. Dans une forêt serrée, un tronc planté en même temps que sa couro
 finirait sous celle du voisin. Le générateur demande les **quatre coins** du
 houppier (`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux
 chunks en X comme en Z, et une écriture dans un chunk non chargé serait perdue
-sans erreur. `GEN.budget.treesPerTick` (20) règle la cadence — une zone de 128
-en compte ~590, dont ~30 s'écartent devant le parcours, pour ~3 s de pose.
+sans erreur. `GEN.budget.treesPerTick` (40) règle la cadence — une zone de 128
+en compte ~590, celle de 256 plus de 2 000 (aucun ne pousse dans l'eau ni sur
+une plage : `cellAt`), pour quelques secondes de pose.
 
 Même seed, même forêt. Rien n'est annoncé au joueur — les arbres sont du décor
 et la ligne du Shop est courte ; `api.log` garde la trace de chaque passe
@@ -360,6 +387,9 @@ redémarrage de serveur, ou changer de serveur.
 
 ```
 création       zone générée → map « Procedural Zone N », BROUILLON, auteur = dbId
+               (le bouton Play fait pareil, en `kind: "generated"`, avec ses
+               trois trous ; une seule map générée par joueur, remplacée à
+               chaque clic, et jamais recopiée dans sa base personnelle)
 modification   chaque changement (trou ajouté, publiée, supprimée) écrit DEUX fois :
                  · la base du lobby   (golfrush.courses.v1)  → tout le monde, tout de suite
                  · la base du JOUEUR  (golfrush.maps.v1)    → sa sauvegarde personnelle
@@ -464,6 +494,8 @@ Mark the tee   ─► disque organique d'herbe (GEN.pads.teeRadius), semé par
 Mark the hole  ─► chemin tracé à partir du seed (voir plus bas)
                   puis grand disque d'herbe (finishRadius)
                   puis green d'herbe de jungle (greenRadius)
+                  puis les BUNKERS : 2 → 4 disques de sable à GEN.bunkers.ring
+                  du trou, chaque case creusée d'un bloc (sable à y−1, Air à y)
                   · la marque du départ (reposée)
                   puis la surface du centre → "Finish Block"
 (les deux)     ─► store.addHole(tee, hole, par provisoire 3) — le trou est posé
@@ -474,6 +506,15 @@ Publish the map ─► store.publishCourse(map, nom) — la map s'ouvre à tout 
 validation finie ─► core/round.parsFromStrokes → store.setCoursePars :
                   le par de la map est le total joué MOINS UN COUP
 ```
+
+**Une map entièrement générée ne passe pas par là** : ses trous ne sont pas
+marqués, ils sortent de `layoutForPlan`, et leur chemin n'est pas la bande de
+`pathCells` mais une **route** (`routePoints` : 4 à 6 virages alternés,
+amplitude 20 → 30 % de la longueur, reliés par une spline de Catmull-Rom — elle
+passe par les points, donc l'ampleur des virages n'est pas rabotée —, 4 blocs de
+demi-largeur). C'est `course.kind === "generated"` qui le dit à
+`marks.holeOperations`. La route n'est pas enregistrée : elle se recalcule à
+partir du seed et des deux positions, donc elle suit un trou déplacé.
 
 Dès que les DEUX marques sont connues (peu importe l'ordre), `pathCells` dessine
 la bande qui les relie. Sans mode (map d'une version précédente), l'allure sort
@@ -520,16 +561,15 @@ tee` repose le `Finish Block` déjà posé. Une marque ne peut donc plus être
 écrasée par ce qui est peint après elle.
 
 Les opérations sont jouées dans l'ordre (un tablier d'abord, les marques
-ensuite, sinon elles seraient recouvertes), 150 colonnes par tick
+ensuite, sinon elles seraient recouvertes), 200 colonnes par tick
 (`GEN.budget.paintPerTick`),
 en sautant la végétation au-dessus de la surface peinte, et uniquement dans des
 chunks chargés. Deux marques qui se suivent sont mises à la queue leu leu : on
 peut marquer le départ puis le trou sans attendre.
 
-Elles s'appliquent à **toutes** les maps marquées en jeu (pas au parcours
-principal, qui vient de `src/config.js` : `editingCourse` ne retombe jamais
-dessus, sinon un `Mark the tee` peindrait un bloc d'or sur un trou construit
-exprès).
+Elles s'appliquent à **toutes** les maps marquées en jeu. Il n'y a plus de
+parcours écrit dans `src/config.js` : `COURSES` est vide, et tout terrain vient
+d'un seed.
 
 ### Changer le mode du parcours : effacer, puis redessiner
 
@@ -585,7 +625,9 @@ Aucune commande : le joueur clique des articles de shop. Un article sans `cost`
 est un bouton (`onPlayerBoughtShopItem` arrive quand même, rien n'est débité).
 
 ```
-Play       play.hole.N (un par trou du parcours principal), play.practice,
+Play       play.generated (« Play » · « Play in a generated map » : un seed,
+           une map de 256 × 256 générée au clic, et la manche démarre),
+           play.practice (une balle aux pieds, rien n'est construit),
            play.map (liste des maps publiées, plus les brouillons du joueur),
            race.join (ouvre la salle d'attente, avec la liste des maps),
            play.again, play.stop
@@ -792,8 +834,14 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 
 ## 10. Tests
 
-- `tests/gen.test.js` (14 cas) : la zone sans monde Bloxd — même seed = mêmes
-  collines, même seed = même endroit (`spotForSeed`), `planForSeed` stable,
+- `tests/gen.test.js` (18 cas) : la zone sans monde Bloxd — même seed = mêmes
+  collines, `reliefShape` (l'amplitude suit la taille : 4 blocs sur 128, 8 sur
+  256, et jamais deux blocs d'écart entre voisines), les **lacs** (du sable sous
+  tous les blocs d'eau, la ligne du lac sort en sable puis en eau, le centre du
+  terrain reste sec, aucun arbre dans l'eau, et pas de lac dans une zone de
+  test), les **routes** (`routePoints` : plus de 1,4 fois la ligne droite,
+  départ et arrivée exacts, deux seeds deux tracés, et `routeCells` ne laisse
+  aucun trou), même seed = même endroit (`spotForSeed`), `planForSeed` stable,
   `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre), `mixSeeds`
   sensible à chaque argument, la forêt (grille décalée, trois essences, tronc de
   1 à 3, rond d'arrivée dégagé, même seed = même forêt) et la forme d'un
@@ -824,10 +872,14 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   course, les arrivées avec leur place puis la table qui ferme la course, l'Ice
   Cube qui remet la vitesse à zéro, le Fog Horn qui efface puis redessine la
   flèche, et la recharge automatique au bout de 30 s.
-- `tests/shop.test.js` (23 cas) : charge le bundle, vérifie que le Shop a ses
-  **deux** catégories (Play, Create — plus de Clubhouse ni de Tuning), le seed
-  en premier bouton, aucun bouton d'info ni « New map », un bouton par trou et
-  **aucun prix**, qu'un clic sur `play.hole.3` démarre le trou 3, que la
+- `tests/shop.test.js` (24 cas) : charge le bundle, vérifie que le Shop a ses
+  **trois** catégories (Play, Create, Race), le seed en premier bouton, aucun
+  bouton d'info ni « New map », **plus un seul bouton de trou** (le parcours est
+  généré) et **aucun prix**, que `Play` dit exactement « Play in a generated
+  map » et qu'un clic taille une map de 256 × 256 de trois trous et démarre la
+  manche au trou 1 (un second clic donne un AUTRE seed, et il n'y a jamais deux
+  maps générées pour un joueur), qu'une map générée porte bien ses **lacs de
+  sable sous l'eau** et ses **bunkers un bloc plus bas** autour du green, que la
   pratique n'écrit aucun bloc, qu'une map construite en marchant apparaît dans
   la liste déroulante et se joue, que **tout joueur construit sa map** (même
   quand un autre est propriétaire du monde) et que celle d'un autre n'apparaît

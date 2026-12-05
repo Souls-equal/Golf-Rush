@@ -15,7 +15,7 @@
  */
 
 import { GEN } from "../config.js";
-import { PATH_MODES, normalizeSeed, pathMode, planForSeed, seedFromText } from "../core/gen.js";
+import { DEFAULT_PATH_MODE, PATH_MODES, layoutForPlan, normalizeSeed, pathMode, planForSeed, seedFromText } from "../core/gen.js";
 import { estimatePar, rank } from "../core/round.js";
 import { formatDuration, formatToPar } from "../utils/math.js";
 import { bold, say, text } from "../utils/text.js";
@@ -149,6 +149,9 @@ export function setSeed(playerId, token) {
 export function editableCourses(playerId) {
   return store.allCourses().filter(function (entry) {
     if (!entry || entry.id === "main") return false;
+    /* Une map générée ne s'édite pas : elle se rejoue (`Play` en taille une
+     * autre). Create reste pour les maps qu'un joueur taille lui-même. */
+    if (entry.kind === "generated") return false;
     if (playerId && !store.owns(entry, playerId)) return false;
     return true;
   });
@@ -159,8 +162,8 @@ export function editableCourses(playerId) {
  * de liste de maps dans les boutons — un joueur construit sur son chantier
  * courant, celui qu'il vient de générer, et un nouveau Generate le remplace.
  *
- * On ne retombe JAMAIS sur le parcours principal : marquer un départ y
- * peindrait un bloc d'or et un tablier sur un trou construit exprès.
+ * On ne retombe JAMAIS sur une map générée : elle se rejoue, elle ne s'édite
+ * pas (`Play` en taille une autre).
  */
 export function editingCourse(playerId) {
   const state = draftOf(playerId);
@@ -195,8 +198,8 @@ export function selectCourse(playerId, courseId) {
  * sa liste (« Mark the tee », « Delete a map »…). Pas de message : le bouton
  * affichait déjà la map, il n'y a rien à confirmer.
  *
- * @returns {object|null} la map, ou null si elle n'est pas éditable (le
- *   parcours principal ne se marque jamais en jeu)
+ * @returns {object|null} la map, ou null si elle n'est pas éditable (une map
+ *   générée, ou celle d'un autre joueur)
  */
 export function focusCourse(playerId, courseId) {
   const target = courseId ? store.findCourse(courseId) : null;
@@ -260,6 +263,88 @@ export function startCourse(playerId, courseId, options) {
     return result;
   }
   return result;
+}
+
+/* Le nombre de maps générées qu'un joueur peut avoir dans le lobby : une. */
+const GENERATED_KIND = "generated";
+
+/**
+ * La map générée d'un joueur : une map de 256 × 256 taillée par le code
+ * (`core/gen.js`), avec ses trous, ses routes, ses lacs et ses bunkers.
+ *
+ * Rien dans le monde n'a été dessiné à la main : un seed, une taille, et le
+ * code fait le reste. C'est ce qui rend le jeu exportable — aucun bloc n'est
+ * écrit dans la config.
+ *
+ * Un joueur n'a qu'UNE map générée à la fois : en demander une nouvelle
+ * remplace la précédente (sinon sa liste de maps et sa sauvegarde grossiraient à
+ * chaque clic). Les blocs de l'ancienne restent où ils sont — c'est un coin
+ * perdu du monde, à 100 000 blocs de là.
+ *
+ * @returns {{ok:boolean, course?:object, seed?:number}}
+ */
+export function generatedCourse(playerId) {
+  const size = Math.max(
+    Number(GEN.minSize) || 48,
+    Math.min(Number(GEN.maxSize) || 256, Math.round(Number(GEN.playSize) || 256)),
+  );
+  const seed = mapSeed(playerId);
+  const owner = store.ownerKey(playerId);
+  const id = "play-" + (owner || String(playerId || "guest"));
+
+  /* La map générée précédente de ce joueur s'en va (et de sa sauvegarde
+   * aussi : `removeCourse` la marque comme oubliée). */
+  const previous = store.allCourses().filter(function (entry) {
+    return entry && entry.kind === GENERATED_KIND && entry.owner === owner;
+  });
+  for (let i = 0; i < previous.length; i++) store.removeCourse(previous[i].id);
+
+  const courseRef = store.addCourse(id, "Generated map", {
+    seed: seed,
+    size: size,
+    owner: owner,
+    mode: DEFAULT_PATH_MODE,
+    kind: GENERATED_KIND,
+    /* Un brouillon : il se joue, il n'entre pas dans la liste des maps des
+     * autres joueurs. */
+    published: false,
+  });
+  if (!courseRef) {
+    hud.shopError(playerId, [text("The map could not be created.", hud.COLOURS.bad)]);
+    return { ok: false };
+  }
+
+  /* L'emplacement : au large des autres zones du lobby, comme toute map. */
+  store.placeInLobby(courseRef);
+  const plan = planForSeed(seed, size, store.courseSpot(courseRef));
+  const layout = layoutForPlan(plan);
+  if (!layout.length) {
+    store.removeCourse(courseRef.id);
+    return { ok: false, reason: "layout" };
+  }
+  for (let i = 0; i < layout.length; i++) {
+    store.addHole(courseRef, layout[i].tee, layout[i].hole, layout[i].par);
+  }
+  /* Le seed servi : le prochain Play prendra le suivant, sans rien retaper. */
+  draftOf(playerId).seedChosen = false;
+  return { ok: true, course: courseRef, seed: seed };
+}
+
+/**
+ * Le bouton `Play` : une map entièrement générée, jouée tout de suite.
+ *
+ * @returns {{ok:boolean, course?:object, seed?:number}}
+ */
+export function playGenerated(playerId) {
+  const made = generatedCourse(playerId);
+  if (!made.ok) {
+    if (made.reason === "layout") {
+      hud.shopError(playerId, [text("This seed has no dry ground to play on — try again.", hud.COLOURS.bad)]);
+    }
+    return made;
+  }
+  const started = startCourse(playerId, made.course.id);
+  return { ok: !!started.ok, course: made.course, seed: made.seed };
 }
 
 /** Pratique sur place : rien n'est construit, rien n'est compté. */
@@ -478,10 +563,13 @@ export function markTee(playerId) {
    * d'or : dans l'autre ordre, l'herbe recouvrirait la marque. Rien ne bouge en
    * Y : on échange des surfaces. Tous les rayons organiques viennent du seed de
    * la map et de la position : rien n'est tiré au sort. */
-  const link = marks.linkOperations(standing, state.hole, seed, target.mode);
+  /* Une map entièrement générée garde ses longues routes : un trou marqué à la
+   * main dessus est relié de la même façon. */
+  const look = { size: target.size, generated: target.kind === "generated" };
+  const link = marks.linkOperations(standing, state.hole, seed, target.mode, look);
   paint.enqueue(
     link
-      .concat(marks.teePad(seed, standing))
+      .concat(marks.teePad(seed, standing, look))
       .concat([
         /* Les marques passent EN DERNIER, toujours : une marque déjà posée est
          * reposée si le tablier ou la bande pouvait la recouvrir. */
@@ -530,10 +618,11 @@ export function markHole(playerId) {
   /* Le chemin, puis le grand tablier d'herbe, puis le green plus petit, puis
    * la marque : chaque étape recouvre la précédente, la marque recouvre tout.
    * Même seed + mêmes positions = mêmes blocs, au bloc près. */
-  const link = marks.linkOperations(state.tee, standing, seed, target.mode);
+  const look = { size: target.size, generated: target.kind === "generated" };
+  const link = marks.linkOperations(state.tee, standing, seed, target.mode, look);
   paint.enqueue(
     link
-      .concat(marks.finishPads(seed, standing))
+      .concat(marks.finishPads(seed, standing, look))
       .concat([marks.markerOf(state.tee, GEN.blocks.tee), marks.markerOf(standing, GEN.blocks.finish)].filter(Boolean)),
     {
       playerId,

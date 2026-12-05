@@ -165,8 +165,10 @@ test("jouer une map absente du monde la reconstruit depuis son seed", () => {
     world.tick(1);
     ticks++;
   }
+  /* Le sol reconstruit ne s'annonce plus (« Zone ready » servait à demander de
+   * marquer un départ) : c'est le départ du trou qui le prouve, juste en
+   * dessous. */
   assert.match(world.text(), /Hole 1\/1 · par/, "the round never started on the rebuilt map");
-  assert.match(world.text(), /Zone ready · Sunset Links/, "the ground was not rebuilt");
 
   /* Le terrain est là, et le départ aussi : le bloc d'or sous le joueur.
    *

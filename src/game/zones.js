@@ -19,7 +19,7 @@
  * dans le monde, et `groundAt` va le voir sur place plutôt que de le refaire.
  */
 
-import { heightAt, planForSeed } from "../core/gen.js";
+import { cellAt, planForSeed } from "../core/gen.js";
 import * as chunks from "./chunks.js";
 
 const ground = {};
@@ -63,8 +63,8 @@ export function isDressed(course) {
  * toujours là, et il ne faut pas les refaire.
  *
  * On sonde cinq colonnes (le centre et les quatre coins) à la hauteur que le
- * plan prévoit : le sol d'une zone est une seule couche, celle du relief. Un
- * bloc solide sous au moins trois d'entre elles = le terrain est là.
+ * plan prévoit — le relief, ou le lit d'un lac. Un bloc solide sous au moins
+ * trois d'entre elles = le terrain est là.
  *
  * @param {number} seed
  * @param {number[]} spot l'emplacement enregistré par le lobby
@@ -86,7 +86,9 @@ export function groundAt(seed, spot, size) {
   for (let i = 0; i < samples.length; i++) {
     const x = samples[i][0];
     const z = samples[i][1];
-    const y = heightAt(plan, x, z);
+    /* Le bloc de surface de la COLONNE (le lit sableux d'un lac, pas la hauteur
+     * du relief : au-dessus de l'eau il n'y a rien). */
+    const y = cellAt(plan, x, z).y;
     if (!chunks.isLoaded(x, y, z)) {
       chunks.touch(x, y, z);
       return "unknown";
