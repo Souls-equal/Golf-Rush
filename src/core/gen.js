@@ -1,11 +1,12 @@
 /* Génération d'une zone de golf : le plan, sans monde Bloxd.
  *
- * Une zone, c'est **des collines, et rien d'autre** : un sol de fairway
- * (`Overgrown Pine Grass Block`) avec sa végétation (`Pine Grass`) sur toutes
- * les cases +1, posé sur `thick` couches. Pas de couloir, pas de falaise, pas
- * de rough : la forme du parcours vient APRÈS, quand le joueur marque son
- * départ et son trou (voir `src/game/paint.js`), et ces marques ne changent
- * pas le relief — elles échangent des blocs de surface.
+ * Une zone, c'est **des collines, et rien d'autre** : un sol de rough
+ * (`Grass Block`) avec sa végétation (`Grass`) sur toutes les cases +1, posé sur
+ * `thick` couches. Pas de couloir, pas de falaise, pas de fairway : la forme du
+ * parcours vient APRÈS, quand le joueur marque son départ et son trou (voir
+ * `src/game/paint.js`), et ces marques ne changent pas le relief — elles
+ * échangent des blocs de surface (le fairway est la même herbe, tondue : sans
+ * les touffes).
  *
  * Module pur : aucun `api`, donc tout est testable. Le bruit est un value
  * noise sur un hash entier (pas de `Math.sin` bricolé) : le même seed donne
@@ -400,7 +401,7 @@ export function lakeAt(plan, x, z) {
 }
 
 /**
- * La case (x, z) de la zone : du fairway avec sa végétation, une plage à la
+ * La case (x, z) de la zone : du rough avec sa végétation, une plage à la
  * hauteur de l'eau autour d'un lac, ou le lit d'un lac (du sable, sous
  * `depth` blocs d'eau).
  *
@@ -429,15 +430,15 @@ export function cellAt(plan, x, z) {
     return {
       kind: drowned ? "water" : "shore",
       y: y,
-      block: drowned ? GEN.blocks.sand : GEN.blocks.fairway,
+      block: drowned ? GEN.blocks.sand : GEN.blocks.rough,
       vegetation: !drowned,
       water: drowned ? near.lake.level : 0,
     };
   }
   return {
-    kind: "fairway",
+    kind: "rough",
     y: heightAt(plan, x, z),
-    block: GEN.blocks.fairway,
+    block: GEN.blocks.rough,
     vegetation: true,
     water: 0,
   };
@@ -448,11 +449,17 @@ export function cellAt(plan, x, z) {
  * ------------------------------------------------------------------ */
 
 /**
- * Les arbres d'une zone. Rien n'est tiré au sort au moment de planter : une
- * grille de `GEN.trees.spacing` blocs, un candidat par case, **décalé dans sa
- * case** par le hash du seed (sinon on verrait un damier). `chance` laisse des
- * trouées, `clearing` garde un rond vide au centre — c'est là que le joueur
- * arrive.
+ * Les arbres d'une zone : **des bosquets, pas une forêt**. Rien n'est tiré au
+ * sort au moment de planter — tout vient du seed.
+ *
+ * Une grille de `groveGap` blocs (50) ; une case sur vingt reste vide
+ * (`groveChance`, 0.95). Dans chaque case retenue : un centre tiré par le hash, puis
+ * `groveCount` arbres semés dans un disque de `groveRadius` autour de ce
+ * centre, à `minGap` blocs les uns des autres. C'est ce qui fait un bosquet —
+ * serré — au milieu d'une zone vide, comme sur un vrai parcours.
+ *
+ * `clearing` garde un rond vide au centre : c'est là que le joueur arrive. Ni
+ * l'eau ni la plage ne portent d'arbre.
  *
  * Même seed = même forêt, au bloc près : les arbres font partie du terrain.
  *
@@ -463,28 +470,48 @@ export function treesInPlan(plan) {
   const settings = GEN.trees || {};
   const species = Array.isArray(settings.species) ? settings.species : [];
   if (!species.length) return [];
-  const spacing = Math.max(2, Math.round(Number(settings.spacing) || 5));
-  const chance = clamp(settings.chance === undefined ? 0.9 : Number(settings.chance), 0, 1);
+  const gap = Math.max(10, Math.round(Number(settings.groveGap) || 50));
+  const chance = clamp(settings.groveChance === undefined ? 0.95 : Number(settings.groveChance), 0, 1);
+  const radius = Math.max(1, Math.round(Number(settings.groveRadius) || 6));
+  const minGap = Math.max(1, Math.round(Number(settings.minGap) || 3));
+  const minGap2 = minGap * minGap;
+  const count = Array.isArray(settings.groveCount) ? settings.groveCount : [4, 5];
+  const minCount = Math.max(1, Math.round(Number(count[0]) || 4));
+  const maxCount = Math.max(minCount, Math.round(Number(count[1]) || minCount));
   const minTrunk = Math.max(1, Math.round(Number(settings.minTrunk) || 1));
   const maxTrunk = Math.max(minTrunk, Math.round(Number(settings.maxTrunk) || minTrunk));
   const clearing = Math.max(0, Math.round(Number(settings.clearing) || 0));
   const centre = Array.isArray(plan.centre) ? plan.centre : [0, 0, 0];
   const trees = [];
 
-  for (let gx = plan.minX; gx <= plan.maxX; gx += spacing) {
-    for (let gz = plan.minZ; gz <= plan.maxZ; gz += spacing) {
-      /* Une case sur dix reste vide : la forêt respire. */
-      if (hash2D(gx, gz, plan.seed + 101) > chance) continue;
-      const x = clamp(gx + Math.floor(hash2D(gx, gz, plan.seed + 202) * spacing), plan.minX, plan.maxX);
-      const z = clamp(gz + Math.floor(hash2D(gx, gz, plan.seed + 303) * spacing), plan.minZ, plan.maxZ);
-      /* Le rond où le joueur apparaît reste dégagé. */
+  /* Une case de la grille à bosquets : son centre, et ses arbres. */
+  const grove = function (gx, gz, slackX, slackZ) {
+    if (hash2D(gx, gz, plan.seed + 101) > chance) return;
+    /* Le centre reste à `radius` blocs du bord de sa case (et une case de plus
+     * ne peut pas le déplacer) : deux bosquets voisins ne se marchent pas
+     * dessus. */
+    const cx = gx + Math.round((hash2D(gx, gz, plan.seed + 202) * 2 - 1) * slackX);
+    const cz = gz + Math.round((hash2D(gx, gz, plan.seed + 303) * 2 - 1) * slackZ);
+    const wanted = minCount + Math.floor(hash2D(gx, gz, plan.seed + 404) * (maxCount - minCount + 1));
+    const drawn = [];
+    /* `wanted` arbres, mais une place peut être prise par l'eau, le rond
+     * d'arrivée ou un voisin : on tire quelques positions de plus avant de
+     * renoncer. */
+    for (let attempt = 0; attempt < wanted * 8 && drawn.length < wanted; attempt++) {
+      const spin = hash2D(gx + attempt, gz, plan.seed + 505) * Math.PI * 2;
+      /* Racine du rayon : les arbres se serrent au centre du bosquet. */
+      const reach = Math.sqrt(hash2D(gx, gz + attempt, plan.seed + 606)) * radius;
+      const x = Math.round(cx + Math.cos(spin) * reach);
+      const z = Math.round(cz + Math.sin(spin) * reach);
+      if (x < plan.minX || x > plan.maxX || z < plan.minZ || z > plan.maxZ) continue;
+      if (drawn.some((tree) => (tree.x - x) * (tree.x - x) + (tree.z - z) * (tree.z - z) < minGap2)) continue;
       if (clearing > 0 && Math.max(Math.abs(x - centre[0]), Math.abs(z - centre[2])) <= clearing) continue;
       /* Ni dans l'eau ni sur la plage : un arbre au fond d'un lac, non. */
       const cell = cellAt(plan, x, z);
       if (cell.water > 0 || cell.kind === "shore") continue;
-      const kind = species[Math.min(species.length - 1, Math.floor(hash2D(gx, gz, plan.seed + 404) * species.length))];
-      const height = minTrunk + Math.floor(hash2D(gx, gz, plan.seed + 505) * (maxTrunk - minTrunk + 1));
-      trees.push({
+      const kind = species[Math.min(species.length - 1, Math.floor(hash2D(x, z, plan.seed + 707) * species.length))];
+      const height = minTrunk + Math.floor(hash2D(x, z, plan.seed + 808) * (maxTrunk - minTrunk + 1));
+      drawn.push({
         x: x,
         z: z,
         y: cell.y,
@@ -492,6 +519,24 @@ export function treesInPlan(plan) {
         log: kind.log,
         leaves: kind.leaves,
       });
+    }
+    for (let i = 0; i < drawn.length; i++) trees.push(drawn[i]);
+  };
+
+  /* Les cases sont réparties sur toute la zone (pas de grille qui déborde du
+   * bord) : 256 sur `groveGap` = 50 donne 5 × 5 cases de 51 blocs. */
+  const width = plan.maxX - plan.minX + 1;
+  const depth = plan.maxZ - plan.minZ + 1;
+  const across = Math.max(1, Math.round(width / gap));
+  const down = Math.max(1, Math.round(depth / gap));
+  const stepX = width / across;
+  const stepZ = depth / down;
+  const slackX = Math.max(0, stepX / 2 - radius - 1);
+  const slackZ = Math.max(0, stepZ / 2 - radius - 1);
+  for (let i = 0; i < across; i++) {
+    const gx = plan.minX + Math.round((i + 0.5) * stepX);
+    for (let j = 0; j < down; j++) {
+      grove(gx, plan.minZ + Math.round((j + 0.5) * stepZ), slackX, slackZ);
     }
   }
   return trees;

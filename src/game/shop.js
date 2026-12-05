@@ -369,7 +369,7 @@ function buildPlay() {
   put(PLAY, "play.generated", generatedSpec());
   put(PLAY, "race.join", raceJoinSpec(null, null));
   put(PLAY, "play.practice", {
-    image: "Pine Grass",
+    image: "Grass Block",
     title: "Practice here",
     description: "Spawn a ball at your feet",
     buy: "Practice",

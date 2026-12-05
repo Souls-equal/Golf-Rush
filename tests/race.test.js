@@ -63,7 +63,7 @@ function waitFor(world, pattern, max) {
  */
 function twoRacers() {
   const world = createWorld();
-  world.addFloor(-20, 40, -20, 40, 20, "Grass");
+  world.addFloor(-20, 40, -20, 40, 20, "Grass Block");
   join(world, "p1", "Alice", [2.5, 21, 2.5]);
   join(world, "p2", "Bob", [4.5, 21, 4.5]);
 

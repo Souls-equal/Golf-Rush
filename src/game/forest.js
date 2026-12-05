@@ -1,4 +1,4 @@
-/* Les arbres du fairway.
+/* Les arbres du rough.
  *
  * Pas pendant la génération : la zone sort de terre nue, le joueur peint son
  * herbe (tablier du départ, chemin, anneau du trou, green), et **seulement
@@ -7,8 +7,8 @@
  * dernier tablier posé.
  *
  * L'intérêt de l'ordre : à ce moment-là, une colonne peinte n'est plus du
- * fairway (c'est de l'herbe, du chemin, du green ou le bloc d'or), et l'arbre
- * qui tomberait dessus **passe son tour**.
+ * rough (c'est du fairway tondu, du chemin, du green ou le bloc d'or), et
+ * l'arbre qui tomberait dessus **passe son tour**.
  *
  * Et parce qu'une map se construit trou après trou, chaque nouvelle marque
  * relance un **rafraîchissement** :
@@ -152,7 +152,7 @@ function roomFor(loader, tree) {
   if (!loaded(loader, tree)) return "wait";
   const ground = blockAt(tree.x, tree.y, tree.z);
   if (ground === null || ground === "Unloaded") return "wait";
-  return ground === GEN.blocks.fairway ? "ok" : "skip";
+  return ground === GEN.blocks.rough ? "ok" : "skip";
 }
 
 /**
@@ -298,7 +298,7 @@ function step() {
       const room = roomFor(job.loader, tree);
       if (room === "wait") break;
       if (room === "ok") {
-        /* Toujours du fairway : l'arbre reste où il est. */
+        /* Toujours du rough : l'arbre reste où il est. */
         job.index++;
         continue;
       }

@@ -95,7 +95,7 @@ export function linkOperations(from, to, courseSeed, mode, options) {
       {
         kind: "cells",
         cells: kept,
-        block: GEN.blocks.path,
+        block: GEN.blocks.fairway,
         centreY: Math.round((from[1] + to[1]) / 2),
         style: chosen ? chosen.id : pathStyle(seed),
       },
@@ -121,7 +121,7 @@ function disc(position, radius, wobble, block, seed, salt) {
 /** Le tablier du départ : de l'herbe normale, forme organique. */
 export function teePad(seed, tee, options) {
   if (!tee) return [];
-  return spread([disc(tee, GEN.pads.teeRadius, GEN.pads.teeWobble, GEN.blocks.grass, seed, 11)], options && options.span);
+  return spread([disc(tee, GEN.pads.teeRadius, GEN.pads.teeWobble, GEN.blocks.fairway, seed, 11)], options && options.span);
 }
 
 /** L'anneau d'herbe du trou, puis le green (l'herbe de jungle) dedans. */
@@ -129,7 +129,7 @@ export function finishPads(seed, hole, options) {
   if (!hole) return [];
   return spread(
     [
-      disc(hole, GEN.pads.finishRadius, GEN.pads.finishWobble, GEN.blocks.grass, seed, 31),
+      disc(hole, GEN.pads.finishRadius, GEN.pads.finishWobble, GEN.blocks.fairway, seed, 31),
       disc(hole, GEN.pads.greenRadius, GEN.pads.greenWobble, GEN.blocks.green, seed, 37),
     ],
     options && options.span,

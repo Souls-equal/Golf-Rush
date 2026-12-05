@@ -101,7 +101,8 @@ Aucune trace de `api` dans `swing.js` : la trajectoire se teste sans monde.
      jamais ;
    - **slime** : impulsion verticale, une seule fois (pas de rebond infini) ;
    - **eau / lave** : `hazard`, traité comme une pénalité ;
-   - **fairway** (`slow: 2.5`) : à l'**atterrissage** seulement — le tick où la
+   - **herbe** (rough comme fairway tondu, `slow: 2.5`) : à l'**atterrissage**
+     seulement — le tick où la
      balle touche le sol après un vol (`session.airborne` retombe à faux) — la
      vitesse horizontale est divisée par 2.5. Pendant un roulé, rien : sinon la
      balle s'arrêterait net, ce qui n'est pas la même règle ;
@@ -214,7 +215,7 @@ src/game/wind.js         vent du monde : horloge, panneau de droite, particules
 src/game/generator.js    pose la zone par paquets (sol, sable, eau), vérifie, téléporte
 src/game/paint.js        tabliers et marques : échange la surface, jamais le relief
 src/game/marks.js        les opérations d'un trou (tablier, route, green, bunkers, marques)
-src/game/forest.js       les arbres du fairway, plantés une fois l'herbe posée
+src/game/forest.js       les arbres du rough, plantés une fois l'herbe posée
 src/game/zones.js        ce qui existe déjà dans ce monde (sol par emplacement, tabliers)
 src/game/rebuild.js      refaire une map absente du monde, depuis son seed
 src/game/chunks.js       chargement des chunks : demander, vérifier, attendre
@@ -312,7 +313,7 @@ fin       seulement là on téléporte
 Le contrôle lit `cellAt(plan, x, z)` et attend **le bloc de la case** — de
 l'herbe, ou le sable du lit d'un lac — plus l'eau au-dessus quand la case est
 noyée ; un chunk non chargé est demandé (`loader.ensure`) et la colonne
-repassera. `repairColumn` repose la matière de la case, pas « du fairway » :
+repassera. `repairColumn` repose la matière de la case, pas « du rough » :
 c'est ce qui permet à un lac de survivre à une réparation.
 `GEN.budget.verifyPerTick` (1 500) règle le nombre de colonnes relues par tick.
 Le joueur ne reçoit une ligne, `Zone ready · <nom> · mark the tee, then the
@@ -330,7 +331,7 @@ Chaque marque relance un **rafraîchissement** (`forest.refresh`), en trois
 phases sur la même liste d'arbres :
 
 ```
-clear    un arbre debout dont le tronc n'est plus sur du fairway (le joueur a
+clear    un arbre debout dont le tronc n'est plus sur du rough (le joueur a
          peint dessus) est débité bloc par bloc — on relit avant d'écrire, donc
          seuls les blocs de SON essence partent, et l'herbe ne craint rien
 leaves   les arbres prévus qui manquent poussent, houppier d'abord
@@ -344,18 +345,20 @@ arbres de la nouvelle herbe et replace ceux qui manquent.
 
 L'état de chaque zone (`zones`, une liste de drapeaux « debout ») est gardé en
 mémoire : une nouvelle marque ne traite **que le changement** — quelques arbres,
-jamais les 37 000 blocs de la forêt. Deux marques coup sur coup : la seconde
+jamais les quelques milliers de blocs des bosquets. Deux marques coup sur coup : la seconde
 attend son tour (`pending`), et le `clear` de la dernière couvre de toute façon
 tout ce qui a été peint.
 
-`treesInPlan(plan)` place un arbre par case d'une grille de `GEN.trees.spacing`
-(5) blocs, **décalé dans sa case** par le hash du seed (sinon on verrait un
-damier), avec `chance` (0,9) de chance qu'il pousse. C'est ce décalage qui fait
-la densité : les houppiers de 5 × 5 se touchent et se recouvrent. `clearing`
-(4) garde un rond vide au centre, là où le joueur arrive.
+`treesInPlan(plan)` sème **des bosquets, pas une forêt** : une grille de
+`GEN.trees.groveGap` (50) blocs, une case sur vingt vide (`groveChance`, 0.95),
+et dans chaque case retenue un centre tiré par le hash du seed puis
+`groveCount` (4 à 5) arbres dans un disque de `groveRadius` (6) blocs, à
+`minGap` (3) blocs les uns des autres. Résultat mesuré : ~4 arbres par
+50 × 50 blocs, soit une centaine sur un terrain de 256 × 256. `clearing` (4)
+garde un rond vide au centre, là où le joueur arrive.
 
-La forme est fixe (`treeRects`), trois essences tirées par le seed (Maple, Pine,
-Cedar / Log + Leaves) :
+La forme est fixe (`treeRects`), **une seule essence** (`GEN.trees.species` :
+Maple / Log + Leaves) :
 
 ```
 tronc            1 → 3 blocs au-dessus du sol
@@ -367,13 +370,13 @@ sommet           la croix  010
 ```
 
 Deux passes à la plantation : **toutes les feuilles d'abord, tous les troncs
-ensuite**. Dans une forêt serrée, un tronc planté en même temps que sa couronne
+ensuite**. Dans un bosquet serré, un tronc planté en même temps que sa couronne
 finirait sous celle du voisin. Le générateur demande les **quatre coins** du
 houppier (`loader.ensure`) avant d'écrire : 5 blocs de large, ça chevauche deux
 chunks en X comme en Z, et une écriture dans un chunk non chargé serait perdue
 sans erreur. `GEN.budget.treesPerTick` (40) règle la cadence — une zone de 128
-en compte ~590, celle de 256 plus de 2 000 (aucun ne pousse dans l'eau ni sur
-une plage : `cellAt`), pour quelques secondes de pose.
+en compte une trentaine, celle de 256 une centaine (aucun ne pousse dans l'eau
+ni sur une plage : `cellAt`), donc une ou deux passes suffisent.
 
 Même seed, même forêt. Rien n'est annoncé au joueur — les arbres sont du décor
 et la ligne du Shop est courte ; `api.log` garde la trace de chaque passe
@@ -483,7 +486,7 @@ pousse (`GROWTH` : végétation, troncs, feuilles) — on peint la terre, jamais
 haut d'un arbre, même si la forêt est déjà là quand on re-marque un trou.
 
 Le dernier bloc d'une marque peut porter un `then` : c'est le signal que
-l'herbe est posée, et c'est ainsi que la forêt du fairway démarre
+l'herbe est posée, et c'est ainsi que la forêt du rough démarre
 (`actions.markHole` → `forest.plant`).
 
 ```
@@ -577,7 +580,7 @@ d'un seed.
 
 ```
 1. effacer    les colonnes de l'ancien chemin (recalculées avec l'ancien mode)
-              redeviennent GEN.blocks.fairway ;
+              redeviennent GEN.blocks.rough ;
 2. repousser  une opération `plants` remet la végétation au-dessus de ces
               colonnes — sinon l'ancien tracé resterait une bande pelée ;
 3. redessiner marks.holeOperations(seed, tee, hole, mode) pour CHAQUE trou :
@@ -843,15 +846,16 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   départ et arrivée exacts, deux seeds deux tracés, et `routeCells` ne laisse
   aucun trou), même seed = même endroit (`spotForSeed`), `planForSeed` stable,
   `seedFromText` (« 42 » = 42, « golf » = toujours le même nombre), `mixSeeds`
-  sensible à chaque argument, la forêt (grille décalée, trois essences, tronc de
-  1 à 3, rond d'arrivée dégagé, même seed = même forêt) et la forme d'un
+  sensible à chaque argument, les bosquets (quatre ou cinq arbres serrés par
+  50 × 50, une seule essence, tronc de 1 à 3, rond d'arrivée dégagé, même seed
+  = même forêt) et la forme d'un
   arbre (tronc, 5×2×5, 3×1×3, croix du sommet, les deux passes feuilles/tronc),
   et **aucun `Math.random`** dans les quatre fichiers de génération (test sur
   les sources). Et l'emplacement d'une map qui arrive (`spotForMap`) : même map
   + même liste de zones prises → même point, deux maps du même seed ne se
   superposent pas, et chacune se pose au large des précédentes (`spotTooClose`).
 - `tests/swing.test.js`, `terrain.test.js` (10 cas), `round.test.js`,
-  `scheduler.test.js` : logique pure, sans `api` — dont le fairway qui divise la
+  `scheduler.test.js` : logique pure, sans `api` — dont l'herbe qui divise la
   vitesse par 2.5 à l'atterrissage et pas pendant un roulé, et
   `parsFromStrokes`, le
   par d'une map tiré de sa manche de validation (total joué − 1, réparti au
@@ -928,7 +932,7 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   courbe, S et tourbillon en sortent, « large » est bien plus large), le mode
   **choisi avant de construire** (retenu sans rien redessiner, et c'est lui qui
   trace le premier trou), l'application d'un mode
-  qui **efface** l'ancien chemin (ses colonnes redeviennent du fairway avec
+  qui **efface** l'ancien chemin (ses colonnes redeviennent du rough avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
 - `tests/world.test.js` (24 cas) : charge **le bundle généré** dans un contexte
@@ -946,17 +950,17 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   pendant une partie (retirés au `/gr stop`), que le vent
   ne pousse qu'en l'air, qu'il s'affiche dans le panneau de droite sans une
   ligne de chat, et que ses particules sont blanches, qu'une zone
-  procédurale est posée loin (fairway et végétation seulement, sans trou), que
+  procédurale est posée loin (rough et végétation seulement, sans trou), que
   `Mark the tee` / `Mark the hole` posent le `Block of Gold`, le `Finish Block`,
   l'anneau d'herbe et le green sans déplacer le relief, puis que le trou ajouté
-  devient jouable, qu'une balle qui atterrit sur le fairway **garde 40 % de sa
+  devient jouable, qu'une balle qui atterrit sur l'herbe **garde 40 % de sa
   vitesse** et qu'une balle arrêtée dans un arbre **retombe sur le sol**, que
   rien ne pousse tout seul (tous les mobs sont refusés sauf
   la balle, un `NPC`), que **publier une map la fait jouer** (manche de
   validation : son par devient le total joué − 1), et qu'aucune erreur interne
   n'est journalisée. C'est le test qui
   attrape les erreurs d'API.
-- `tests/gen.test.js` : le plan procédural (même seed → même zone, fairway
+- `tests/gen.test.js` : le plan procédural (même seed → même zone, du rough
   partout avec sa végétation, relief dans les bornes et sans falaise —
   ≤ 1 bloc entre deux colonnes voisines —, rectangles qui couvrent chaque ligne
   avec l'épaisseur, flux complet, disques organiques dans leurs bornes) et le

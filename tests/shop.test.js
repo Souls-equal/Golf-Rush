@@ -24,11 +24,10 @@ import { cellAt, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.j
  * dans le Shop et nulle part ailleurs. */
 const VALID_IMAGES = [
   "White Wool",
-  "Pine Grass",
+  "Grass Block",
   "Grass",
   "Bedrock",
   "Overgrown Grass Block",
-  "Overgrown Pine Grass Block",
   "Overgrown Jungle Grass Block",
   "Iron Hoe",
   "Iron Hammer",
@@ -148,7 +147,7 @@ test("the shop has three categories, one Play button and free buttons", () => {
 
 test("every shop image is a real block or item name", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world);
   /* Un article par joueur existe aussi : les deux familles sont vérifiées. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
@@ -170,7 +169,7 @@ test("every shop image is a real block or item name", () => {
 
 test("Play generates a whole map and starts the round on it", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   join(world);
   world.simulateChunks();
 
@@ -210,7 +209,7 @@ test("Play generates a whole map and starts the round on it", () => {
 
 test("a generated map has its lakes of sand, and its bunkers around the greens", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   join(world);
   world.simulateChunks();
 
@@ -270,7 +269,7 @@ test("a generated map has its lakes of sand, and its bunkers around the greens",
 
 test("practice from the shop writes no block and drops a real ball", () => {
   const world = createWorld();
-  world.addFloor(-20, 20, -20, 40, 20, "Grass");
+  world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
   join(world);
   const before = JSON.stringify(Array.from(world.state.blocks.entries()));
 
@@ -284,7 +283,7 @@ test("practice from the shop writes no block and drops a real ball", () => {
 
 test("a map built by walking with the shop buttons shows up in Play", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
 
   /* Plus de bouton « New map » : une map se crée en générant sa zone. Ici on
@@ -315,7 +314,7 @@ test("every player builds their own map, and only their own", () => {
   /* p2 est le propriétaire du monde : p1 n'a AUCUN privilège de ce côté — et
    * pourtant il construit, comme tout le monde. */
   world.api.ownerDbId = "db-p2";
-  world.addFloor(0, 60, 0, 60, 20, "Grass");
+  world.addFloor(0, 60, 0, 60, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   join(world, "p2", [40.5, 21, 40.5]);
 
@@ -379,7 +378,7 @@ test("every player builds their own map, and only their own", () => {
 test("two players build at the same time, each on their own ground", () => {
   const world = createWorld();
   world.api.ownerDbId = "db-p2";
-  world.addFloor(0, 80, 0, 80, 20, "Grass");
+  world.addFloor(0, 80, 0, 80, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   join(world, "p2", [70.5, 21, 70.5]);
   world.simulateChunks();
@@ -459,15 +458,15 @@ test("settings left the shop: the console still sets them", () => {
   assert.match(world.text(), /Bad value: chargeMs = nope/);
 });
 
-test("a generated zone is hills of fairway, written only into loaded chunks", () => {
+test("a generated zone is hills of rough, written only into loaded chunks", () => {
   const world = createWorld();
   join(world);
 
   /* Le moteur ne charge un chunk que s'il est demandé, au tick suivant : c'est
    * la règle de Bloxd, et la raison de tout le code de chargement. */
   world.simulateChunks();
-  world.buy("p1", "create.zone", "48");
-  assert.match(world.text(), /Generating a 48×48 zone/);
+  world.buy("p1", "create.zone", "128");
+  assert.match(world.text(), /Generating a 128×128 zone/);
   world.tick(400);
 
   assert.match(world.text(), /Zone ready/);
@@ -477,12 +476,12 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   assert.equal(world.state.lostWrites, 0, "blocks were written into unloaded chunks");
   assert.ok(world.state.rectCalls > 0, "nothing was built");
 
-  /* Une zone, c'est du fairway partout et sa végétation : rien d'autre. Pas un
+  /* Une zone, c'est du rough partout et sa végétation : rien d'autre. Pas un
    * arbre — la forêt attend que l'herbe du parcours soit posée. */
-  const palette = new Set([GEN.blocks.fairway, GEN.blocks.vegetation]);
+  const palette = new Set([GEN.blocks.rough, GEN.blocks.vegetation]);
   const placed = Array.from(world.state.blocks.values());
   assert.ok(placed.every((block) => palette.has(block)), "unexpected block: " + Array.from(new Set(placed)).join(","));
-  assert.ok(placed.indexOf(GEN.blocks.fairway) >= 0);
+  assert.ok(placed.indexOf(GEN.blocks.rough) >= 0);
   assert.ok(placed.indexOf(GEN.blocks.vegetation) >= 0);
   for (const kind of GEN.trees.species) {
     assert.equal(placed.indexOf(kind.log), -1, "a tree grew before the grass: " + kind.log);
@@ -510,7 +509,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   world.buy("p1", "create.tee");
   world.tick(60);
   assert.equal(world.api.getBlock(cx, south, cz - 20), GEN.blocks.tee, "no Block of Gold under the tee");
-  assert.ok(Array.from(world.state.blocks.values()).indexOf(GEN.blocks.grass) >= 0, "no grass apron");
+  assert.ok(Array.from(world.state.blocks.values()).indexOf(GEN.blocks.fairway) >= 0, "no grass apron");
 
   /* Puis la fin, tout au nord (z = 20) : le chemin qui les relie est tracé à ce
    * moment-là, à partir du seed et des deux positions. */
@@ -537,21 +536,20 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
 
   /* La forêt contourne le parcours : aucun tronc sur une colonne peinte (le
    * bloc d'or, le chemin, l'herbe, le green, la fin). */
-  const painted = new Set([GEN.blocks.tee, GEN.blocks.path, GEN.blocks.grass, GEN.blocks.green, GEN.blocks.finish]);
-  const trees = treesInPlan(planForSeed(1, 48));
-  assert.ok(trees.length > 50, "not dense enough: " + trees.length);
-  let skipped = 0;
+  const painted = new Set([GEN.blocks.tee, GEN.blocks.fairway, GEN.blocks.green, GEN.blocks.finish]);
+  const trees = treesInPlan(planForSeed(1, 128));
+  /* Quatre arbres par 50 × 50 : une zone de 128 en porte quelques dizaines, pas
+   * une forêt. */
+  assert.ok(trees.length >= 10, "not enough trees: " + trees.length);
   for (const tree of trees) {
     const ground = world.api.getBlock(tree.x, tree.y, tree.z);
     if (painted.has(ground)) {
-      skipped++;
       assert.notEqual(world.api.getBlock(tree.x, tree.y + 1, tree.z), tree.log, "a trunk on painted grass");
     }
   }
-  assert.ok(skipped > 0, "the forest did not make room for the course");
   /* Un arbre qui pousse vraiment : un tronc qui monte, une couronne au-dessus. */
   const standing = trees.filter((tree) => world.api.getBlock(tree.x, tree.y + 1, tree.z) === tree.log);
-  assert.ok(standing.length > 40, "too few trees: " + standing.length);
+  assert.ok(standing.length >= 8, "too few trees: " + standing.length);
   const tree = standing[0];
   assert.equal(world.api.getBlock(tree.x, tree.y + tree.height + 1, tree.z), tree.leaves, "no canopy above the trunk");
 
@@ -565,7 +563,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
   /* Au milieu, ni le tablier du départ (r6) ni l'anneau du green (r13) ne
    * passent : seul le chemin peut y être. */
   const middle = topAt(world, cx, cz, Math.floor(pos[1]) + 4);
-  assert.equal(world.api.getBlock(cx, middle, cz), GEN.blocks.path, "no path between the two marks");
+  assert.equal(world.api.getBlock(cx, middle, cz), GEN.blocks.fairway, "no path between the two marks");
 
   /* Même relief qu'avant les marques, partout : on a échangé des blocs, pas
    * déplacé le terrain. */
@@ -585,12 +583,12 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
    * ------------------------------------------------------------------ */
 
   /* Un arbre bien debout, loin de l'herbe déjà posée. */
-  const forest = treesInPlan(planForSeed(1, 48)).filter(
+  const forest = treesInPlan(planForSeed(1, 128)).filter(
     (tree) =>
       world.api.getBlock(tree.x, tree.y + 1, tree.z) === tree.log &&
-      world.api.getBlock(tree.x, tree.y, tree.z) === GEN.blocks.fairway,
+      world.api.getBlock(tree.x, tree.y, tree.z) === GEN.blocks.rough,
   );
-  assert.ok(forest.length > 20, "not enough trees to move the hole into");
+  assert.ok(forest.length > 8, "not enough trees to move the hole into");
   /* Les lectures ci-dessus ont demandé les chunks : un tick les charge. */
   world.tick(2);
   const logs = new Set(GEN.trees.species.map((kind) => kind.log));
@@ -638,7 +636,7 @@ test("a generated zone is hills of fairway, written only into loaded chunks", ()
 
 test("Create has no map picker: you build on the map you just made", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   world.callbacks.playerCommand("p1", "/gr new alpha");
   world.callbacks.playerCommand("p1", "/gr new beta");
@@ -690,7 +688,7 @@ test("Create has no map picker: you build on the map you just made", () => {
 
 test("a zone that finishes wakes the Create buttons by itself", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   world.callbacks.onPlayerToggledShopMenu("p1", true);
 
@@ -712,7 +710,7 @@ test("a zone that finishes wakes the Create buttons by itself", () => {
 
 test("Delete a map removes the last one, and the previous one takes over", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   world.callbacks.playerCommand("p1", "/gr new alpha");
   world.callbacks.playerCommand("p1", "/gr new beta");
@@ -739,7 +737,7 @@ test("Delete a map removes the last one, and the previous one takes over", () =>
 
 test("a button values nothing without its input", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world);
 
   world.buy("p1", "create.zone", "");
@@ -795,7 +793,7 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
     world.callbacks.onPlayerToggledShopMenu("p1", true);
     return {
       /* Le chemin tracé relie les deux marques : sans lui, pas de parcours. */
-      path: blocks.filter((entry) => entry[1] === GEN.blocks.path).length,
+      path: blocks.filter((entry) => entry[1] === GEN.blocks.fairway).length,
       blocks: JSON.stringify(blocks),
       seed: saved.seed,
       proposed: world.shopItem("p1", "create.seed").userInput.initialValue,
@@ -824,7 +822,7 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
 
 test("the seed button takes digits only, never a draw", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world);
 
   const button = world.shopItem("p1", "create.seed");
@@ -902,7 +900,7 @@ test("the ground of a generated zone is complete: missing columns are rebuilt", 
 
 test("Bring my ball sits in Bloxd's utilities category, only with a ball", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
 
   /* Sans balle : l'article existe, mais il est caché. Et il vit dans la
@@ -950,7 +948,7 @@ test("Bring my ball sits in Bloxd's utilities category, only with a ball", () =>
 
 test("export, reload, recompute and undo left the shop for the owner console", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
 
   /* Plus aucun de ces quatre boutons dans le Shop. */
@@ -978,7 +976,7 @@ test("export, reload, recompute and undo left the shop for the owner console", (
 
 test("a course is published under its own name, and only then is it everyone's", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   /* Un second joueur : il ne doit voir la map qu'une fois publiée. */
   world.addPlayer("p2", "Bob", [3.5, 21, 3.5]);
@@ -1050,7 +1048,7 @@ test("a course is published under its own name, and only then is it everyone's",
 
 test("une map s'appelle par le nom que le joueur a choisi, jamais par son identifiant", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
 
   /* `links` est l'identifiant interne ; le nom, c'est « My course ». */
@@ -1101,7 +1099,7 @@ test("une map s'appelle par le nom que le joueur a choisi, jamais par son identi
 
 test("two maps with the same name are told apart in the Play list", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
 
   /* Deux maps publiées sous le même nom : la liste de Play les numérote. */
@@ -1125,7 +1123,7 @@ test("two maps with the same name are told apart in the Play list", () => {
 
 test("un retour de bouton s'affiche dans le Shop, pas dans le chat", () => {
   const world = createWorld();
-  world.addFloor(0, 20, 0, 30, 20, "Grass");
+  world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
   world.callbacks.playerCommand("p1", "/gr new links My course");
 

@@ -18,7 +18,7 @@
  *
  * Une zone n'a NI départ NI trou NI arbre au moment où elle sort de terre :
  * c'est une map nue de collines, et c'est le joueur qui décide où elle commence
- * et où elle finit. La forêt du fairway se plante après, quand son herbe est
+ * et où elle finit. La forêt du rough se plante après, quand son herbe est
  * posée (`src/game/forest.js`).
  *
  * Une seule génération à la fois : deux `setBlockRect` concurrents sur la même
@@ -152,7 +152,7 @@ const NEIGHBOURS = [
 const MAX_VERIFY_WAITS = 4000;
 
 /**
- * Repose une colonne si elle est vide : le sol (`thick` couches de fairway)
+ * Repose une colonne si elle est vide : le sol (`thick` couches de rough)
  * et sa végétation. Renvoie le nombre de blocs écrits (0 si la colonne était
  * déjà bonne, ou si son chunk n'est pas encore chargé).
  */
@@ -160,7 +160,7 @@ function repairColumn(current, x, z) {
   const plan = current.plan;
   /* La case dit TOUT : la hauteur du sol, sa matière (de l'herbe, ou le sable
    * d'un lit de lac) et le niveau de l'eau. Une colonne n'est pas réparée
-   * « en fairway » : elle est réparée dans ce qu'elle doit être. */
+   * « en rough » : elle est réparée dans ce qu'elle doit être. */
   const cell = cellAt(plan, x, z);
   const y = cell.y;
   if (!current.loader.ensure(x, y, z)) return 0;

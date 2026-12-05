@@ -49,7 +49,7 @@ chaque case est un **bouton** (aucun prix, rien n'est débité) :
 | **Create** · « You can build your own courses here. » | **Map seed** (le numéro de la map, chiffres seulement, puis `Set`) → **Generate a zone** (taille au choix, puis `Generate` : on est téléporté dans sa zone) → **Mark the tee** (`Block of Gold` + tablier) → **Mark the hole** (`Finish Block` + anneau + green + chemin : les **deux marques posent le trou**) → **Path mode** (une liste de treize formes × largeurs, puis `Apply` : à choisir **avant** de marquer, sinon il refait le parcours des trous déjà posés) → **Publish the map** (le nom de la course se tape, puis `Publish` : elle entre dans Play ; rappuyé, il devient **Rename the map**) · puis **Delete a map** (efface la dernière : celle qu'on vient de faire) |
 
 Les images des articles sont **uniquement des blocs et des items de Bloxd**
-(`White Wool` pour la balle, `Pine Grass` pour le terrain, `Homing Beacon` pour
+(`White Wool` pour la balle, `Grass Block` pour le terrain, `Homing Beacon` pour
 jouer, `Compass` pour choisir, `Book` pour publier, `Iron Hoe`/`Iron Hammer` pour
 les clubs, `Wrench` pour retirer, `Bedrock` pour supprimer, `Block of Gold` et
 `Finish Block` pour les marques, `Stick` pour le seed). Une seule famille
@@ -282,13 +282,16 @@ Un clic sur **Play**, et il n'y a rien à construire, rien à exporter :
    `Hole 1/3 · par 5 · 133 blocks · Generated map`.
 
 Le **par** vient de la longueur de la route (`parForLength`), pas de la ligne
-droite. La forêt évite l'eau et les plages.
+droite. Le rough est de l'herbe normale (`Grass Block`) avec ses touffes
+(`Grass`) ; le fairway est la même herbe, tondue ; le green est de l'herbe de
+jungle. Les bosquets de maple évitent l'eau et les plages.
 
 ![Une map générée, vue de dessus](docs/generated-map-preview.png)
 
-*Le seed 2, vu du ciel : trois trous, leurs routes, leurs greens, les bunkers de
-sable, un lac et sa plage. Image rendue depuis `src/core/gen.js` — elle n'est pas
-peinte à la main, comme le terrain.*
+*Le seed 2, vu du ciel : trois trous, leurs routes tondues, leurs greens, les
+bunkers de sable, un lac et sa plage, et les bosquets de maple dans le rough.
+Image rendue depuis `src/core/gen.js` — elle n'est pas peinte à la main, comme le
+terrain.*
 
 Un joueur n'a qu'**une map générée à la fois** : un nouveau clic retire la
 précédente (ses blocs restent dans un coin perdu du monde) et en taille une
@@ -328,7 +331,7 @@ sort avec `/gr dump`, donc une zone se rejoue à l'identique à partir de
 `src/game/generator.js`, `src/game/paint.js` ni `src/game/actions.js` — un test
 le vérifie (`tests/gen.test.js`).
 
-**Au départ, une zone n'est rien d'autre que des collines de fairway** :
+**Au départ, une zone n'est rien d'autre que des collines de rough** :
 
 - **Des collines** : `GEN.hills.waves` collines en travers de la zone, 0 →
   `GEN.hills.amplitude` blocs. L'amplitude suit la taille du terrain
@@ -343,14 +346,15 @@ le vérifie (`tests/gen.test.js`).
   dernière couche). Une plage de deux blocs fait le tour du lac : une marche
   d'un bloc au bord, jamais une falaise. Pas de lac dans une zone de test
   (48/64/96) ni sur le point d'arrivée du joueur.
-- **Du fairway partout** : `Overgrown Pine Grass Block`, avec sa végétation
-  (`Pine Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni rough,
-  ni couloir, ni green : la forme du parcours vient après.
-- **Le fairway freine à l'atterrissage** : la balle qui touche le fairway (ou le
-  chemin tondu) **perd sa puissance divisée par 2.5** — elle garde 40 % de sa
-  vitesse horizontale, une fois, au contact. Elle ne dévale donc plus les
-  collines pendant trente blocs ; une balle qui *roule* ensuite n'est plus
-  freinée. Le green et le gazon simple ne changent rien.
+- **Du rough partout** : de l'herbe normale (`Grass Block`), avec sa
+  végétation (`Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni
+  couloir, ni green : la forme du parcours vient après, et le fairway est la
+  même herbe **tondue** — donc sans les touffes.
+- **Le rough et le fairway freinent à l'atterrissage** : la balle qui touche
+  l'herbe **perd sa puissance divisée par 2.5** — elle garde 40 % de sa vitesse
+  horizontale, une fois, au contact. Elle ne dévale donc plus les collines
+  pendant trente blocs ; une balle qui *roule* ensuite n'est plus freinée. Le
+  green et le sable ne changent rien à ça.
 - **Construction par petits paquets** : les blocs sont posés par `setBlockRect`,
   1 500 blocs par tick au maximum (`GEN.budget`) — le serveur ne fige pas. Une
   zone de 256 × 256 fait ~200 000 blocs : une dizaine de secondes.
@@ -403,24 +407,27 @@ trou.
 jamais laisser un tronc dans un green : déplace un départ ou un trou, et la
 forêt se réorganise autour.
 
-Un arbre par case d'une grille de `GEN.trees.spacing` (5) blocs, **décalé dans
-sa case** par le seed (sinon on verrait un damier), avec 90 % de chance de
-pousser (`GEN.trees.chance`) : c'est ce décalage qui fait que les houppiers se
-touchent et se recouvrent.
+**Très peu d'arbres, et par bosquets** : un vrai parcours de golf n'est pas
+une forêt. Une grille de `GEN.trees.groveGap` (50) blocs ; une case sur vingt
+reste vide (`GEN.trees.groveChance`, 0.95) ; dans chaque case retenue, un centre
+tiré par le seed et **quatre ou cinq arbres serrés** dans un disque de
+`GEN.trees.groveRadius` (6) blocs, à `GEN.trees.minGap` (3) blocs les uns des
+autres. Un terrain de 256 × 256 en porte une centaine — soit **~4 arbres par
+50 × 50 blocs** — là où une grille serrée en poserait deux mille.
 
 ```
-tronc        1 → 3 blocs au-dessus du sol          Maple Log / Pine Log / Cedar Log
-houppier     5 × 5 sur DEUX couches, centré         Maple Leaves / Pine Leaves /
-             3 × 3 sur une couche                    Cedar Leaves
+tronc        1 → 3 blocs au-dessus du sol          Maple Log
+houppier     5 × 5 sur DEUX couches, centré         Maple Leaves
+             3 × 3 sur une couche
 sommet       la croix   010
                         111
                         010
 ```
 
-Trois essences, tirées par le seed ; une hauteur de tronc et une essence par
-arbre. Comme tout le reste, c'est **déterministe** : le même seed replante
-exactement la même forêt. `GEN.trees.clearing` (4) garde un rond vide au milieu
-de la zone, là où tu arrives.
+**Une seule essence : le maple.** Comme tout le reste, c'est
+**déterministe** : le même seed replante exactement le même bosquet au même
+endroit. `GEN.trees.clearing` (4) garde un rond vide au milieu de la zone, là où
+tu arrives.
 
 Trois détails qui comptent :
 
@@ -494,7 +501,8 @@ est retirée des cases du chemin (le tablier d'herbe autour, lui, peut être
 recouvert : c'est de l'herbe sur de l'herbe).
 
 Tout est réglable dans `GEN.pads` (rayons, `wobble`, `pathHalfWidth`) et
-`GEN.blocks` (`fairway`, `grass`, `green`, `path`, `tee`, `finish`).
+`GEN.blocks` (`rough`, `vegetation`, `fairway`, `green`, `sand`, `water`, `tee`,
+`finish`).
 
 Bouton ouvert à **tous les joueurs** (il écrit des milliers de blocs), une seule
 génération à la fois : le second joueur est prévenu que la première n'est pas
@@ -564,7 +572,7 @@ Soit `Narrow Line`, `Normal Line`, `Large Line`, `Normal/Large Curve`,
 `Normal/Large Whirl`.
 
 Appliquer un mode **efface l'ancien tracé** avant de dessiner le nouveau : les
-colonnes de l'ancien chemin redeviennent du fairway, l'herbe repousse dessus,
+colonnes de l'ancien chemin redeviennent du rough, l'herbe repousse dessus,
 puis le nouveau tracé part du départ, passe par les mêmes tabliers, le même
 anneau et le même green. Rien ne se superpose, et les arbres suivent (ceux du
 nouveau chemin s'en vont, ceux de l'ancien reviennent). Une zone neuve part en

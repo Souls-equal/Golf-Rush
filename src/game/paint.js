@@ -14,7 +14,7 @@
  *
  * Une opération `plants` fait le contraire d'une peinture de surface : elle
  * remet la végétation AU-DESSUS du sol. C'est ce qu'il faut pour effacer un
- * ancien parcours — la colonne redevient du fairway, puis l'herbe repousse
+ * ancien parcours — la colonne redevient du rough, puis l'herbe repousse
  * dessus.
  *
  * Comme pour la génération, tout est découpé en paquets : `paintPerTick`
@@ -29,13 +29,13 @@ import { text } from "../utils/text.js";
 import * as chunks from "./chunks.js";
 import * as hud from "./hud.js";
 
-/* La végétation du fairway n'est pas du terrain : elle est retirée au-dessus
+/* La végétation du rough n'est pas du terrain : elle est retirée au-dessus
  * d'une marque, sinon le bloc d'or ou le trou serait enterré. */
 const PLANTS = [GEN.blocks.vegetation];
 
 /* Tout ce qui pousse au-dessus du sol — végétation, troncs, feuilles — est
  * ignoré quand on cherche la surface : une colonne se peint sur la TERRE,
- * jamais sur le haut d'un arbre (la forêt du fairway arrive après les marques,
+ * jamais sur le haut d'un arbre (la forêt du rough arrive après les marques,
  * mais on peut re-marquer un trou une fois qu'elle a poussé). */
 const GROWTH = PLANTS.slice();
 for (let i = 0; i < GEN.trees.species.length; i++) {

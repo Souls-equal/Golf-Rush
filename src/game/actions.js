@@ -627,7 +627,7 @@ export function markHole(playerId) {
     {
       playerId,
       label: "Finish",
-      /* L'herbe est posée : c'est SEULEMENT maintenant que la forêt du fairway
+      /* L'herbe est posée : c'est SEULEMENT maintenant que la forêt du rough
        * pousse, et elle contourne tout ce que le joueur vient de peindre
        * (tablier, chemin, anneau, green). Voir `src/game/forest.js`. */
       then: function () {

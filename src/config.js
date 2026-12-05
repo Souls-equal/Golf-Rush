@@ -316,12 +316,13 @@ export const DEFAULTS = {
 export const TERRAIN = {
   default: { label: "grass", drag: 1 },
   "Grass": { label: "grass", drag: 1 },
-  "Grass Block": { label: "grass", drag: 1 },
-  /* Le fairway d'une zone procédurale, et la bande tondue qui mène au trou :
-   * la balle y perd sa puissance d'un coup en atterrissant (`slow` divise sa
-   * vitesse horizontale par 2.5, elle garde 40 %). C'est ce qui l'empêche de
-   * dévaler les collines pendant trente blocs. */
-  "Overgrown Pine Grass Block": { label: "fairway", drag: 1, slow: 2.5 },
+  /* Le ROUGH : l'herbe du terrain, celle des zones procédurales. La balle y
+   * perd sa puissance d'un coup en atterrissant (`slow` divise sa vitesse
+   * horizontale par 2.5, elle garde 40 %). C'est ce qui l'empêche de dévaler
+   * les collines pendant trente blocs. */
+  "Grass Block": { label: "rough", drag: 1, slow: 2.5 },
+  /* Le FAIRWAY : la bande tondue, du départ au trou. Même freinage que le
+   * rough — ce qui les distingue est la tonte, pas la physique. */
   "Overgrown Grass Block": { label: "fairway", drag: 1, slow: 2.5 },
   "Dirt": { label: "dirt", drag: 0.995 },
   "Stone": { label: "stone", drag: 0.99 },
@@ -345,16 +346,15 @@ export const TERRAIN = {
  * `Create → Generate a zone` builds a whole golf zone from a seed, far from every
  * hand-built course, so a generated zone can never walk over an existing one.
  *
- * The zone is an island in the sky: a thick plate of ground, a fairway strip
- * winding from the tee to the green, a green of organic shape around the hole,
- * and rough ground everywhere else. It is built with `setBlockRect` a few
- * hundred blocks per tick, so the server never freezes for a 128×128 area.
+ * The zone is an island in the sky: a thick plate of rough ground, a mown
+ * fairway strip winding from the tee to the green, a green of organic shape
+ * around the hole, a few groves of maple trees, and lakes.
  *
- * Palette asked for by the course owner:
- *   fairway    ground of the fairway
- *   vegetation one block above the fairway (plants standing on the grass)
- *   green      ground around the hole
- *   rough      everything else
+ * Palette, dans les mots du terrain de golf :
+ *   rough      l'herbe du terrain (toute la zone), `Grass Block`
+ *   vegetation la touffe qui pousse sur le rough, `Grass`
+ *   fairway    la bande tondue, `Overgrown Grass Block`
+ *   green      le sol autour du trou, `Overgrown Jungle Grass Block`
  */
 export const GEN = {
   /* Random location, far from the hand-built course: X/Z anywhere in
@@ -376,15 +376,17 @@ export const GEN = {
   spotGap: 32,
 
   blocks: {
-    /* A zone is fairway, and only fairway: that is the whole ground. */
-    fairway: "Overgrown Pine Grass Block",
-    vegetation: "Pine Grass",
-    /* The plain grass of this world: the apron around the tee, the ring
-     * around the green, and the path that links them. */
-    grass: "Overgrown Grass Block",
-    /* The band the player walks along from the tee to the green. Same grass by
-     * default: the tee, the path and the green ring read as one ribbon. */
-    path: "Overgrown Grass Block",
+    /* Le ROUGH : l'herbe du terrain, celle qui couvre toute la zone. Une zone
+     * n'est que du rough — c'est le parcours, une fois marqué, qui y taille un
+     * fairway. */
+    rough: "Grass Block",
+    /* La végétation du rough : une touffe d'herbe sur les cases +1. C'est elle
+     * qui distingue le rough du fairway, tondu et donc nu. */
+    vegetation: "Grass",
+    /* Le FAIRWAY : la bande tondue du départ au green — le tablier du départ,
+     * le chemin qui les relie, l'anneau du green. Même herbe que le rough, sans
+     * les touffes. */
+    fairway: "Overgrown Grass Block",
     green: "Overgrown Jungle Grass Block",
     /* Le sable : le lit des lacs (sur toute la colonne immergée) et les
      * bunkers autour des greens. « Sand » est déjà un bunker pour la physique
@@ -480,25 +482,28 @@ export const GEN = {
     wobble: 0.3,
   },
 
-  /* Les arbres du fairway. Une grille de `spacing` blocs, un candidat par
-   * case, décalé au hasard dans la case : c'est ce qui donne une forêt serrée
-   * sans damier visible. `chance` laisse des trouées ; `clearing` garde un
-   * rond vide au centre, là où le joueur arrive.
+  /* Les arbres du rough : **très peu, et par bosquets**. Un parcours de golf
+   * réel n'est pas une forêt : environ quatre arbres par 50 × 50 blocs.
+   *
+   * Une grille de `groveGap` blocs ; une case sur cinq reste vide
+   * (`groveChance`). Dans chaque case retenue, un centre tiré au sort et
+   * `groveCount` arbres semés dans un disque de `groveRadius`, à `minGap` blocs
+   * les uns des autres : c'est ce qui fait un bosquet, pas un alignement.
+   * `clearing` garde un rond vide au centre, là où le joueur arrive.
    *
    * La forme est fixe (voir `core/gen.js`) : un tronc de `minTrunk` à
    * `maxTrunk` blocs, deux couches de feuilles de 5×5, une de 3×3, puis une
-   * croix de 5 blocs au sommet. Trois essences, tirées par le seed. */
+   * croix de 5 blocs au sommet. Une seule essence : le maple. */
   trees: {
-    spacing: 5,
-    chance: 0.9,
+    groveGap: 50,
+    groveChance: 0.95,
+    groveCount: [4, 5],
+    groveRadius: 6,
+    minGap: 3,
     minTrunk: 1,
     maxTrunk: 3,
     clearing: 4,
-    species: [
-      { log: "Maple Log", leaves: "Maple Leaves" },
-      { log: "Pine Log", leaves: "Pine Leaves" },
-      { log: "Cedar Log", leaves: "Cedar Leaves" },
-    ],
+    species: [{ log: "Maple Log", leaves: "Maple Leaves" }],
   },
 
   /* Ground layers under the surface (the zone floats, so 2 is enough). */
