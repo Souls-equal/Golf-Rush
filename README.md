@@ -975,6 +975,15 @@ pures de `(x, z)` et du seed. Un monde construit par un joueur qui reste au
 spawn et un monde construit par un joueur qui se balade au loin donnent les
 mêmes blocs, au bloc près — c'est vérifié par un test.
 
+**Un chunk déjà là n'est pas refait.** Une carte bâtie par une version
+précédente — ou par une session précédente — est déjà en place : la
+reconstruire serait 5 000 écritures par chunk pour rien. Avant d'écrire, la
+génération lit **deux colonnes témoins** du chunk (le bloc de surface attendu
+en `[8, 8]` et en `[24, 24]`, entre autres) ; si **les deux** sont déjà ce
+qu'elles doivent être, le chunk est **sauté** entier, sans écrire un bloc. Le
+panneau le dit : `55 were already built · skipped`. Le chunk du spawn fait
+exception — il est toujours refait, c'est là qu'on atterrit.
+
 | Ce qui est chargé | Taille |
 | --- | --- |
 | **Un chunk** | 32 × 32 colonnes, ~5 000 blocs, 4 à 5 ticks |
@@ -1010,6 +1019,7 @@ Ground · chunk 55%            ← la phase, et le chunk en cours
 491 / 1,024 chunks · 49 around you
 1.2k blocks/tick · 24k/s      ← le débit
 Queue 533 · ~2m 10s to fill   ← ce qui reste, et combien de temps
+55 were already built · skipped  ← des chunks d'une version précédente
 Session 24 chunks · 135k blocks
 Memory 24 / 4.1k chunks
 1,000 × 1,000 · 96 courses    ← le monde, et ses parcours
@@ -1020,6 +1030,10 @@ La dernière ligne dit où tu es : `on a green`, `on a fairway`, `forest`,
 `lake`, `snow`… et, si tu n'es sur aucun parcours, la taille du plus proche et
 sa distance. Sur un parcours, c'est **sa** taille qui s'affiche :
 `360, 10, 360 · on a green, 144 wide`.
+
+Le panneau n'utilise que les clés de style que Bloxd accepte (`color`,
+`fontWeight`, `fontSize`, `opacity` — voir `TextStyle` dans sa doc) : le gras
+est un `fontWeight: "bold"`, pas une clé inventée, et un test le vérifie.
 
 La phase est l'une de celles-ci : `Spawn pad` (le plancher d'arrivée),
 `Ground` (les colonnes du chunk), `Trees` (les arbres), `Waiting for a chunk`

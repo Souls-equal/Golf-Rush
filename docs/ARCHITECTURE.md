@@ -1152,6 +1152,22 @@ suivant il est lisible — donc écrivable. C'est la même règle que
 `src/game/chunks.js`, et c'est ce qui permet de bâtir une zone loin de tout
 joueur.
 
+**Un chunk déjà construit ne se refait pas.** Une carte bâtie par une version
+précédente est déjà là, bloc pour bloc ; la reconstruire coûterait 5 000
+écritures par chunk pour rien (et noierait le moteur). Chaque chunk porte donc
+**deux colonnes témoins** (`probesOf` : les offsets `[8, 8]` et `[24, 24]`,
+`y = columnAt(x, z).y`, c'est-à-dire le bloc de surface que la carte doit avoir
+là). Elles sont lues (`api.getBlock`) juste après le chargement du chunk, avant
+la moindre écriture : si **les deux** valent déjà le bloc attendu, le chunk est
+**sauté** entier (`rememberBuilt(key, false)`, compteur `adopted`), sans écrire
+un bloc. Si une seule diffère — un chunk à moitié écrit, une carte d'une autre
+version — le chunk est refait normalement.
+
+Deux témoins, pas un : le plancher du spawn (9 × 9) peut faire croire à un chunk
+voisin qu'il est déjà bâti, et une colonne d'eau ou un arbre changerait la
+première. Et le **chunk du spawn est toujours reconstruit** (`probesOf` rend `[]`)
+— c'est là que le joueur atterrit.
+
 Un chunk que le moteur ne donne pas (il répond « Unloaded » pendant plus de
 `STALL_TICKS` = 20 ticks) **ne bloque pas la carte** : il est mis de côté,
 réessayé deux fois en fin de file (`deferJob`), puis abandonné jusqu'à ce qu'un

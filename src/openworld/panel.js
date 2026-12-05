@@ -43,9 +43,13 @@ const PHASES = {
 /** Les noms de phase connus (pour les tests et les garde-fous). */
 export const PHASE_NAMES = Object.keys(PHASES);
 
-function part(str, colour, size, boldFace) {
+/* Les clés qu'accepte `TextStyle` dans l'API de Bloxd, et elles seules :
+ * `color` / `colour`, `fontWeight`, `fontSize`, `fontStyle`, `opacity` (plus
+ * `clickableUrl` sur le morceau). Un `bold: true` — ce que ce fichier faisait —
+ * n'existe pas : c'est une propriété CSS inventée, que Bloxd refuse. Le gras,
+ * c'est `fontWeight: "bold"`. */
+function part(str, colour, size) {
   const style = { color: colour, fontSize: size };
-  if (boldFace) style.bold = true;
   return { str, style };
 }
 
@@ -111,6 +115,7 @@ export function bar(done, total, cells) {
  *     chunkPercent,                 // avancement du chunk en cours (0 → 100)
  *     perTick, perSecond,           // blocs écrits : ce tick, et par seconde
  *     sessionChunks, sessionBlocks, // depuis le démarrage du monde
+ *     adopted,                      // chunks déjà construits, sautés
  *     queue,                        // chunks encore dans la file
  *     memory, keep,                 // chunks retenus en mémoire / maximum
  *     position,                     // [x, y, z] du joueur
@@ -138,7 +143,9 @@ export function render(state) {
 
   function push(str, colour, size, boldFace) {
     lines.push(str);
-    parts.push(part(str, colour, size, boldFace));
+    const piece = part(str, colour, size);
+    if (boldFace) piece.style.fontWeight = "bold";
+    parts.push(piece);
   }
 
   /* 1. Le titre, et la progression autour du joueur. */
@@ -152,6 +159,9 @@ export function render(state) {
 
   /* 3. La carte, et ce qui est déjà là autour de lui. */
   push(group(done) + " / " + group(wanted) + " chunks · " + compact(s.around || 0) + " around you", C_DIM, DETAIL_SIZE);
+  /* Ce qu'on a trouvé déjà construit : le joueur comprend que la carte
+   * n'a pas 4 minutes de travail devant elle. */
+  if (s.adopted > 0) push(group(s.adopted) + " were already built · skipped", C_DIM, DETAIL_SIZE);
 
   /* 4. Le débit : ce qui laisse croire que le monde avance. */
   push(compact(s.perTick) + " blocks/tick · " + compact(s.perSecond) + "/s", C_DIM, DETAIL_SIZE);
