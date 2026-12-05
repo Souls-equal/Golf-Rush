@@ -164,8 +164,9 @@ onBlockStandStart = (playerId, x, y, z) => {
   try {
     bootstrap();
     if (session.isPlaying(playerId)) return;
-    /* Les brouillons des autres ne se lancent pas en marchant dessus. */
-    const target = store.courseStartingAt(x, y, z, playerId);
+    /* N'importe quelle map qui a un trou se lance en marchant sur son départ :
+     * elle n'a pas de permission à donner (voir `store.canPlay`). */
+    const target = store.courseStartingAt(x, y, z);
     if (!target) return;
     const result = session.start(playerId, target, Date.now());
     if (result.ok) {

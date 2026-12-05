@@ -305,8 +305,9 @@ export function generatedCourse(playerId) {
     owner: owner,
     mode: DEFAULT_PATH_MODE,
     kind: GENERATED_KIND,
-    /* Un brouillon : il se joue, il n'entre pas dans la liste des maps des
-     * autres joueurs. */
+    /* Pas encore nommée : le bouton de Create dira « Name the map ». Elle se
+     * joue déjà, mais elle n'entre pas dans la liste des maps des joueurs — une
+     * map générée se refait à chaque clic, elle n'a rien à y faire. */
     published: false,
   });
   if (!courseRef) {
@@ -565,7 +566,13 @@ export function markTee(playerId) {
    * la map et de la position : rien n'est tiré au sort. */
   /* Une map entièrement générée garde ses longues routes : un trou marqué à la
    * main dessus est relié de la même façon. */
-  const look = { size: target.size, generated: target.kind === "generated" };
+  const look = {
+    size: target.size,
+    generated: target.kind === "generated",
+    plan: planOf(target),
+    /* Les trous déjà posés : le tracé du nouveau ne peut pas les croiser. */
+    holes: target.holes,
+  };
   const link = marks.linkOperations(standing, state.hole, seed, target.mode, look);
   paint.enqueue(
     link
@@ -618,7 +625,12 @@ export function markHole(playerId) {
   /* Le chemin, puis le grand tablier d'herbe, puis le green plus petit, puis
    * la marque : chaque étape recouvre la précédente, la marque recouvre tout.
    * Même seed + mêmes positions = mêmes blocs, au bloc près. */
-  const look = { size: target.size, generated: target.kind === "generated" };
+  const look = {
+    size: target.size,
+    generated: target.kind === "generated",
+    plan: planOf(target),
+    holes: target.holes,
+  };
   const link = marks.linkOperations(state.tee, standing, seed, target.mode, look);
   paint.enqueue(
     link

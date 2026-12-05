@@ -434,11 +434,13 @@ export const GEN = {
    * route (voir `layoutForPlan` / `routeCells` dans `core/gen.js`). */
   course: {
     holes: 3,
-    ring: 0.68,
-    /* Le green se pose `inset` blocs en dedans de l'anneau : le départ du trou
-     * suivant tombe ainsi à côté du green du précédent, comme sur un vrai
-     * parcours, sans se marcher dessus. */
-    inset: 20,
+    /* Les départs se posent sur un anneau à `ring` × la demi-taille (0.80 :
+     * près du bord, la place est au milieu). Le green, lui, se pose à
+     * `insetShare` de l'anneau en dedans : le départ du trou suivant tombe
+     * ainsi à côté du green du précédent, comme sur un vrai parcours, sans se
+     * marcher dessus — même avec un tablier de 20 blocs. */
+    ring: 0.8,
+    insetShare: 0.45,
     /* Distance de référence d'un coup plein, en blocs : sert à estimer le par
      * (la même que `store.settings().shotEstimate`, voir README). */
     shotEstimate: 90,
@@ -456,12 +458,15 @@ export const GEN = {
   /* Aprons painted on the surface the zone already has. Radius in blocks;
    * `wobble` turns the circle into an organic blob (radius × (1 ± wobble)). */
   pads: {
-    teeRadius: 6,
+    /* Le tablier du départ, l'anneau d'herbe du trou et le green : trois
+     * disques organiques, et de la place pour poser son tee, viser, et
+     * atterrir. Un green de golf est large — 22 blocs de diamètre, l'anneau
+     * 40. */
+    teeRadius: 10,
     teeWobble: 0.3,
-    /* The big grass ring around the finish, then the green inside it. */
-    finishRadius: 13,
+    finishRadius: 20,
     finishWobble: 0.25,
-    greenRadius: 6,
+    greenRadius: 11,
     greenWobble: 0.2,
     /* The band that links the tee to the green: half width, and how far from
      * the finish it stops (it joins the grass ring, not the green). `Large`
@@ -471,15 +476,17 @@ export const GEN = {
     pathHalfWidthLarge: 8,
   },
 
-  /* Les bunkers : `count` disques de sable autour du green, à `ring` blocs du
-   * trou, d'un rayon de `radius[0]` à `radius[1]`. Chaque case du bunker
-   * descend d'UN bloc (le sable est posé un cran plus bas, la case au-dessus
-   * est vidée) : le bord se voit et la balle y est plus basse. */
+  /* Les bunkers : un ou deux disques de sable autour du green, à `ring` blocs
+   * du trou, d'un rayon de `radius[0]` à `radius[1]` — de vrais bunkers de
+   * parcours, pas des taches : jusqu'à seize blocs de diamètre. Chaque case du
+   * bunker descend d'UN bloc (le sable est posé un cran plus bas, la case
+   * au-dessus est vidée) : le bord se voit et la balle y est plus basse. */
   bunkers: {
-    count: [2, 4],
-    radius: [2, 4],
-    ring: 10,
-    wobble: 0.3,
+    count: [1, 2],
+    /* de 14 à 20 blocs de diamètre : un vrai bunker de green, pas une tache */
+    radius: [7, 10],
+    ring: 18,
+    wobble: 0.25,
   },
 
   /* Les arbres du rough : **très peu, et par bosquets**. Un parcours de golf

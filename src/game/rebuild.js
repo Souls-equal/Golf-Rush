@@ -214,6 +214,9 @@ function dress(course, playerId) {
       size: size,
       generated: generated,
       plan: plan,
+      /* Tous les trous : le tracé d'une route dépend de ceux d'avant, et c'est
+       * ce qui empêche deux routes de se croiser (voir `core/gen.js`). */
+      holes: holes,
     });
     for (let j = 0; j < list.length; j++) {
       if (list[j].kind === "marker") markers.push(list[j]);

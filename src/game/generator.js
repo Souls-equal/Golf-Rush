@@ -449,9 +449,9 @@ function finish() {
   const meta = {
     seed: current.seed,
     size: plan.size,
-    /* La zone appartient à celui qui la génère, et naît en BROUILLON : elle
-     * n'entre dans Play qu'une fois publiée sous son nom
-     * (Create → Publish the map). */
+    /* La zone appartient à celui qui la génère. Elle naît SANS NOM : le bouton
+     * de Create dit « Name the map » et c'est lui qui l'écrit. Elle se joue,
+     * elle, dès son premier trou — par tout le monde (`store.canPlay`). */
     owner: store.ownerKey(current.playerId),
     published: false,
     /* Le parcours d'une zone neuve : une ligne droite de largeur normale. Le

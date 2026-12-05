@@ -196,35 +196,32 @@ export function ownerKey(playerId) {
 }
 
 /**
- * Une map est publiée quand tout le monde peut la jouer. Les maps écrites à la
- * main dans `config.js`, et celles d'avant les brouillons, n'ont pas le
- * drapeau : elles sont publiées (sinon un monde existant perdrait ses maps au
- * premier redémarrage).
+ * La map a-t-elle reçu son nom (le drapeau `published`, écrit par `Name the
+ * map`) ? Ce n'est plus une permission : **toute map qui a un trou se joue, par
+ * tout le monde** — c'est ce qui permet aux autres de l'essayer tout de suite.
+ * Le drapeau ne sert plus qu'à l'étiquette du bouton (Nommer / Renommer), et les
+ * maps écrites à la main dans `config.js` ne l'ont pas : elles sont nommées.
  */
 export function isPublished(course) {
   return !!course && course.published !== false;
 }
 
 /**
- * Le joueur peut-il lancer cette map ? Oui si elle est publiée, ou s'il en est
- * l'auteur : on teste son parcours avant de le publier, sinon on le publierait
- * à l'aveugle.
+ * Tout le monde peut lancer cette map dès qu'elle a un trou. Le joueur n'a donc
+ * rien à « publier » avant de la montrer : elle est dans Play à la sortie du
+ * second bouton de Create.
  */
-export function canPlay(course, playerId) {
+export function canPlay(course) {
   if (!course) return false;
-  if (isPublished(course)) return true;
-  if (!playerId) return false;
-  const key = ownerKey(playerId);
-  return !!key && course.owner === key;
+  return Array.isArray(course.holes) && course.holes.length > 0;
 }
 
-/** Les maps jouables par ce joueur (publiées, plus ses propres brouillons). */
-export function playableCourses(playerId) {
+/** Les maps jouables : toutes celles qui ont au moins un trou. */
+export function playableCourses() {
   const out = [];
   for (let i = 0; i < courses.length; i++) {
     const course = courses[i];
-    if (!course.holes || !course.holes.length) continue;
-    if (canPlay(course, playerId)) out.push(course);
+    if (canPlay(course)) out.push(course);
   }
   return out;
 }
@@ -695,7 +692,7 @@ export function saveCourses() {
  * C'est ce qui permet de lancer une partie en montant sur la plaque de départ,
  * sans commande.
  */
-export function courseStartingAt(x, y, z, playerId) {
+export function courseStartingAt(x, y, z) {
   if (!teeIndex) {
     teeIndex = new Map();
     for (let i = 0; i < courses.length; i++) {
@@ -704,11 +701,9 @@ export function courseStartingAt(x, y, z, playerId) {
       teeIndex.set(teeKey(first.tee[0], first.tee[1], first.tee[2]), courses[i]);
     }
   }
-  const found = teeIndex.get(teeKey(x, y, z)) || null;
-  /* Marcher sur le départ d'un brouillon qui n'est pas le sien ne lance rien :
-   * une map non publiée n'existe pas encore pour les autres. */
-  if (found && !canPlay(found, playerId)) return null;
-  return found;
+  /* Marcher sur le départ d'une map lance la manche — pour n'importe qui : une
+   * map qui a un trou se joue, elle n'a pas de permission à donner. */
+  return teeIndex.get(teeKey(x, y, z)) || null;
 }
 
 /** Table des maps au format du fichier de config, pour `/gr dump`. */

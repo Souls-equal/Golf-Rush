@@ -14,7 +14,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorld } from "./support/harness.js";
 import { GEN, MESSAGES } from "../src/config.js";
-import { cellAt, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
+import { cellAt, layoutForPlan, planForSeed, spotForSeed, treesInPlan } from "../src/core/gen.js";
+import * as marks from "../src/game/marks.js";
 
 /* Les noms d'images autorisés : des BLOCS et des ITEMS de Bloxd uniquement,
  * recopiés de `Bloxdy/code-api/BLOCK_NAMES.txt` et `ITEM_NAMES.txt`. Une seule
@@ -458,6 +459,36 @@ test("settings left the shop: the console still sets them", () => {
   assert.match(world.text(), /Bad value: chargeMs = nope/);
 });
 
+test("les trois routes peintes d'une map générée ne se croisent pas", () => {
+  /* La géométrie est vérifiée dans `gen.test.js` ; ici on vérifie la PEINTURE :
+   * `marks` doit prendre le tracé du plan, pas retomber sur un tirage au sort
+   * qui, lui, croise tout ce qu'il veut. */
+  const plan = planForSeed(12, 256);
+  const holes = layoutForPlan(plan);
+  const painted = holes.map((hole) =>
+    marks.linkOperations(hole.tee, hole.hole, plan.seed, "normal-line", {
+      size: 256,
+      generated: true,
+      plan: plan,
+      holes: holes,
+    }),
+  );
+  const seen = new Set();
+  for (let i = 0; i < painted.length; i++) {
+    const list = painted[i].filter((op) => op && op.kind === "cells");
+    assert.ok(list.length, "trou " + i + " : aucune route peinte");
+    for (const op of list) {
+      for (const cell of op.cells) {
+        const key = cell[0] + ":" + cell[1];
+        assert.ok(!seen.has(key), "deux routes se croisent au bloc " + key);
+        seen.add(key);
+      }
+    }
+  }
+  /* Et le tracé du plan n'est pas vide : trois routes distinctes. */
+  assert.equal(holes.length, 3);
+});
+
 test("a generated zone is hills of rough, written only into loaded chunks", () => {
   const world = createWorld();
   join(world);
@@ -652,7 +683,7 @@ test("Create has no map picker: you build on the map you just made", () => {
 
   /* Le chantier, c'est beta : c'est elle que le Shop nomme, et c'est elle que
    * le clic marque. */
-  assert.match(world.shopItem("p1", "create.publish").description, /Publishes beta · plays it\./);
+  assert.match(world.shopItem("p1", "create.publish").description, /Names beta · plays it\./);
   world.buy("p1", "create.tee");
   world.tick(30);
   assert.match(world.text(), /Tee marked\./);
@@ -974,18 +1005,18 @@ test("export, reload, recompute and undo left the shop for the owner console", (
   assert.match(world.text(), /reloaded from the lobby database/);
 });
 
-test("a course is published under its own name, and only then is it everyone's", () => {
+test("a map with a hole is everyone's at once: Play, and the tee", () => {
   const world = createWorld();
   world.addFloor(0, 20, 0, 30, 20, "Grass Block");
   join(world, "p1", [2.5, 21, 2.5]);
-  /* Un second joueur : il ne doit voir la map qu'une fois publiée. */
+  /* Un second joueur : la map doit être à lui aussi, sans rien publier. */
   world.addPlayer("p2", "Bob", [3.5, 21, 3.5]);
   world.callbacks.onPlayerJoin("p2");
   world.tick(2);
 
   world.callbacks.playerCommand("p1", "/gr new links");
 
-  /* Une map sans trou ne se joue pas : pas de bouton pour la publier. */
+  /* Une map sans trou ne se joue pas : pas de bouton pour la nommer. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   assert.equal(world.shopItem("p1", "create.publish").hidden, true);
 
@@ -993,29 +1024,31 @@ test("a course is published under its own name, and only then is it everyone's",
   world.api.setPosition("p1", 10.5, 21, 20.5);
   world.buy("p1", "create.hole");
 
-  /* Un trou ajouté : le bouton apparaît, avec une saisie de nom au clavier. */
+  /* Un trou ajouté : le bouton apparaît, avec une saisie de nom au clavier. Il
+   * ne « publie » pas — la map est déjà jouable — il lui donne son nom. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   const publish = world.shopItem("p1", "create.publish");
   assert.equal(publish.hidden, undefined);
-  assert.equal(publish.buyButtonText, "Publish");
+  assert.equal(publish.buyButtonText, "Name");
   assert.equal(publish.userInput.type, "text");
   assert.equal(publish.userInput.initialValue, "");
   assert.match(publish.description, /links/);
 
-  /* Brouillon : son auteur le voit dans Play (il peut l'essayer), les autres
-   * non — ni dans la liste, ni en marchant sur son départ. */
-  assert.ok(
-    Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join(",").indexOf("links") >= 0,
-    "the author must see their own draft in Play",
-  );
+  /* Tout de suite dans PLAY, pour TOUT LE MONDE — pas seulement pour son
+   * auteur, et sans avoir rien publié. */
+  const mine = Array.from(world.shopItem("p1", "play.map").userInput.dropdownOptions).join(",");
+  assert.ok(mine.indexOf("links") >= 0, "the author must see their map in Play");
   world.callbacks.onPlayerToggledShopMenu("p2", true);
-  assert.equal(world.shopItem("p2", "play.map").canBuy, false, "a draft is not playable by others");
-  assert.equal(world.shopItem("p2", "play.map").userInput, undefined);
+  const theirs = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join(",");
+  assert.ok(theirs.indexOf("links") >= 0, "everybody must see the new map in Play: " + theirs);
+  assert.notEqual(world.shopItem("p2", "play.map").canBuy, false, "the Play list must be clickable");
+  /* …et elle démarre quand l'autre marche sur son départ. */
   world.callbacks.onBlockStandStart("p2", 2, 20, 2);
   world.tick(3);
-  assert.equal(world.ballOf("p2"), null, "a draft must not start for somebody else");
+  assert.ok(world.ballOf("p2"), "a map with a hole must start for somebody else");
+  world.buy("p2", "play.stop");
 
-  /* Publier : le nom choisi est enregistré, et il est annoncé à tous. */
+  /* Nommer : le nom choisi est enregistré, et il est annoncé à tous. */
   world.buy("p1", "create.publish", "Sunset Links");
   assert.match(world.text(), /New course: Sunset Links/);
   /* Valider, c'est jouer : la manche de validation part de son départ. */
@@ -1028,15 +1061,13 @@ test("a course is published under its own name, and only then is it everyone's",
   assert.equal(links.published, true);
   assert.equal(links.owner, "db-p1");
 
-  /* Elle entre dans la liste de tout le monde, tout de suite. */
+  /* Le nom est celui de tout le monde, tout de suite. */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
   const shared = Array.from(world.shopItem("p2", "play.map").userInput.dropdownOptions).join(",");
   assert.equal(shared, "Sunset Links");
-  world.callbacks.onBlockStandStart("p2", 2, 20, 2);
-  world.tick(3);
-  assert.ok(world.ballOf("p2"), "a published course must start when somebody walks on its tee");
 
-  /* Republiée : le bouton devient un renommage, avec le nom actuel dedans. */
+  /* Nommée une deuxième fois : le bouton devient un renommage, avec le nom
+   * actuel dedans. */
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   const rename = world.shopItem("p1", "create.publish");
   assert.equal(rename.buyButtonText, "Rename");

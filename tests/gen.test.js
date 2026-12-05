@@ -21,8 +21,12 @@ import {
   organicRadius,
   pathCells,
   pathStyle,
+  layoutForPlan,
   planForSeed,
+  polylineDistance,
   polylineLength,
+  polylinePointDistance,
+  routeForHole,
   reliefAt,
   reliefShape,
   routeCells,
@@ -528,4 +532,63 @@ test("la route d'un trou serpente, et ne laisse aucun trou dans le chemin", () =
   /* Deux trous, deux routes : le seed change le trace. */
   const other = routePoints(from, to, 100);
   assert.notDeepEqual(points.map((point) => point.map(Math.round)), other.map((point) => point.map(Math.round)));
+});
+
+test("les routes d'une même map ne se croisent JAMAIS", () => {
+  /* C'est la règle du parcours : trois trous, trois routes, et pas un croisement
+   * — même pas un bloc. */
+  for (const seed of [1, 2, 5, 7, 9, 21, 33]) {
+    const plan = planForSeed(seed, 256);
+    const layout = layoutForPlan(plan);
+    assert.equal(layout.length, 3, "seed " + seed + ": a generated map needs its three holes");
+
+    for (let i = 0; i < layout.length; i++) {
+      const hole = layout[i];
+      /* Chaque route part du départ et arrive au trou, au bloc près. */
+      assert.deepEqual(hole.route[0].map(Math.round), [hole.tee[0], hole.tee[2]]);
+      assert.deepEqual(hole.route[hole.route.length - 1].map(Math.round), [hole.hole[0], hole.hole[2]]);
+      /* Une vraie route : plus longue que la ligne droite, et par 3 à 7. */
+      const straight = Math.hypot(hole.tee[0] - hole.hole[0], hole.tee[2] - hole.hole[2]);
+      assert.ok(polylineLength(hole.route) > straight * 1.1, "seed " + seed + ": route trop droite");
+      assert.ok(hole.par >= 3 && hole.par <= 7);
+
+      for (let j = i + 1; j < layout.length; j++) {
+        const gap = polylineDistance(hole.route, layout[j].route);
+        /* Deux bandes de 9 blocs de large : moins de `2 × 4` blocs entre les
+         * axes, et elles se touchent. */
+        assert.ok(gap >= GEN.course.halfWidth * 2 + 2, "seed " + seed + ": routes " + i + " et " + j + " à " + gap.toFixed(1) + " blocs");
+      }
+      /* Et aucune route ne traverse le green d'un autre trou. */
+      for (let j = 0; j < layout.length; j++) {
+        if (i === j) continue;
+        const reach = polylinePointDistance(hole.route, layout[j].hole[0], layout[j].hole[2]);
+        assert.ok(reach > GEN.pads.greenRadius, "seed " + seed + ": route " + i + " dans le green " + j);
+      }
+    }
+
+    /* Même seed, mêmes routes : c'est ce qui permet à la peinture de les
+     * retrouver sans les enregistrer. */
+    const again = layoutForPlan(planForSeed(seed, 256));
+    for (let i = 0; i < again.length; i++) {
+      assert.equal(polylineDistance(again[i].route, layout[i].route), 0, "seed " + seed + ": route instable");
+      /* La peinture passe par `routeForHole` : le même tracé, ou rien. */
+      const painted = routeForHole(plan, layout, layout[i].tee, layout[i].hole);
+      assert.ok(painted, "seed " + seed + ": la peinture ne retrouve pas la route " + i);
+      assert.equal(polylineDistance(painted, layout[i].route), 0, "seed " + seed + ": la peinture dessine une autre route");
+    }
+  }
+});
+
+test("les tabliers sont larges, et les bunkers rares mais gros", () => {
+  /* Le joueur doit avoir de la place pour poser son tee, viser et atterrir : un
+   * green de 22 blocs de diamètre, un anneau de 40. */
+  assert.ok(GEN.pads.greenRadius >= 10, "green trop petit: " + GEN.pads.greenRadius);
+  assert.ok(GEN.pads.finishRadius >= 18, "anneau du trou trop petit: " + GEN.pads.finishRadius);
+  assert.ok(GEN.pads.teeRadius >= 8, "tablier de départ trop petit: " + GEN.pads.teeRadius);
+
+  /* Un ou deux bunkers, mais de vrais bunkers. */
+  assert.deepEqual(GEN.bunkers.count, [1, 2]);
+  assert.ok(GEN.bunkers.radius[1] >= 6, "bunkers trop petits: " + GEN.bunkers.radius[1]);
+  /* Ils restent autour du green, et n'atteignent jamais le trou. */
+  assert.ok(GEN.bunkers.ring - GEN.bunkers.radius[1] > 4, "un bunker couvre le trou");
 });

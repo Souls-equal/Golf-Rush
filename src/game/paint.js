@@ -223,7 +223,17 @@ export function enqueue(operations, options) {
   if (!Array.isArray(operations) || !operations.length) return { ok: false, reason: "nothing to paint" };
 
   const playerId = (options && options.playerId) || null;
-  const ops = normalize(operations);
+  /* Les marques (l'or du départ, le Finish Block) passent EN DERNIER : elles
+   * signalent le trou, rien ne doit les recouvrir — ni le tablier d'un autre
+   * trou, ni un bunker. C'est l'ordre de peinture qui le garantit. */
+  const normalised = normalize(operations);
+  const ops = [];
+  for (let i = 0; i < normalised.length; i++) {
+    if (normalised[i].kind !== "marker") ops.push(normalised[i]);
+  }
+  for (let i = 0; i < normalised.length; i++) {
+    if (normalised[i].kind === "marker") ops.push(normalised[i]);
+  }
   for (let i = 0; i < ops.length; i++) ops[i].playerId = playerId;
   const then = options && typeof options.then === "function" ? options.then : null;
   if (then) ops[ops.length - 1].then = then;
