@@ -162,9 +162,10 @@ const BUNKER_DRY = 0.85;
 
 /**
  * Les bunkers autour du green : `count` disques de sable posés à `ring` blocs
- * du trou, donc sur le bord du green et de son anneau. Chaque case descend d'un
- * bloc (voir `paint.js`) : le sable est un cran plus bas que l'herbe, le bord se
- * voit et la balle y repose plus bas.
+ * du trou, donc sur le bord du green et de son anneau. Le sable est posé **au
+ * ras de l'herbe**, à la hauteur lue dans le plan et non sur place (voir
+ * `paint.js`) : pas un bloc de vide, pas une poche d'air, et pas de case
+ * creusée deux fois — c'est ce qui laissait un trou entre le sable et l'herbe.
  *
  * Avec le plan, le sable ne tombe pas dans l'eau : chaque bunker essaie plusieurs
  * angles autour du trou et garde le plus sec — un demi-bunker noyé au bord d'un
@@ -202,7 +203,13 @@ export function bunkerOperations(seed, hole, options) {
         (attempt * Math.PI * 2) / BUNKER_ANGLES;
       const x = Math.round(hole[0] + Math.cos(angle) * distance);
       const z = Math.round(hole[2] + Math.sin(angle) * distance);
-      const cells = discCells(x, z, radius, wobble, mixSeeds(seed, x, z, i, 103));
+      const raw = discCells(x, z, radius, wobble, mixSeeds(seed, x, z, i, 103));
+      /* La hauteur du sable est lue dans le plan, case par case : `paint` pose
+       * le sable exactement à cette hauteur, au ras du sol, et ne relit jamais
+       * la surface du moment. Sans ça, la case creusée juste avant abaissait la
+       * surface de sa voisine, qui se creusait à son tour : deux crans, un trou
+       * d'air entre le sable et l'herbe. */
+      const cells = plan ? raw.map((cell) => [cell[0], cell[1], cellAt(plan, cell[0], cell[1]).y]) : raw;
       const dry = dryCells(plan, cells);
       if (!best || dry > best.dry) best = { cells: cells, dry: dry };
       if (dry >= cells.length * BUNKER_DRY) break;

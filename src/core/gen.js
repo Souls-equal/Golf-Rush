@@ -311,13 +311,20 @@ export function heightAt(plan, x, z) {
  * @param {object} plan
  * @returns {Array<object>}
  */
+/** La plus petite zone qui porte un lac : en dessous, les passages n'ont pas la
+ * place de contourner l'eau sans sortir de leur secteur. */
+const LAKE_SIZE = 256;
+
 export function lakesInPlan(plan) {
   const settings = GEN.lakes || {};
   const chance = clamp(settings.chance === undefined ? 0 : Number(settings.chance), 0, 1);
   if (!(chance > 0)) return [];
-  /* Une zone de test (48, 64, 96) est trop petite pour un lac : on y garde un
-   * terrain sec, où le joueur arrive toujours au sec. */
-  if (plan.size < 128) return [];
+  /* Les lacs sont pour les **grands** terrains : sous 256 blocs, l'anneau des
+   * départs est trop mince pour qu'un tracé puisse faire le tour d'un lac sans
+   * sortir de son secteur (et donc risquer de croiser un autre passage). Une
+   * zone de test (48, 64, 96) — comme une zone de création de 128 ou 192 —
+   * reste donc sèche, et le joueur y arrive toujours au sec. */
+  if (plan.size < LAKE_SIZE) return [];
   if (hash2D(plan.seed, 3, 991) > chance) return [];
   const count = 1 + Math.floor(hash2D(plan.seed, 5, 997) * Math.max(1, Math.round(Number(settings.max) || 1)));
   const radiusRange = Array.isArray(settings.radius) ? settings.radius : [14, 30];
@@ -334,10 +341,12 @@ export function lakesInPlan(plan) {
       4,
       Math.max(4, plan.half - 16),
     );
-    /* Le lac reste loin du centre — c'est là que le joueur arrive — et ne sort
-     * jamais de la zone. */
+    /* Le lac reste loin du centre — c'est là que le joueur arrive — et laisse
+     * TOUJOURS un couloir de terre entre lui et le bord de la zone : c'est par
+     * là que passent les routes qui doivent le contourner (`dryRoute`). */
     const nearest = radius + 16;
-    const farthest = Math.max(nearest, Math.min(0.42 * plan.size, plan.half - radius - 8));
+    const corridor = Math.round(Math.max(14, radius * 0.5));
+    const farthest = Math.max(nearest, Math.min(0.42 * plan.size, plan.half - radius - corridor));
     const drawn = (0.2 + 0.22 * hash2D(plan.seed, 17 + i, 433)) * plan.size;
     const reach = clamp(drawn, nearest, farthest);
     const cx = Math.round(plan.centre[0] + Math.cos(angle) * reach);
@@ -978,29 +987,45 @@ function ringPoint(centre, radius, angle) {
  *
  * @returns {number[]|null} `[x, y, z]`, ou null si tout est noyé
  */
-export function drySpot(plan, point) {
+export function drySpot(plan, point, clearance) {
   const x0 = clamp(Math.round(point[0]), plan.minX + 3, plan.maxX - 3);
   const z0 = clamp(Math.round(point[1]), plan.minZ + 3, plan.maxZ - 3);
-  const dry = function (x, z) {
+  const need = Math.max(0, Number(clearance) || 0);
+  const dry = function (x, z, away) {
     const cell = cellAt(plan, x, z);
-    return !cell.water && cell.kind !== "shore" ? [x, cell.y, z] : null;
+    if (cell.water || cell.kind === "shore") return null;
+    /* Le tablier, le green et les bunkers doivent tenir : on garde `away` blocs
+     * entre le point et l'eau tant qu'il y a de la place. */
+    if (away > 0 && shoreDistance(plan, x, z) < away) return null;
+    return [x, cell.y, z];
   };
 
-  const here = dry(x0, z0);
-  if (here) return here;
-
-  for (let reach = 2; reach <= 40; reach += 2) {
-    /* Seize points par cercle : la couronne est assez fine pour tomber sur de
-     * l'herbe dès qu'il y en a. */
-    for (let step = 0; step < 16; step++) {
-      const angle = (step / 16) * Math.PI * 2 + reach * 0.37;
-      const x = clamp(Math.round(x0 + Math.cos(angle) * reach), plan.minX + 2, plan.maxX - 2);
-      const z = clamp(Math.round(z0 + Math.sin(angle) * reach), plan.minZ + 2, plan.maxZ - 2);
-      const found = dry(x, z);
-      if (found) return found;
+  /* D'abord un point qui laisse la place au tablier, puis — si la zone est trop
+   * serrée — de moins en moins de marge, et en dernier le premier point sec. */
+  const margins = need > 0 ? [need, Math.round(need / 2), 6, 0] : [0];
+  for (let pass = 0; pass < margins.length; pass++) {
+    const away = margins[pass];
+    if (pass > 0 && away >= margins[pass - 1]) continue;
+    const here = dry(x0, z0, away);
+    if (here) return here;
+    /* La marque ne s'éloigne pas de plus de 18 blocs : au-delà, le départ ne
+     * serait plus sur son anneau et les secteurs des trous se recouvriraient. */
+    for (let reach = 2; reach <= 18; reach += 2) {
+      /* Seize points par cercle : la couronne est assez fine pour tomber sur de
+       * l'herbe dès qu'il y en a. */
+      for (let step = 0; step < 16; step++) {
+        const angle = (step / 16) * Math.PI * 2 + reach * 0.37;
+        const x = clamp(Math.round(x0 + Math.cos(angle) * reach), plan.minX + 2, plan.maxX - 2);
+        const z = clamp(Math.round(z0 + Math.sin(angle) * reach), plan.minZ + 2, plan.maxZ - 2);
+        const found = dry(x, z, away);
+        if (found) return found;
+      }
     }
   }
-  return null;
+  /* Aucune place sèche à moins de 18 blocs : on garde la place juste (le lac
+   * barrera peut-être le trou, et le parcours tournera pour l'éviter). */
+  const cell = cellAt(plan, x0, z0);
+  return cell.water ? null : [x0, cell.y, z0];
 }
 
 /** Longueur d'une ligne brisée, en blocs. */
@@ -1250,7 +1275,11 @@ const courseRoutesCache = new Map();
 const ROUTE_CACHE_LIMIT = 16;
 /* Assez de tentatives pour trouver un tracé libre même dans un coin serré ; les
  * dernières sont de plus en plus plates. */
-const ROUTE_ATTEMPTS = 160;
+const ROUTE_ATTEMPTS = 64;
+/* Un détour ne fait pas enfler une route sans fin : au-delà, on garde le tracé
+ * tel quel et c'est le filet de sécurité (les points poussés hors de l'eau) qui
+ * finit le travail. */
+const DRY_MAX_POINTS = 600;
 
 function planKeyOf(plan) {
   return [plan.seed, plan.minX, plan.minZ, plan.maxX - plan.minX].join(":");
@@ -1262,6 +1291,15 @@ function planKeyOf(plan) {
  * croisements (c'est le secteur, voir `sectorRoute`), mais une route qui
  * traverserait le green d'un autre trou serait laide.
  */
+/** La distance à garder au bord de l'eau pour une bande de `halfWidth` blocs. */
+export function routeWaterMargin(halfWidth) {
+  const width = Math.max(
+    1,
+    Math.round(Number(halfWidth) || Math.round(Number(GEN.course && GEN.course.halfWidth) || 4)),
+  );
+  return Math.ceil(width * 1.5) + 3;
+}
+
 function routeLimits() {
   const settings = GEN.course || {};
   const pads = GEN.pads || {};
@@ -1278,6 +1316,9 @@ function routeLimits() {
     tee: Math.round(Number(pads.teeRadius) || 6) + width + 4,
     /* …ni l'anneau, le green ou les bunkers d'un autre trou. */
     green: Math.max(Math.round(Number(pads.finishRadius) || 13), Math.round(Number(pads.greenRadius) || 6) + bunkerReach) + width + 4,
+    /* …ni l'eau : la bande peinte fait `width` blocs de rayon, et la plage d'un
+     * lac peut être noyée jusqu'à 2 blocs au-delà du bord de l'eau. */
+    water: routeWaterMargin(width),
   };
 }
 
@@ -1287,8 +1328,32 @@ function positiveNumber(candidate, fallback) {
   return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
-/** Une route laisse-t-elle libres les autres trous, et les routes déjà posées ? */
-function routeFits(points, spots, taken, index, limits) {
+/**
+ * Combien de points d'une route tombent dans la marge de l'eau ? Zéro, c'est une
+ * route sèche. On échantillonne les SEGMENTS aussi : un lac qui bombe entre deux
+ * points secs passe plus près que ses deux bouts.
+ */
+function waterCount(plan, points, margin) {
+  if (!plan || !(plan.lakes && plan.lakes.length)) return 0;
+  let wet = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const steps = Math.max(1, Math.ceil(span / 2));
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      if (shoreDistance(plan, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) < margin) wet++;
+    }
+  }
+  return wet;
+}
+
+/** Une route laisse-t-elle libres les autres trous, les routes déjà posées — et l'eau ? */
+function routeFits(points, spots, taken, index, limits, wet) {
+  /* Le tee et le trou sont marqués, donc fixes : ce sont les seuls points qu'on
+   * ne juge pas. Le reste ne touche jamais l'eau. */
+  if (wet > 0) return false;
   for (let k = 0; k < taken.length; k++) {
     if (polylineDistance(points, taken[k]) < limits.gap) return false;
   }
@@ -1323,6 +1388,29 @@ function routeFits(points, spots, taken, index, limits) {
  *   (0 → 1) aplatit les ondulations : 1 = la spirale nue.
  * @returns {number[][]}
  */
+/**
+ * La route d'un trou, **dans son secteur** : le tracé fait le tour du green en
+ * spirale, de l'anneau des départs vers l'anneau des greens.
+ *
+ * C'est ce qui garantit qu'aucune route n'en croise une autre, et pas un
+ * tirage au sort : chaque trou occupe un secteur angulaire (de l'angle de son
+ * départ à l'angle de son green), les secteurs de deux trous ne se recouvrent
+ * pas, et l'angle d'un tracé ne fait qu'y **avancer** — jamais revenir en
+ * arrière. Deux routes ne peuvent donc se rencontrer que sur la frontière de
+ * deux secteurs, où l'une est à l'anneau des greens et l'autre à celui des
+ * départs.
+ *
+ * Par-dessus cette spirale, deux ondulations (l'angle et le rayon) tirées du
+ * seed : le tracé serpente, mais reste chez lui.
+ *
+ * @param {object} plan
+ * @param {number[]} from `[x, z]`
+ * @param {number[]} to `[x, z]`
+ * @param {number} seed
+ * @param {{turns?:number, sway?:number, flatten?:number}} [options] `flatten`
+ *   (0 → 1) aplatit les ondulations : 1 = la spirale nue.
+ * @returns {number[][]}
+ */
 export function sectorRoute(plan, from, to, seed, options) {
   const centre = plan && Array.isArray(plan.centre) ? plan.centre : [0, 0, 0];
   const cx = Number(centre[0]) || 0;
@@ -1333,8 +1421,15 @@ export function sectorRoute(plan, from, to, seed, options) {
   const settings = GEN.course || {};
   const flatten = clamp(options && options.flatten !== undefined ? Number(options.flatten) : 0, 0, 1);
 
-  const angle0 = Math.atan2(start[1] - cz, start[0] - cx);
-  const angle1 = Math.atan2(end[1] - cz, end[0] - cx);
+  /* Le secteur est celui des marques **idéales** (les anneaux), pas celui des
+   * marques déplacées pour rester au sec : un green poussé de trente blocs ne
+   * doit pas empiéter sur le secteur du trou suivant. */
+  const angle0 = Number.isFinite(Number(options && options.angle0))
+    ? Number(options.angle0)
+    : Math.atan2(start[1] - cz, start[0] - cx);
+  const angle1 = Number.isFinite(Number(options && options.angle1))
+    ? Number(options.angle1)
+    : Math.atan2(end[1] - cz, end[0] - cx);
   let sweep = angle1 - angle0;
   while (sweep > Math.PI) sweep -= Math.PI * 2;
   while (sweep < -Math.PI) sweep += Math.PI * 2;
@@ -1384,6 +1479,88 @@ export function sectorRoute(plan, from, to, seed, options) {
   points[0] = [start[0], start[1]];
   points[points.length - 1] = [end[0], end[1]];
 
+  /* L'EAU : un passage ne va **jamais** sur l'eau. On corrige le RAYON de chaque
+   * point — l'angle ne bouge pas, donc le tracé reste dans son secteur, et deux
+   * routes ne peuvent toujours pas se croiser. Les écarts sont lissés : le
+   * tracé s'écarte du lac en une courbe, pas en dents de scie. */
+  const lakes = (plan && plan.lakes) || [];
+  if (lakes.length && points.length > 4) {
+    const margin = routeWaterMargin(Math.round(Number(settings.halfWidth) || 4));
+    const angles = [];
+    const radiuses = [];
+    const offsets = [];
+    for (let i = 0; i < points.length; i++) {
+      const dx = points[i][0] - cx;
+      const dz = points[i][1] - cz;
+      radiuses.push(Math.sqrt(dx * dx + dz * dz));
+      angles.push(Math.atan2(dz, dx));
+      offsets.push(0);
+    }
+    /* Le tracé s'écarte du lac en corrigeant son RAYON : il rentre vers le
+     * centre (le milieu du disque est vide), ou sort un peu vers la bordure. Il
+     * ne change jamais de cap, donc il reste dans son secteur ; l'écart s'éteint
+     * près du tee et du green (ces deux marques ne bougent pas), si bien que
+     * deux routes ne peuvent pas se rejoindre sur la frontière de leurs
+     * secteurs. */
+    const inner = Math.max(16, radius1 - 26);
+    const outer = radius0 + 10;
+    const limitAt = function (i, outward) {
+      const t = i / (points.length - 1);
+      const envelope = Math.min(1, 6 * t, 6 * (1 - t));
+      if (envelope <= 0) return 0;
+      if (outward) return Math.max(0, outer - radiuses[i]) * envelope;
+      return Math.max(0, radiuses[i] - inner) * envelope;
+    };
+    const dryAt = function (i, offset) {
+      if (offset > limitAt(i, true) || offset < -limitAt(i, false)) return false;
+      const radius = radiuses[i] + offset;
+      const x = cx + Math.cos(angles[i]) * radius;
+      const z = cz + Math.sin(angles[i]) * radius;
+      return shoreDistance(plan, x, z) >= margin;
+    };
+    /* Le point le plus proche du lac, en restant dans son couloir. */
+    const reachDry = function (i) {
+      if (dryAt(i, offsets[i])) return false;
+      const span = Math.max(limitAt(i, false), limitAt(i, true));
+      for (let step = 2; step <= span; step += 2) {
+        if (dryAt(i, offsets[i] - step)) {
+          offsets[i] -= step;
+          return true;
+        }
+        if (dryAt(i, offsets[i] + step)) {
+          offsets[i] += step;
+          return true;
+        }
+      }
+      return false;
+    };
+    for (let round = 0; round < 4; round++) {
+      let moved = 0;
+      for (let i = 1; i < points.length - 1; i++) if (reachDry(i)) moved++;
+      if (!moved) break;
+      /* Lissage de l'écart : deux passes, extrémités fixes. */
+      for (let pass = 0; pass < 2; pass++) {
+        const next = offsets.slice();
+        for (let i = 1; i < offsets.length - 1; i++) {
+          next[i] = (offsets[i - 1] + offsets[i] * 2 + offsets[i + 1]) / 4;
+        }
+        for (let i = 0; i < offsets.length; i++) offsets[i] = next[i];
+      }
+    }
+    /* Le dernier mot est au lac : plus de lissage, on pousse jusqu'à ce que
+     * plus rien ne bouge (le lissage ramène toujours un peu dans l'eau). */
+    for (let round = 0; round < 8; round++) {
+      let moved = 0;
+      for (let i = 1; i < points.length - 1; i++) if (reachDry(i)) moved++;
+      if (!moved) break;
+    }
+    for (let i = 1; i < points.length - 1; i++) {
+      if (!offsets[i]) continue;
+      const radius = radiuses[i] + offsets[i];
+      points[i] = [cx + Math.cos(angles[i]) * radius, cz + Math.sin(angles[i]) * radius];
+    }
+  }
+
   /* Le tracé ne sort jamais de la zone. */
   if (plan && Number.isFinite(Number(plan.minX))) {
     for (let i = 0; i < points.length; i++) {
@@ -1392,6 +1569,269 @@ export function sectorRoute(plan, from, to, seed, options) {
     }
   }
   return points;
+}
+
+/**
+ * La distance au bord de l'eau, en blocs : négative dans l'eau, nulle pile sur
+ * la rive, `Infinity` quand la zone n'a pas de lac. La forme du lac est celle du
+ * terrain (`organicRadius`), pas un cercle.
+ */
+export function shoreDistance(plan, x, z) {
+  const lakes = (plan && plan.lakes) || [];
+  let best = Infinity;
+  for (let i = 0; i < lakes.length; i++) {
+    const gap = lakeGap(lakes[i], x, z);
+    if (gap < best) best = gap;
+  }
+  return best;
+}
+
+/** L'écart entre un point et le bord de l'eau d'un lac (voir `shoreDistance`). */
+function lakeGap(lake, x, z) {
+  const dx = x - lake.x;
+  const dz = z - lake.z;
+  const distance = Math.sqrt(dx * dx + dz * dz);
+  return distance - organicRadius(lake.radius, Math.atan2(dz, dx), lake.wobble, lake.seed);
+}
+
+/** Le rayon de la rive d'un lac à cet angle, plus `margin`. */
+function lakeReach(lake, angle, margin) {
+  return organicRadius(lake.radius, angle, lake.wobble, lake.seed) + margin;
+}
+
+/** Le lac dont l'eau (ou la rive, à `margin` près) est sous ce point, ou null. */
+function lakeUnder(lakes, x, z, margin) {
+  for (let i = 0; i < lakes.length; i++) {
+    if (lakeGap(lakes[i], x, z) < margin) return lakes[i];
+  }
+  return null;
+}
+
+/** Moyenne glissante (le point compte double), extrémités fixes. */
+function smoothPoints(points, passes) {
+  let list = points;
+  for (let pass = 0; pass < passes; pass++) {
+    const next = list.map((point) => [point[0], point[1]]);
+    for (let i = 1; i < list.length - 1; i++) {
+      next[i][0] = (list[i - 1][0] + list[i][0] * 2 + list[i + 1][0]) / 4;
+      next[i][1] = (list[i - 1][1] + list[i][1] * 2 + list[i + 1][1]) / 4;
+    }
+    list = next;
+  }
+  return list;
+}
+
+/** Ramène une ligne dans les murs de la zone (un bloc de marge). */
+function clampPoints(plan, points) {
+  if (!plan || !Number.isFinite(Number(plan.minX))) return points;
+  for (let i = 0; i < points.length; i++) {
+    points[i][0] = clamp(points[i][0], plan.minX + 1, plan.maxX - 1);
+    points[i][1] = clamp(points[i][1], plan.minZ + 1, plan.maxZ - 1);
+  }
+  return points;
+}
+
+/**
+ * Écarte un point de l'eau : il cherche le coin sec le plus proche, en couronnes
+ * (comme `drySpot`). Un simple recul radial ne suffit pas entre deux lacs — le
+ * point sortirait de l'un pour tomber dans l'autre.
+ */
+function nudgeOffWater(plan, point, margin) {
+  const lakes = (plan && plan.lakes) || [];
+  if (!lakes.length || lakeUnder(lakes, point[0], point[1], margin) === null) return false;
+  let best = null;
+  for (let ring = 1; ring <= 4 && !best; ring++) {
+    const distance = ring * Math.max(2, margin * 0.6);
+    for (let step = 0; step < 32; step++) {
+      const angle = (step / 32) * Math.PI * 2;
+      const x = point[0] + Math.cos(angle) * distance;
+      const z = point[1] + Math.sin(angle) * distance;
+      if (lakeUnder(lakes, x, z, margin) !== null) continue;
+      best = { x: x, z: z, cost: distance };
+      break;
+    }
+  }
+  if (!best) return false;
+  point[0] = best.x;
+  point[1] = best.z;
+  return true;
+}
+
+/**
+ * L'arc qui fait le tour d'un groupe de lacs, de `from` à `to`. Le groupe est
+ * pris dans un seul disque (le plus petit qui contient les lacs concernés), et
+ * l'arc passe à `margin` blocs de ce disque : il est donc **toujours** au sec,
+ * sans chercher, et il épouse la forme du lac — c'est le détour.
+ */
+function clusterArc(lakes, from, to, margin) {
+  if (!lakes.length) return [];
+  let cx = 0;
+  let cz = 0;
+  let weight = 0;
+  for (let i = 0; i < lakes.length; i++) {
+    const lake = lakes[i];
+    cx += lake.x * lake.radius;
+    cz += lake.z * lake.radius;
+    weight += lake.radius;
+  }
+  if (!(weight > 0)) return [];
+  cx /= weight;
+  cz /= weight;
+  let reach = 0;
+  for (let i = 0; i < lakes.length; i++) {
+    const lake = lakes[i];
+    const distance = Math.hypot(lake.x - cx, lake.z - cz);
+    reach = Math.max(reach, distance + lake.radius * (1 + lake.wobble) + margin);
+  }
+  const a0 = Math.atan2(from[1] - cz, from[0] - cx);
+  const a1 = Math.atan2(to[1] - cz, to[0] - cx);
+  let sweep = a1 - a0;
+  while (sweep > Math.PI) sweep -= Math.PI * 2;
+  while (sweep < -Math.PI) sweep += Math.PI * 2;
+  /* Les deux bouts du même côté : il faut faire le tour, pas couper. */
+  if (Math.abs(sweep) < 0.5) sweep = sweep >= 0 ? Math.PI * 2 - 0.5 : -Math.PI * 2 + 0.5;
+  const steps = clamp(Math.round((Math.abs(sweep) * reach) / 4), 4, 60);
+  const arc = [];
+  for (let i = 1; i <= steps; i++) {
+    const angle = a0 + sweep * (i / (steps + 1));
+    arc.push([cx + Math.cos(angle) * reach, cz + Math.sin(angle) * reach]);
+  }
+  return arc;
+}
+
+/**
+ * Une passe de réparation : chaque portion de la ligne qui touche l'eau est
+ * remplacée par un arc autour du ou des lacs concernés (voir `clusterArc`).
+ * `null` quand tout est sec.
+ */
+function dryOnce(plan, points, margin) {
+  const lakes = (plan && plan.lakes) || [];
+  if (!lakes.length || points.length < 3) return null;
+  const under = points.map((point) => lakeUnder(lakes, point[0], point[1], margin));
+  if (under.indexOf(null) === under.length) return null;
+  const out = [points[0]];
+  let i = 1;
+  while (i < points.length) {
+    if (!under[i]) {
+      out.push(points[i]);
+      i++;
+      continue;
+    }
+    /* La série de points à secourir, sans jamais avaler le dernier (le trou). */
+    let end = i;
+    while (end + 1 < points.length - 1 && under[end + 1]) end++;
+    const last = end + 1 >= points.length - 1;
+    const before = out[out.length - 1];
+    const after = last ? points[points.length - 1] : points[end + 1];
+    /* Tous les lacs qui gênent le raccourci, pas seulement celui où l'on est
+     * tombé : deux lacs voisins se contournent ensemble, sinon l'arc de l'un
+     * passe dans l'autre. */
+    const used = [];
+    for (let k = 0; k < lakes.length; k++) {
+      const lake = lakes[k];
+      const reach = lake.radius * (1 + lake.wobble) + margin + 4;
+      if (pointSegmentDistance(lake.x, lake.z, before[0], before[1], after[0], after[1]) <= reach) used.push(lake);
+    }
+    const arc = clusterArc(used, before, after, margin);
+    if (arc.length) {
+      for (let k = 0; k < arc.length; k++) out.push(arc[k]);
+    } else {
+      for (let k = i; k <= end; k++) out.push(points[k]);
+    }
+    if (last) {
+      out.push(points[points.length - 1]);
+      break;
+    }
+    i = end + 1;
+  }
+  return out;
+}
+
+/** Ré-échantillonne une ligne : un point tous les `step` blocs. */
+function resamplePoints(points, step) {
+  if (points.length < 2) return points.map((point) => [point[0], point[1]]);
+  const out = [[points[0][0], points[0][1]]];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const steps = Math.max(1, Math.ceil(span / step));
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+
+/** Simplifie une ligne : les points alignés (ou collés) ne servent à rien. */
+function simplifyPoints(points) {
+  if (points.length <= 2) return points;
+  const out = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    const last = out[out.length - 1];
+    const next = points[i + 1];
+    const distance = Math.hypot(points[i][0] - last[0], points[i][1] - last[1]);
+    if (distance < 2) continue;
+    if (distance < 12 && pointSegmentDistance(points[i][0], points[i][1], last[0], last[1], next[0], next[1]) < 1.2) continue;
+    out.push(points[i]);
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+/**
+ * Un passage ne va **jamais** sur l'eau : si la ligne droite traverse un lac, la
+ * route le contourne, en suivant la rive. C'est la règle, pas un tirage — le
+ * joueur qui « force » un passage vers l'eau obtient un détour, pas un pont.
+ *
+ * Le départ et le trou ne bougent pas (ce sont des positions marquées) ; tout le
+ * reste s'écarte jusqu'à `margin` blocs du bord de l'eau.
+ *
+ * @param {object} plan la zone (ses `lakes`)
+ * @param {Array<number[]>} points la ligne brisée `[[x, z], …]`
+ * @param {number} [margin] distance à garder au bord de l'eau, en blocs
+ * @returns {Array<number[]>} la même ligne, sèche
+ */
+export function dryRoute(plan, points, margin) {
+  const lakes = (plan && plan.lakes) || [];
+  const input = Array.isArray(points) ? points : [];
+  const list = input.map((point) => [Number(point[0]) || 0, Number(point[1]) || 0]);
+  if (!lakes.length || list.length < 2) return clampPoints(plan, list);
+  const need = Math.max(1, Number(margin) || Math.round(Number(GEN.course && GEN.course.halfWidth) || 4) + 1);
+  /* Déjà sèche : on n'y touche pas (le tracé du plan reste au bloc près). */
+  if (waterCount(plan, list, need) === 0) return clampPoints(plan, list);
+  /* Un lac peut bomber ENTRE deux points : on resserre la ligne à un point tous
+   * les deux blocs avant de la réparer, sinon le creux passe inaperçu. */
+  let out = resamplePoints(list, 2);
+  /* Un détour par rond peut ajouter de la ligne : on plafonne, sinon une série de
+   * réparations se met à enfler. */
+  for (let round = 0; round < 4; round++) {
+    const next = dryOnce(plan, out, need);
+    if (!next || next.length > DRY_MAX_POINTS) break;
+    out = smoothPoints(next, 2);
+  }
+  /* Filet de sécurité : chaque point qui touche encore l'eau cherche le coin sec
+   * le plus proche, et on lisse derrière (jusqu'à ce que plus rien ne bouge). */
+  for (let round = 0; round < 8; round++) {
+    let moved = false;
+    for (let i = 1; i < out.length - 1; i++) {
+      if (nudgeOffWater(plan, out[i], need)) moved = true;
+    }
+    if (!moved) break;
+    out = smoothPoints(out, 1);
+  }
+  /* Un dernier passage SANS lisser : le lissage ramène les points vers l'eau, et
+   * c'est cette passe-là qui tient la promesse. On resserre d'abord la ligne, car
+   * un lac bombe parfois ENTRE deux points d'un raccord. */
+  if (out.length <= DRY_MAX_POINTS / 2) out = resamplePoints(out, 2);
+  for (let i = 1; i < out.length - 1; i++) nudgeOffWater(plan, out[i], need);
+  out = clampPoints(plan, out);
+  /* Un détour peut ajouter une centaine de points : on les aligne, à condition
+   * que la ligne — les SEGMENTS compris — reste sèche. */
+  const thin = simplifyPoints(out);
+  if (thin.length >= 2 && waterCount(plan, thin, need) === 0) return thin;
+  return out;
 }
 
 /**
@@ -1417,7 +1857,7 @@ export function routesForCourse(plan, holes) {
   for (let i = 0; i < source.length; i++) {
     const hole = source[i];
     if (!hole || !Array.isArray(hole.tee) || !Array.isArray(hole.hole)) continue;
-    list.push({ tee: hole.tee, hole: hole.hole });
+    list.push({ tee: hole.tee, hole: hole.hole, angle0: hole.angle0, angle1: hole.angle1 });
   }
   if (!plan || !list.length) return [];
 
@@ -1425,7 +1865,11 @@ export function routesForCourse(plan, holes) {
     planKeyOf(plan) +
     "|" +
     list
-      .map((entry) => [entry.tee[0], entry.tee[2], entry.hole[0], entry.hole[2]].map((value) => Math.round(Number(value) || 0)).join(","))
+      .map((entry) =>
+        [entry.tee[0], entry.tee[2], entry.hole[0], entry.hole[2], entry.angle0, entry.angle1]
+          .map((value) => Math.round((Number(value) || 0) * 1000))
+          .join(","),
+      )
       .join(";");
   const cached = courseRoutesCache.get(key);
   if (cached) return cached;
@@ -1438,6 +1882,10 @@ export function routesForCourse(plan, holes) {
     const to = [list[i].hole[0], list[i].hole[2]];
     const base = mixSeeds(plan.seed, from[0], from[1], to[0], to[1]);
     let chosen = null;
+    /* Le non-croisement passe AVANT l'eau : une route qui frôle une autre est
+     * pire qu'une route qui s'approche d'un lac (et le tracé se sèche encore au
+     * tour suivant). */
+    let keepOuts = null;
     let attempt = 0;
     for (; attempt < ROUTE_ATTEMPTS && !chosen; attempt++) {
       /* Les premières tentatives ondulent, puis s'aplatissent (la spirale nue ne
@@ -1447,11 +1895,21 @@ export function routesForCourse(plan, holes) {
       const step = attempt < 5 ? 0 : attempt - 4;
       const scale = step === 0 ? 1 : clamp(1 - step * 0.1, 0.45, 1);
       const seed = attempt === 0 ? base : mixSeeds(base, attempt, 211);
-      const points = sectorRoute(plan, from, to, seed, { flatten: flatten, scale: scale });
-      if (routeFits(points, list, taken, i, limits)) chosen = points;
+      /* La spirale évite l'eau toute seule, en corrigeant son rayon (voir
+       * `sectorRoute`) : le tracé reste dans son secteur. */
+      const sector = { flatten: flatten, scale: scale, angle0: list[i].angle0, angle1: list[i].angle1 };
+      const points = sectorRoute(plan, from, to, seed, sector);
+      const wet = waterCount(plan, points, limits.water);
+      /* Le repli « garde-fous sans l'eau » ne sert qu'au début : au-delà, la
+       * spirale s'aplatit et rentre vers le centre, et une comparaison de plus
+       * par tentative coûte cher pour rien. */
+      if (routeFits(points, list, taken, i, limits, wet)) chosen = points;
+      else if (!keepOuts && attempt < 6 && routeFits(points, list, taken, i, limits, 0)) keepOuts = points;
     }
     if (!chosen) {
-      chosen = sectorRoute(plan, from, to, base, { flatten: 1 });
+      /* Repli : la spirale nue. Elle reste dans son secteur (le séchage ne
+       * touche qu'au rayon), donc elle ne peut pas croiser sa voisine. */
+      chosen = keepOuts || sectorRoute(plan, from, to, base, { flatten: 1, angle0: list[i].angle0, angle1: list[i].angle1 });
       attempt = ROUTE_ATTEMPTS;
     }
     taken.push(chosen);
@@ -1499,16 +1957,70 @@ function layoutSpots(plan, options) {
   const radius = Math.max(20, Math.round(plan.half * ring));
   const share = clamp(settings.insetShare === undefined ? 0.45 : Number(settings.insetShare), 0.1, 0.9);
   const greenRadius = Math.max(10, Math.round(radius * (1 - share)));
-  const start = -Math.PI / 2 + (hash2D(plan.seed, 1, 71) - 0.5) * 0.5;
-  const spots = [];
-  for (let i = 0; i < count; i++) {
-    const tee = drySpot(plan, ringPoint(plan.centre, radius, start + (i * Math.PI * 2) / count));
-    const hole = drySpot(plan, ringPoint(plan.centre, greenRadius, start + ((i + 1) * Math.PI * 2) / count));
-    if (!tee || !hole) continue;
-    if (Math.hypot(tee[0] - hole[0], tee[2] - hole[2]) < 40) continue;
-    spots.push({ tee: tee, hole: hole });
+  const pads = GEN.pads || {};
+  const bunkers = GEN.bunkers || {};
+  const bunkerReach = Math.round(Number(bunkers.ring) || 10) + Math.round(Number(bunkers.radius && bunkers.radius[1]) || 8);
+  const teeClearance = Math.round(Number(pads.teeRadius) || 10) + 4;
+  const holeClearance = Math.max(
+    Math.round(Number(pads.finishRadius) || 20),
+    Math.round(Number(pads.greenRadius) || 11),
+    bunkerReach,
+  ) + 4;
+
+  /* Les marques d'une rotation donnée. */
+  const spotsAt = function (phase) {
+    const spots = [];
+    for (let i = 0; i < count; i++) {
+      const tee = drySpot(plan, ringPoint(plan.centre, radius, phase + (i * Math.PI * 2) / count), teeClearance);
+      const hole = drySpot(plan, ringPoint(plan.centre, greenRadius, phase + ((i + 1) * Math.PI * 2) / count), holeClearance);
+      if (!tee || !hole) continue;
+      if (Math.hypot(tee[0] - hole[0], tee[2] - hole[2]) < 40) continue;
+      spots.push({
+        tee: tee,
+        hole: hole,
+        angle0: phase + (i * Math.PI * 2) / count,
+        angle1: phase + ((i + 1) * Math.PI * 2) / count,
+      });
+    }
+    return spots;
+  };
+
+  const base = -Math.PI / 2 + (hash2D(plan.seed, 1, 71) - 0.5) * 0.5;
+  const lakes = (plan && plan.lakes) || [];
+  if (!lakes.length) return spotsAt(base);
+
+  /* Un lac peut barrer un secteur entier : on fait alors **tourner le parcours**
+   * (les trois trous ensemble, donc les secteurs restent disjoints) jusqu'à ce
+   * que les trois tracés passent à sec. C'est le placement qui évite l'eau ;
+   * `sectorRoute` n'a plus qu'à corriger les derniers frôlements. Si aucune
+   * rotation n'est parfaitement sèche, on garde la plus sèche. */
+  /* La marge du tracé, et un peu plus : la bande peinte fait `width` blocs de
+   * rayon, et la plage d'un lac est noyée deux ou trois blocs au-delà du bord de
+   * l'eau. */
+  const margin = routeWaterMargin();
+  let best = null;
+  let bestWet = Infinity;
+  for (let turn = 0; turn < 24; turn++) {
+    const spots = spotsAt(base + turn * 0.17);
+    if (spots.length < count) continue;
+    let wet = 0;
+    for (let i = 0; i < spots.length && wet < bestWet; i++) {
+      const spot = spots[i];
+      const seed = mixSeeds(plan.seed, spot.tee[0], spot.tee[2], spot.hole[0], spot.hole[2]);
+      const points = sectorRoute(plan, [spot.tee[0], spot.tee[2]], [spot.hole[0], spot.hole[2]], seed, {
+        flatten: 1,
+        angle0: spot.angle0,
+        angle1: spot.angle1,
+      });
+      wet += waterCount(plan, points, margin);
+    }
+    if (wet < bestWet) {
+      bestWet = wet;
+      best = spots;
+    }
+    if (!wet) break;
   }
-  return spots;
+  return best || [];
 }
 
 /**

@@ -245,23 +245,43 @@ test("a generated map has its lakes of sand, and its bunkers around the greens",
   }
   assert.ok(cells > 100, "the lake is empty: " + cells + " columns of water");
 
-  /* Les bunkers : du sable UN BLOC PLUS BAS que l'herbe, autour du green. */
+  /* Les bunkers : du sable au ras de l'herbe, autour du green. */
   const hole = course.holes[0];
-  let bunker = 0;
-  for (let dx = -16; dx <= 16; dx++) {
-    for (let dz = -16; dz <= 16; dz++) {
-      const distance = Math.hypot(dx, dz);
-      if (distance < GEN.pads.greenRadius + 1 || distance > 15) continue;
-      const x = hole.hole[0] + dx;
-      const z = hole.hole[2] + dz;
-      const y = hole.hole[1];
-      if (block(x, y - 1, z) !== GEN.blocks.sand) continue;
-      /* Le sable est un cran plus bas : la case au-dessus est vide. */
-      assert.equal(block(x, y, z), "Air", "the bunker is not one block down at " + x + "," + z);
-      bunker++;
+  let sand = 0;
+  let isolated = 0;
+  for (let x = hole.hole[0] - 18; x <= hole.hole[0] + 18; x++) {
+    for (let z = hole.hole[2] - 18; z <= hole.hole[2] + 18; z++) {
+      let top = null;
+      for (let y = hole.hole[1] + 3; y >= hole.hole[1] - 5; y--) {
+        const block = world.api.getBlock(x, y, z);
+        if (block && block !== "Air") {
+          top = { y: y, block: block };
+          break;
+        }
+      }
+      if (!top || top.block !== GEN.blocks.sand) continue;
+      sand++;
+      let neighbours = 0;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        let side = null;
+        for (let y = top.y + 3; y >= top.y - 4; y--) {
+          const block = world.api.getBlock(x + dx, y, z + dz);
+          if (block && block !== "Air") {
+            side = { y: y, block: block };
+            break;
+          }
+        }
+        /* Le sable touche l'herbe : jamais de vide, et pas de marche de deux
+         * blocs — c'était le trou qu'on voyait au bord des bunkers. */
+        assert.ok(side, "a void next to the sand at " + x + "," + z);
+        assert.ok(Math.abs(side.y - top.y) <= 1, "a hole next to the sand at " + x + "," + z);
+        if (side.block === GEN.blocks.sand) neighbours++;
+      }
+      if (!neighbours) isolated++;
     }
   }
-  assert.ok(bunker >= 4, "no bunker around the green: " + bunker);
+  assert.ok(sand >= 4, "no bunker around the green: " + sand);
+  assert.equal(isolated, 0, "sand laid in isolated cells");
 
   /* Les marques du parcours sont là : le départ en or, le trou en Finish. */
   assert.equal(block(hole.tee[0], hole.tee[1], hole.tee[2]), GEN.blocks.tee);

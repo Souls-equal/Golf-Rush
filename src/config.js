@@ -415,10 +415,12 @@ export const GEN = {
     octaves: 2,
   },
 
-  /* Les lacs. Un terrain sur deux en reçoit un (ou deux), creusés dans le
-   * relief : la surface de l'eau est posée un bloc SOUS le point le plus bas
-   * du rivage, le lit descend `depth` blocs plus bas, et tout ce qui est sous
-   * l'eau est du `blocks.sand`. */
+  /* Les lacs. Un grand terrain (256 × 256) sur deux en reçoit un (ou deux),
+   * creusés dans le relief : la surface de l'eau est posée un bloc SOUS le point
+   * le plus bas du rivage, le lit descend `depth` blocs plus bas, et tout ce qui
+   * est sous l'eau est du `blocks.sand`. En dessous de 256, jamais de lac :
+   * l'anneau des départs est trop mince pour qu'un passage fasse le tour de
+   * l'eau sans sortir de son secteur (voir `lakesInPlan`). */
   lakes: {
     chance: 0.5,
     max: 2,

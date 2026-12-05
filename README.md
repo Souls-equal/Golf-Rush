@@ -269,18 +269,29 @@ Un clic sur **Play**, et il n'y a rien à construire, rien à exporter :
    tombe donc à côté du green du précédent, comme sur un vrai parcours. Chaque
    trou a de la place : tablier de départ de **10 blocs** de rayon, anneau de
    **20** autour du trou, green de **11**. Un point noyé est ramené sur la terre
-   ferme (`drySpot`, recherche en couronnes) ;
+   ferme (`drySpot`, recherche en couronnes) ; et si un lac barre un secteur, le
+   parcours **tourne** (les trois trous ensemble, donc les secteurs restent
+   disjoints) jusqu'à ce que les trois tracés passent à sec ;
 4. **les routes** (`sectorRoute`) : chaque route est une **spirale dans son
    propre secteur** du disque — elle tourne de 120° autour du green, du départ
    vers le trou, en ondulant. Les secteurs sont **disjoints** et une route ne
    revient jamais en arrière : deux routes d'une même map **ne peuvent pas se
-   croiser**, pas même se toucher (15 à 29 blocs entre deux axes à 256 × 256,
+   croiser**, pas même se toucher (14 à 29 blocs entre deux axes à 256 × 256,
    pour des bandes de 9). Le tracé n'est **pas** enregistré : il vient du plan
-   (seed + positions des trois trous), et la peinture le retrouve au bloc près ;
+   (seed + positions des trois trous), et la peinture le retrouve au bloc près.
+   **Aucune route ne passe sur l'eau** : un point qui tombe dans la marge d'un
+   lac corrige son **rayon** — il rentre vers le centre ou sort un peu, jamais
+   son cap —, donc il **fait le tour du lac** sans sortir de son secteur (et
+   sans pouvoir croiser la route voisine). L'écart s'éteint près du départ et du
+   green, qui ne bougent pas ;
 5. **les bunkers** (`marks.bunkerOperations`) : **un ou deux disques de sable**
    autour de chaque green, de **14 à 20 blocs de diamètre**, à 18 blocs du trou —
-   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec), chacun **un
-   bloc plus bas** que l'herbe : bord visible, balle plus basse ;
+   jamais dans l'eau (le code essaie les angles jusqu'à un coin sec). Le sable
+   est posé **au ras de l'herbe**, à la hauteur lue dans le plan : pas un bloc de
+   vide, pas une poche d'air, pas un sable isolé. La hauteur ne se relit jamais
+   sur place — sinon la case creusée avant abaissait la surface de sa voisine, et
+   le bord se creusait de deux blocs (le trou qu'on voyait entre le sable et
+   l'herbe) ;
 6. **la manche** démarre au trou 1, et le joueur reçoit une seule ligne :
    `Hole 1/3 · par 5 · 133 blocks · Generated map`.
 
@@ -347,8 +358,11 @@ le vérifie (`tests/gen.test.js`).
   déborder —, le lit descend de `depth` blocs, et **tout ce qui est sous l'eau
   est du sable** (`Sand` sur toute la colonne immergée, pas seulement la
   dernière couche). Une plage de deux blocs fait le tour du lac : une marche
-  d'un bloc au bord, jamais une falaise. Pas de lac dans une zone de test
-  (48/64/96) ni sur le point d'arrivée du joueur.
+  d'un bloc au bord, jamais une falaise. Les lacs sont pour la **map de Play**
+  (256 × 256) : sous cette taille, l'anneau des départs est trop mince pour
+  qu'un tracé fasse le tour de l'eau sans sortir de son secteur — une zone de
+  test (48/64/96) comme une zone de création (128/192) reste donc **sèche**. Et
+  jamais de lac sur le point d'arrivée du joueur.
 - **Du rough partout** : de l'herbe normale (`Grass Block`), avec sa
   végétation (`Grass`) sur toutes les cases +1, sur `GEN.thick` couches (2). Ni
   couloir, ni green : la forme du parcours vient après, et le fairway est la

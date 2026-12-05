@@ -128,14 +128,26 @@ function plantCell(x, z, centreY, block, span) {
 }
 
 /**
- * Un bunker : la case descend d'UN bloc. Le sable est posé un cran plus bas, la
- * case du dessus est vidée — le bord se voit, et la balle y repose plus bas que
- * sur l'herbe.
+ * Un bunker : du sable au ras du sol, sans un bloc de vide entre le sable et
+ * l'herbe (ni trou, ni poche d'air). La case du dessus est vidée pour que le
+ * sable affleure.
  *
  * Une colonne déjà en sable est laissée telle quelle (deuxième passe) : un
  * bunker ne se creuse pas deux fois.
  */
-function digCell(x, z, centreY, block, span) {
+function digCell(x, z, centreY, block, span, level) {
+  /* La hauteur du sable vient du plan (`cell[2]`), pas de la surface du moment :
+   * si on la relisait à chaque case, la case creusée juste avant abaisserait la
+   * surface de sa voisine, qui se creuserait à son tour — deux crans au lieu
+   * d'un, et un trou d'air entre le sable et l'herbe. */
+  const height = Number(level);
+  if (Number.isFinite(height)) {
+    /* Case déjà en sable (seconde passe) : on la laisse telle quelle. */
+    if (blockAt(x, height, z) === block) return "skip";
+    if (!setBlock(x, height, z, block)) return "retry";
+    setBlock(x, height + 1, z, "Air");
+    return "painted";
+  }
   const found = surfaceAt(x, z, centreY, span);
   if (!found.ready) return "retry";
   if (found.y === undefined || found.y === null) return "skip";
@@ -174,7 +186,8 @@ function normalize(operations) {
         span: op.span,
       });
     } else if (op.kind === "bunker") {
-      /* Une case creusée d'un bloc et remplie de sable (voir `digCell`). */
+      /* Du sable au ras du sol, à la hauteur portée par la case (voir
+       * `digCell`) : la case du dessus est vidée, jamais celle du voisin. */
       list.push({
         kind: "dig",
         cells: Array.isArray(op.cells) ? op.cells : [],
@@ -307,7 +320,7 @@ function step() {
       const result = op.plants
         ? plantCell(cell[0], cell[1], op.centreY, op.block, op.span)
         : op.kind === "dig"
-          ? digCell(cell[0], cell[1], op.centreY, op.block, op.span)
+          ? digCell(cell[0], cell[1], op.centreY, op.block, op.span, cell[2])
           : paintCell(cell[0], cell[1], op.centreY, op.block, op.span);
       if (result === "retry") op.retry.push(cell);
       else if (result === "painted") {
