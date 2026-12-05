@@ -446,6 +446,16 @@ première partie rebuild.ensure(map) : le sol, l'herbe des trous, la forêt
 à l'autre, contrairement à celle du lobby. Elle ne contient que des données —
 id, nom, seed, taille, trous, drapeau publié — jamais un bloc.
 
+**Les deux bases écrivent en morceaux** (`store.readStored` / `writeStored`) :
+une valeur trop longue passée à `setLobbyDbValue` lève
+`InternalError: Argument too large`, une erreur **incatchable** qui coupe le
+tick. Or la liste des maps grossit sans fin (chaque `Play` ajoute la sienne).
+Donc jamais plus de 800 caractères par appel : au-delà, les morceaux vont dans
+`clé#1`, `clé#2`… et la clé d'origine ne porte qu'un en-tête `chunks:<n>` (une
+valeur courte reste son JSON, pour les bases déjà remplies). Le plafond est de
+64 morceaux (~51 000 caractères) ; au-delà, on n'écrit plus et on le dit une
+fois.
+
 **Le retour** (`store.restoreOwnMaps`) fusionne la sauvegarde dans le monde : la
 copie de l'auteur fait foi pour ses propres maps, et un identifiant déjà pris par
 la map d'un autre joueur est libéré (`gen-1` → `gen-1-2`), parce que deux

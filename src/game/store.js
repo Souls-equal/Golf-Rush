@@ -106,11 +106,103 @@ function cloneCourses(list) {
   return out;
 }
 
-function readLobbyJson(key) {
+/* --- La base de Bloxd n'accepte pas les gros arguments ---------------------
+ *
+ * Une valeur trop longue passée à `api.setLobbyDbValue` (ou
+ * `setPlayerDbValue`) lève `InternalError: Argument too large` — et celle-là ne
+ * se rattrape pas : `try/catch` ne la voit pas venir, le tick est coupé, et le
+ * clic qui l'a déclenchée meurt avec lui. Or la liste des maps n'arrête pas de
+ * grossir : chaque « Play » ajoute la sienne, et chaque map bâtie à la main
+ * aussi.
+ *
+ * D'où l'écriture **en morceaux** : jamais plus de `DB_CHUNK` caractères par
+ * appel. Une valeur courte garde son JSON tel quel dans sa clé (c'est ce que
+ * contiennent les bases déjà remplies, et elles se relisent sans rien changer) ;
+ * au-delà, les morceaux vont dans des clés numérotées (`clé#1`, `clé#2`…) et la
+ * clé d'origine ne porte plus qu'un en-tête, `chunks:<n>`.
+ */
+const DB_CHUNK = 800;
+/* Plafond : 64 morceaux, ~51 000 caractères, de quoi tenir des centaines de
+ * maps. Au-delà on n'écrit plus (et on le dit une fois) plutôt que de risquer
+ * un argument trop long. */
+const DB_CHUNK_MAX = 64;
+let chunkWarned = false;
+
+/** Le nombre de morceaux d'un en-tête `chunks:<n>`, ou 0. */
+function chunkHeader(text) {
+  const match = /^chunks:(\d+)$/.exec(String(text));
+  return match ? Math.max(0, Math.min(DB_CHUNK_MAX, Number(match[1]))) : 0;
+}
+
+/** Lit une valeur écrite par `writeStored` (chunks compris). */
+function readStored(get, key) {
+  let raw = null;
   try {
-    const raw = api.getLobbyDbValue(key);
-    if (!raw) return null;
-    if (typeof raw === "object") return raw;
+    raw = get(key);
+  } catch (_) {
+    return null;
+  }
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "object") return raw;
+  const text = String(raw);
+  const parts = chunkHeader(text);
+  if (!parts) return text;
+  let joined = "";
+  for (let i = 1; i <= parts; i++) {
+    let piece = null;
+    try {
+      piece = get(key + "#" + i);
+    } catch (_) {
+      piece = null;
+    }
+    if (piece === null || piece === undefined) return null;
+    joined += String(piece);
+  }
+  return joined;
+}
+
+/** Écrit une valeur en morceaux : `set(clé, valeur)` / `get(clé)`, déjà liés. */
+function writeStored(set, get, key, text) {
+  const parts = [];
+  for (let i = 0; i < text.length; i += DB_CHUNK) parts.push(text.slice(i, i + DB_CHUNK));
+  if (!parts.length) parts.push(text);
+  if (parts.length > DB_CHUNK_MAX) {
+    if (!chunkWarned) {
+      chunkWarned = true;
+      try {
+        api.log("[Golf Rush] too many maps to save — the oldest ones are not kept in this lobby.");
+      } catch (_) {
+        /* journaliser n'est jamais vital */
+      }
+    }
+    return false;
+  }
+  let previous = 0;
+  try {
+    const raw = get(key);
+    if (typeof raw === "string") previous = chunkHeader(raw);
+  } catch (_) {
+    previous = 0;
+  }
+  try {
+    for (let i = 0; i < parts.length; i++) set(key + "#" + (i + 1), parts[i]);
+    /* L'en-tête en dernier : un morceau perdu laissait une valeur incomplète,
+     * pas une valeur qui pointe dans le vide. */
+    set(key, parts.length === 1 ? parts[0] : "chunks:" + parts.length);
+    for (let i = parts.length + 1; i <= previous; i++) set(key + "#" + i, "");
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function readLobbyJson(key) {
+  const raw = readStored(function (name) {
+    return api.getLobbyDbValue(name);
+  }, key);
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
     return JSON.parse(String(raw));
   } catch (_) {
     return null;
@@ -119,8 +211,16 @@ function readLobbyJson(key) {
 
 function writeLobbyJson(key, value) {
   try {
-    api.setLobbyDbValue(key, JSON.stringify(value));
-    return true;
+    return writeStored(
+      function (name, text) {
+        api.setLobbyDbValue(name, text);
+      },
+      function (name) {
+        return api.getLobbyDbValue(name);
+      },
+      key,
+      JSON.stringify(value),
+    );
   } catch (_) {
     return false;
   }
@@ -559,12 +659,9 @@ export function pruneLobby() {
  */
 export function readOwnMaps(playerId) {
   if (!playerId) return [];
-  let raw = null;
-  try {
-    raw = api.getPlayerDbValue(playerId, PLAYER_MAPS_KEY);
-  } catch (_) {
-    return [];
-  }
+  const raw = readStored(function (key) {
+    return api.getPlayerDbValue(playerId, key);
+  }, PLAYER_MAPS_KEY);
   if (!raw) return [];
   try {
     const parsed = typeof raw === "object" ? raw : JSON.parse(String(raw));
@@ -611,8 +708,16 @@ export function saveOwnMaps(playerId) {
     mine.push(entry);
   }
   try {
-    api.setPlayerDbValue(playerId, PLAYER_MAPS_KEY, JSON.stringify(mine));
-    return true;
+    return writeStored(
+      function (key, text) {
+        api.setPlayerDbValue(playerId, key, text);
+      },
+      function (key) {
+        return api.getPlayerDbValue(playerId, key);
+      },
+      PLAYER_MAPS_KEY,
+      JSON.stringify(mine),
+    );
   } catch (_) {
     return false;
   }

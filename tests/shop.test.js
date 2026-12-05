@@ -184,7 +184,7 @@ test("Play generates a whole map and starts the round on it", () => {
   assert.ok(world.ballOf("p1"), "the generated map did not spawn a ball");
 
   /* La map générée : trois trous, un seed, un nom, et le genre qui va avec. */
-  const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.kind === "generated");
+  const saved = () => world.lobbyJson().filter((entry) => entry.kind === "generated");
   const first = saved();
   assert.equal(first.length, 1, "expected exactly one generated map");
   assert.equal(first[0].name, "Course 1", "the first generated map is Course 1");
@@ -220,6 +220,28 @@ test("Play generates a whole map and starts the round on it", () => {
   const kept = after.find((entry) => entry.name === "Course 1");
   assert.equal(kept.holes.length, 3, "the first map was emptied by the second click");
   assert.equal(kept.seed, first[0].seed, "the first map lost its seed");
+
+  /* Deux maps, c'est déjà ~900 caractères : la liste ne tient plus dans une
+   * seule écriture de base. Bloxd refuse un argument trop long
+   * (`InternalError: Argument too large`) — une erreur qui ne se rattrape pas,
+   * qui tue le tick du clic. Elle part donc en morceaux (`clé#1`, `clé#2`…)
+   * derrière un en-tête `chunks:<n>`, et aucun appel ne dépasse 800
+   * caractères (le harnais lève au-delà de 2 000, comme le moteur). */
+  assert.ok(world.state.maxDbArg <= 800, "une écriture de base de " + world.state.maxDbArg + " caractères");
+  assert.match(String(world.state.lobbyDb.get("golfrush.courses.v1")), /^chunks:\d+$/, "the map list is not split in pieces");
+
+  /* Et elle revient entière — les morceaux se recollent — dans un monde neuf
+   * où seuls les blocs et la base sont repris. */
+  const fresh = createWorld();
+  for (const [dbKey, value] of world.state.lobbyDb) fresh.state.lobbyDb.set(dbKey, value);
+  fresh.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  fresh.callbacks.onPlayerJoin("p1");
+  fresh.tick(3);
+  assert.deepEqual(
+    fresh.lobbyJson().filter((entry) => entry.kind === "generated").map((entry) => entry.name).sort(),
+    ["Course 1", "Course 2"],
+    "the map list did not survive the trip",
+  );
 });
 
 test("Play takes the player to the site on the click, and the ground is built after it", () => {
@@ -229,7 +251,7 @@ test("Play takes the player to the site on the click, and the ground is built af
   world.simulateChunks();
   world.callbacks.onPlayerToggledShopMenu("p1", true);
 
-  const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1") || "[]").filter((entry) => entry.kind === "generated");
+  const saved = () => world.lobbyJson().filter((entry) => entry.kind === "generated");
 
   /* Le clic répond tout de suite (« InternalError: interrupted », sinon), et
    * la map existe déjà dans le lobby — mais sans trou : le tracé, lui, attend
@@ -377,7 +399,7 @@ test("a generated map has its lakes of sand, and its bunkers around the greens",
   /* L'herbe des trous passe après le sol, la forêt après l'herbe. */
   world.tick(400);
 
-  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.kind === "generated");
+  const saved = world.lobbyJson().filter((entry) => entry.kind === "generated");
   assert.equal(saved.length, 1);
   const course = saved[0];
   const plan = planForSeed(course.seed, course.size, course.spot);
@@ -511,7 +533,7 @@ test("every player builds their own map, and only their own", () => {
   assert.match(world.text(), /Zone ready/);
   assert.ok(world.state.rectCalls > 0, "a guest must be allowed to write blocks");
 
-  const zone = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).pop();
+  const zone = world.lobbyJson().pop();
   assert.equal(zone.owner, "db-p1", "the map must belong to the player who built it");
 
   /* p1 marque son trou : c'est SA map. */
@@ -540,20 +562,20 @@ test("every player builds their own map, and only their own", () => {
   assert.equal(world.shopItem("p2", "create.tee").userInput, undefined, "p2 must not get a list of maps");
   assert.equal(world.shopItem("p2", "create.tee").canBuy, false, "p2 has no map to mark");
   assert.equal(world.shopItem("p2", "create.remove").canBuy, false, "p2 has no map to delete");
-  const before = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "Guest Links");
+  const before = world.lobbyJson().filter((entry) => entry.name === "Guest Links");
   assert.equal(before.length, 1, "p1's map must be there");
   world.buy("p2", "create.remove");
-  const stillThere = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "Guest Links");
+  const stillThere = world.lobbyJson().filter((entry) => entry.name === "Guest Links");
   assert.equal(stillThere.length, 1, "another player's map was deleted");
   assert.match(world.text(), /No map to delete\./);
 
   /* De son côté, p2 construit la sienne sans déranger celle de p1. */
   world.callbacks.onPlayerToggledShopMenu("p2", true);
   world.buy("p2", "create.zone", "48");
-  for (let i = 0; i < 900 && !/Zone ready · Sunset/.test(world.text()) && JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).length < 3; i++) {
+  for (let i = 0; i < 900 && !/Zone ready · Sunset/.test(world.text()) && world.lobbyJson().length < 3; i++) {
     world.tick(1);
   }
-  const all = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const all = world.lobbyJson();
   assert.equal(all.length, 2, "the second player's map was not created");
   assert.equal(all[1].owner, "db-p2", "the second map must belong to the second player");
   assert.notEqual(all[1].seed, zone.seed, "two players must not build on the same ground");
@@ -576,7 +598,7 @@ test("two players build at the same time, each on their own ground", () => {
   for (let i = 0; i < 900 && /Zone ready · Procedural Zone 2/.test(world.text()) === false; i++) world.tick(1);
   for (let i = 0; i < 900 && /Zone ready · Procedural Zone 2/.test(world.text()) === false; i++) world.tick(1);
 
-  const all = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const all = world.lobbyJson();
   const one = all.filter((entry) => entry.name === "Procedural Zone 1")[0];
   const two = all.filter((entry) => entry.name === "Procedural Zone 2")[0];
   assert.ok(one && two, "both zones must exist: " + all.map((e) => e.name).join(","));
@@ -611,7 +633,7 @@ test("two players build at the same time, each on their own ground", () => {
   world.tick(10);
 
   /* Chaque map a UN trou, le sien : les deux travaux ne se sont pas mélangés. */
-  const after = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const after = world.lobbyJson();
   const mineOne = after.filter((entry) => entry.name === "Procedural Zone 1")[0];
   const mineTwo = after.filter((entry) => entry.name === "Procedural Zone 2")[0];
   assert.equal(mineOne.holes.length, 1);
@@ -975,7 +997,7 @@ test("a button values nothing without its input", () => {
   world.api.setPosition("p1", 1.5, 21, 1.5);
   world.buy("p1", "create.tee");
   assert.match(world.text(), /Tee marked\./);
-  const mine = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.name === "links").pop();
+  const mine = world.lobbyJson().filter((entry) => entry.name === "links").pop();
   assert.equal(mine.holes.length, 0, "a hole appeared without its finish");
 });
 
@@ -1009,7 +1031,7 @@ test("a zone and its marks are a pure function of the seed and the two spots", (
     world.tick(300);
 
     const blocks = Array.from(world.state.blocks.entries()).sort();
-    const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).pop();
+    const saved = world.lobbyJson().pop();
     world.callbacks.onPlayerToggledShopMenu("p1", true);
     return {
       /* Le chemin tracé relie les deux marques : sans lui, pas de parcours. */
@@ -1244,7 +1266,7 @@ test("a map with a hole is everyone's at once: Play, and the tee", () => {
   assert.match(world.text(), /Hole 1\/1 · par 3 · \d+ blocks · Sunset Links/);
   world.buy("p1", "play.stop");
 
-  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const saved = world.lobbyJson();
   const links = saved.filter((entry) => entry.id === "links")[0];
   assert.equal(links.name, "Sunset Links");
   assert.equal(links.published, true);

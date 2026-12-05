@@ -150,7 +150,7 @@ test("appliquer un mode refait le parcours de zéro, sans le superposer", () => 
   assert.equal(world.state.lostWrites, 0, "a cell was painted outside a loaded chunk");
 
   /* Le mode est enregistré dans la map, et le Shop le sélectionne. */
-  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((entry) => entry.id === "links")[0];
+  const saved = world.lobbyJson().filter((entry) => entry.id === "links")[0];
   assert.equal(saved.mode, "large-slalom");
   world.callbacks.onPlayerToggledShopMenu("p1", true);
   assert.equal(world.shopItem("p1", "create.mode").userInput.initialValue, "Large Slalom");
@@ -194,7 +194,7 @@ test("le mode s'applique à tous les trous, et ne part pas d'une map vide", () =
   world.api.setPosition("p1", 30.5, 21, 30.5);
   world.buy("p1", "create.hole");
   world.tick(200);
-  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((c) => c.name === "Empty field")[0];
+  const saved = world.lobbyJson().filter((c) => c.name === "Empty field")[0];
   assert.equal(saved.mode, "large-zigzag", "the mode was not kept for the first hole");
   assert.equal(saved.holes.length, 1);
 });
@@ -205,7 +205,7 @@ test("une zone neuve part en Normal Line", () => {
   world.buy("p1", "create.zone", "48");
   for (let i = 0; i < 900 && !/Zone ready/.test(world.text()); i++) world.tick(1);
   assert.match(world.text(), /Zone ready/);
-  const saved = JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1"));
+  const saved = world.lobbyJson();
   const mine = saved[saved.length - 1];
   assert.equal(mine.mode, "normal-line");
 });

@@ -70,13 +70,43 @@ export function createWorld() {
     loadedChunks: new Set(),
     pendingChunks: new Set(),
     spawnedWith: [],
+    /* Le plus long argument jamais passé à une écriture de base : Bloxd coupe
+     * le tick (`InternalError: Argument too large`) au-delà de ~2 000. */
+    maxDbArg: 0,
   };
+
+  /* Une valeur courte est son propre JSON ; une longue est en morceaux
+   * (`clé#1`, `clé#2`…) derrière un en-tête `chunks:<n>` — voir `store.js`. */
+  function joinDb(map, name) {
+    const raw = map.has(name) ? map.get(name) : null;
+    if (raw === null || raw === undefined || raw === "") return null;
+    if (typeof raw !== "string") return raw;
+    const match = /^chunks:(\d+)$/.exec(raw);
+    if (!match) return raw;
+    let text = "";
+    for (let i = 1; i <= Number(match[1]); i++) {
+      const piece = map.has(name + "#" + i) ? map.get(name + "#" + i) : null;
+      if (piece === null || piece === undefined) return null;
+      text += String(piece);
+    }
+    return text;
+  }
 
   const key = (x, y, z) => Math.floor(x) + "," + Math.floor(y) + "," + Math.floor(z);
   const chunkKey = (x, y, z) =>
     Math.floor(x / 32) + "," + Math.floor(y / 32) + "," + Math.floor(z / 32);
 
   const entity = (id) => state.players.get(id) || state.mobs.get(id) || null;
+
+  /* Le mur du moteur : un argument trop long tue le tick, sans que personne ne
+   * puisse le rattraper. Ici il lève une erreur ordinaire — un test doit le
+   * voir, le monde doit rester sous la limite. */
+  const DB_ARG_MAX = 2000;
+  function noteArg(k, v) {
+    const size = typeof v === "string" ? v.length : String(k).length;
+    if (size > state.maxDbArg) state.maxDbArg = size;
+    if (size > DB_ARG_MAX) throw new Error("InternalError: Argument too large");
+  }
 
   const api = {
     /* null = monde local sans propriétaire : tout le monde peut régler.
@@ -92,6 +122,7 @@ export function createWorld() {
       return state.lobbyDb.has(k) ? state.lobbyDb.get(k) : null;
     },
     setLobbyDbValue(k, v) {
+      noteArg(k, v);
       state.lobbyDb.set(k, v);
     },
     getPlayerDbValue(playerId, k) {
@@ -99,6 +130,7 @@ export function createWorld() {
       return bucket && bucket.has(k) ? bucket.get(k) : null;
     },
     setPlayerDbValue(playerId, k, v) {
+      noteArg(k, v);
       if (!state.playerDb.has(playerId)) state.playerDb.set(playerId, new Map());
       state.playerDb.get(playerId).set(k, v);
     },
@@ -414,6 +446,19 @@ export function createWorld() {
     },
     text() {
       return state.messages.concat(state.shopInfo.map((entry) => entry[1])).join("\n");
+    },
+    /** Une valeur de la base du lobby, morceaux recollés — le JSON parsé. */
+    lobbyJson(name) {
+      const text = joinDb(state.lobbyDb, name || "golfrush.courses.v1");
+      if (!text) return [];
+      return typeof text === "object" ? text : JSON.parse(text);
+    },
+    /** La même chose, côté joueur (sa liste de maps). */
+    playerJson(playerId, name) {
+      const bucket = state.playerDb.get(playerId) || new Map();
+      const text = joinDb(bucket, name || "golfrush.maps.v1");
+      if (!text) return [];
+      return typeof text === "object" ? text : JSON.parse(text);
     },
     ballOf(playerId) {
       for (const [id, mob] of state.mobs) {

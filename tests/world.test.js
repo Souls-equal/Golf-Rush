@@ -598,7 +598,7 @@ test("a zone is plain hills of fairway, and the player places the tee and the ho
   assert.notEqual(underFinish, "Air", "the finish block floats");
 
   /* Le trou est déjà posé : la map est jouable. */
-  assert.equal(JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((c) => c.name === "Procedural Zone 1")[0].holes.length, 1);
+  assert.equal(world.lobbyJson().filter((c) => c.name === "Procedural Zone 1")[0].holes.length, 1);
 
   world.api.setPosition("p1", centre[0] + 0.5, centre[1] + 3, centre[2] + 0.5);
   world.callbacks.onBlockStandStart("p1", tee[0], tee[1], tee[2], GEN.blocks.tee);
@@ -621,7 +621,7 @@ test("publishing a map plays it, and its par is the round minus one", () => {
   world.api.setPosition("p1", 10.5, 21, 10.5);
   world.callbacks.playerCommand("p1", "/gr holepos");
   assert.match(world.text(), /Hole 1 added\./);
-  const saved = () => JSON.parse(world.state.lobbyDb.get("golfrush.courses.v1")).filter((c) => c.id === "links")[0];
+  const saved = () => world.lobbyJson().filter((c) => c.id === "links")[0];
   assert.equal(saved().holes[0].par, 3, "the par is provisional until the map is played");
 
   /* Publier = jouer : la manche de validation démarre toute seule. */

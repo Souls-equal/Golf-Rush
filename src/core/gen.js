@@ -888,11 +888,12 @@ export function rowRects(plan, z) {
     while (start <= run.end) {
       const end = Math.min(run.end, start + Math.max(1, Math.floor(maxRect / thick)) - 1);
       const length = end - start + 1;
+      const depth = run.y - run.bottom + 1;
       rects.push({
-        p1: [start, run.y - thick + 1, z],
+        p1: [start, run.bottom, z],
         p2: [end, run.y, z],
         block: run.block,
-        cost: length * thick,
+        cost: length * depth,
       });
       if (run.vegetation) {
         rects.push({
@@ -917,12 +918,24 @@ export function rowRects(plan, z) {
 
   for (let x = plan.minX; x <= plan.maxX; x++) {
     const cell = cellAt(plan, x, z);
-    const same = run && run.y === cell.y && run.block === cell.block && run.vegetation === cell.vegetation && run.water === cell.water;
+    /* Le bas de la colonne : `thick` blocs sous la surface — et, au bord d'un
+     * lac, jusqu'au lit. La plage est au niveau de l'eau, la pente qui monte
+     * derrière elle dix blocs plus haut : sans ce remplissage, la falaise du lac
+     * avait un vide de plusieurs blocs sous elle. */
+    const floor = lakeFloorNear(plan, x, z);
+    const bottom = floor < cell.y ? Math.min(cell.y, floor) - thick + 1 : cell.y - thick + 1;
+    const same =
+      run &&
+      run.y === cell.y &&
+      run.bottom === bottom &&
+      run.block === cell.block &&
+      run.vegetation === cell.vegetation &&
+      run.water === cell.water;
     if (same) {
       run.end = x;
     } else {
       flush();
-      run = { start: x, end: x, y: cell.y, block: cell.block, vegetation: cell.vegetation, water: cell.water };
+      run = { start: x, end: x, y: cell.y, bottom: bottom, block: cell.block, vegetation: cell.vegetation, water: cell.water };
     }
   }
   flush();
@@ -1620,6 +1633,44 @@ export function sectorRoute(plan, from, to, seed, options) {
       points[i][1] = clamp(points[i][1], plan.minZ + 1, plan.maxZ - 1);
     }
   }
+
+  /* DERNIER MOT : un point ne reste jamais dans l'eau — ni dans sa marge. Le
+   * séchage ci-dessus s'arrête aux limites de son couloir (l'écart s'éteint près
+   * des marques, pour ne pas rejoindre la route voisine) ; quand un lac tombe
+   * pile sur ces limites, il en restait un bout dans l'eau. Ici, plus de
+   * couloir : le point s'écarte du lac en s'éloignant ou en se rapprochant du
+   * centre, autant qu'il faut — c'est le **contournement**, et tant pis si le
+   * tracé s'écarte de son secteur. C'est `routeFits` qui vérifie ensuite qu'il
+   * ne frôle pas la route d'un autre trou. */
+  if (drying && lakes.length) {
+    const margin = routeWaterMargin(Math.round(Number(settings.halfWidth) || 4));
+    const inside = function (x, z) {
+      return (
+        !plan ||
+        !Number.isFinite(Number(plan.minX)) ||
+        (x >= plan.minX + 1 && x <= plan.maxX - 1 && z >= plan.minZ + 1 && z <= plan.maxZ - 1)
+      );
+    };
+    for (let i = 0; i < points.length; i++) {
+      const x = points[i][0];
+      const z = points[i][1];
+      if (shoreDistance(plan, x, z) >= margin) continue;
+      const radius = Math.hypot(x - cx, z - cz) || 1;
+      const angle = Math.atan2(z - cz, x - cx);
+      let found = null;
+      for (let step = 1; step <= 160 && !found; step++) {
+        for (let side = 0; side < 2 && !found; side++) {
+          const reach = side ? radius + step : radius - step;
+          if (reach < 12) continue;
+          const px = cx + Math.cos(angle) * reach;
+          const pz = cz + Math.sin(angle) * reach;
+          if (!inside(px, pz)) continue;
+          if (shoreDistance(plan, px, pz) >= margin) found = [px, pz];
+        }
+      }
+      if (found) points[i] = found;
+    }
+  }
   return points;
 }
 
@@ -1644,6 +1695,27 @@ function lakeGap(lake, x, z) {
   const dz = z - lake.z;
   const distance = Math.sqrt(dx * dx + dz * dz);
   return distance - organicRadius(lake.radius, Math.atan2(dz, dx), lake.wobble, lake.seed);
+}
+
+/**
+ * Le lit du lac le plus proche d'une colonne, ou `Infinity`.
+ *
+ * Sert à remplir la terre **jusqu'au lit** au bord d'un lac : la plage est à la
+ * hauteur de l'eau, la pente qui monte derrière elle à dix ou quinze blocs plus
+ * haut, et comme une colonne n'est posée que sur `thick` blocs, il restait entre
+ * les deux une poignée de blocs d'air — un trou dans la falaise du lac.
+ */
+function lakeFloorNear(plan, x, z) {
+  const lakes = (plan && plan.lakes) || [];
+  if (!lakes.length) return Infinity;
+  const shore = Math.max(1, Math.round(Number((GEN.lakes || {}).shore) || 2));
+  let floor = Infinity;
+  for (let i = 0; i < lakes.length; i++) {
+    const lake = lakes[i];
+    if (lakeGap(lake, x, z) > shore + 4) continue;
+    if (lake.bed < floor) floor = lake.bed;
+  }
+  return floor;
 }
 
 /** Le rayon de la rive d'un lac à cet angle, plus `margin`. */
@@ -2085,6 +2157,14 @@ function layoutSpots(plan, options) {
  * chers — un par un. */
 const SPOTS_BUILD_PER_TICK = 2;
 const SPOTS_BARE_PER_TICK = 3;
+/* Les rotations de l'anneau : tout le tour, tous les 5° (72). Les trous sont
+ * posés sur trois secteurs écartés ; une rotation fait glisser ces secteurs
+ * autour du lac, et l'une d'elles le laisse dans un vide. */
+const ROTATIONS = 72;
+const WEDGE_STEP = (Math.PI * 2) / ROTATIONS;
+/* Combien de rotations on calcule « pour de vrai » (tracés séchés) quand
+ * aucune ne passe le test rapide. */
+const DRY_ROTATIONS = 24;
 
 /**
  * Les emplacements des trous, calculés **en morceaux** : `tick()` fait une
@@ -2093,11 +2173,13 @@ const SPOTS_BARE_PER_TICK = 3;
  * Trois étapes, dans l'ordre — et chacune coûte cher assez pour mériter son
  * propre tick :
  *
- *   1. construire les 24 rotations de l'anneau (les marques, décalées au sec) ;
+ *   1. construire les 72 rotations de l'anneau (les marques, décalées au sec) —
+ *      un tour complet, tous les 5° ;
  *   2. tester la spirale **nue** de chacune : dès qu'une passe à la marge
  *      voulue, c'est la bonne (le séchage ne fait que s'écarter de l'eau) ;
- *   3. aucune : calculer pour de vrai les tracés séchés des huit premières, et
- *      garder la plus sèche.
+ *   3. aucune : calculer pour de vrai les tracés séchés, rotation par rotation,
+ *      et prendre la **première entièrement sèche** (la plus sèche en dernier
+ *      recours).
  *
  * Voir `layoutSpots` pour la version d'un seul coup (tests, code hors tick).
  */
@@ -2198,13 +2280,13 @@ function spotsProgress(plan, options) {
 
       if (phase === "build") {
         let work = 0;
-        while (built < 24 && work < SPOTS_BUILD_PER_TICK) {
-          const spots = spotsAt(base + built * 0.17);
+        while (built < ROTATIONS && work < SPOTS_BUILD_PER_TICK) {
+          const spots = spotsAt(base + built * WEDGE_STEP);
           if (spots.length >= count) rotations.push(spots);
           built++;
           work++;
         }
-        if (built >= 24) {
+        if (built >= ROTATIONS) {
           if (!rotations.length) {
             result = [];
             return { done: true, spots: result, work: work };
@@ -2232,10 +2314,13 @@ function spotsProgress(plan, options) {
         return { done: false, spots: null, work: work };
       }
 
-      /* Les tracés séchés : une rotation par tick (c'est la passe chère). */
+      /* Les tracés séchés : une rotation par tick (c'est la passe chère). La
+       * première **entièrement sèche** gagne ; à défaut, la moins mouillée —
+       * `sectorRoute` pousse de toute façon chaque point hors de l'eau, donc ce
+       * dernier cas ne devrait plus arriver. */
       const spots = rotations[turn];
       let wet = 0;
-      for (let i = 0; i < spots.length && wet < bestWet; i++) {
+      for (let i = 0; i < spots.length; i++) {
         const spot = spots[i];
         const seed = mixSeeds(plan.seed, spot.tee[0], spot.tee[2], spot.hole[0], spot.hole[2]);
         const points = sectorRoute(plan, [spot.tee[0], spot.tee[2]], [spot.hole[0], spot.hole[2]], seed, {
@@ -2244,13 +2329,18 @@ function spotsProgress(plan, options) {
           angle1: spot.angle1,
         });
         wet += waterCount(plan, points, margin);
+        if (wet) break;
+      }
+      if (!wet) {
+        result = spots;
+        return { done: true, spots: result, work: 1 };
       }
       if (wet < bestWet) {
         bestWet = wet;
         best = spots;
       }
       turn++;
-      if (!wet || turn >= rotations.length || turn >= 8) {
+      if (turn >= rotations.length || turn >= DRY_ROTATIONS) {
         result = best || rotations[0];
         return { done: true, spots: result, work: 1 };
       }
