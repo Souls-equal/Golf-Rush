@@ -250,6 +250,13 @@ test("Play takes the player to the site on the click, and the ground is built af
   assert.equal(Math.floor(pos[2]), plan.centre[2], "the player was not taken to the site");
   assert.equal(world.api.getBlock(plan.centre[0], Math.floor(pos[1]) - 1, plan.centre[2]), GEN.blocks.rough, "there is no temporary block under the player");
 
+  /* Le parcours ne se calcule pas d'un coup : à ce stade il n'a pas encore ses
+   * trous. Le terrain, lui, a déjà commencé à sortir de terre — les deux se font
+   * en même temps, et le joueur voit quelque chose tout de suite. */
+  world.tick(10);
+  assert.equal(saved()[0].holes.length, 0, "the layout was computed inside a single tick");
+  assert.ok(world.state.rectCalls > 0, "the ground did not start while the layout was being computed");
+
   /* Un second clic pendant la construction ne relance rien : une seule map se
    * génère à la fois. */
   world.buy("p1", "play.generated");
@@ -267,6 +274,12 @@ test("Play takes the player to the site on the click, and the ground is built af
   const at = world.api.getPosition("p1");
   assert.equal(Math.floor(at[0]), tee[0], "the round did not take the player to the tee");
   assert.equal(Math.floor(at[2]), tee[2], "the round did not take the player to the tee");
+  /* Chaque trou garde le SECTEUR de son tracé : c'est ce qui permet à la
+   * peinture de retrouver la route du plan au lieu d'en recalculer une autre. */
+  for (const hole of saved()[0].holes) {
+    assert.equal(typeof hole.angle0, "number", "the hole lost its sector");
+    assert.equal(typeof hole.angle1, "number", "the hole lost its sector");
+  }
 });
 
 test("a generated map has its lakes of sand, and its bunkers around the greens", () => {

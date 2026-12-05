@@ -368,13 +368,24 @@ export function removeCourse(id) {
   return true;
 }
 
-export function addHole(course, tee, hole, par) {
+export function addHole(course, tee, hole, par, extra) {
   if (!course) return null;
   const record = {
     tee: tee ? tee.slice(0, 3) : null,
     hole: hole ? hole.slice(0, 3) : null,
     par: Math.max(1, Math.round(Number(par) || 3)),
   };
+  /* Le SECTEUR du trou, une map générée : les angles des anneaux dont son tracé
+   * est parti. Ce n'est pas un décor — c'est ce qui permet à la peinture de
+   * retrouver la route du plan (`routesForCourse`) au lieu d'en recalculer une
+   * autre, qui pourrait croiser la voisine. Translation de la map : les angles
+   * ne bougent pas, seules les positions comptent. */
+  if (extra && extra.angle0 !== undefined && Number.isFinite(Number(extra.angle0))) {
+    record.angle0 = Math.round(Number(extra.angle0) * 1e6) / 1e6;
+  }
+  if (extra && extra.angle1 !== undefined && Number.isFinite(Number(extra.angle1))) {
+    record.angle1 = Math.round(Number(extra.angle1) * 1e6) / 1e6;
+  }
   course.holes.push(record);
   saveCourses();
   return record;

@@ -24,6 +24,11 @@ import * as chunks from "./chunks.js";
 
 const ground = {};
 const dressed = {};
+/* Les maps dont le PARCOURS se calcule encore (le bouton Play, qui étale ses
+ * tracés sur plusieurs ticks pour ne pas dépasser le budget du moteur). Le sol
+ * se construit pendant ce temps ; l'herbe, elle, attend que les trous
+ * existent — sans ça, elle se peindrait sur une map sans parcours. */
+const pendingLayout = {};
 
 function spotKey(spot) {
   if (!Array.isArray(spot) || spot.length < 3) return "";
@@ -35,6 +40,22 @@ function spotKey(spot) {
 function dressKey(course) {
   if (!course || !course.id) return "";
   return String(course.id) + "@" + spotKey(course.spot);
+}
+
+/** Le tracé de cette map est en cours de calcul : l'herbe doit attendre. */
+export function markPendingLayout(course) {
+  const key = dressKey(course);
+  if (key) pendingLayout[key] = true;
+}
+
+export function clearPendingLayout(course) {
+  const key = dressKey(course);
+  if (key) delete pendingLayout[key];
+}
+
+export function hasPendingLayout(course) {
+  const key = dressKey(course);
+  return !!key && !!pendingLayout[key];
 }
 
 export function markGround(spot) {

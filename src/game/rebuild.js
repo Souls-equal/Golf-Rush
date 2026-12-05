@@ -72,12 +72,31 @@ export function missing(course) {
     if (found !== "yes") return "ground";
     zones.markGround(spot);
   }
+  /* Le sol est là, mais le parcours se calcule encore (le bouton Play étale ses
+   * tracés sur plusieurs ticks) : l'herbe attend. Peindre maintenant, ce serait
+   * peindre une map sans trous — et la marquer habillée pour de bon. */
+  if (zones.hasPendingLayout(course)) return "wait";
   if (!zones.isDressed(course)) return "grass";
   return null;
 }
 
 export function isRunning() {
   return waiters.length > 0;
+}
+
+/**
+ * Abandonner tout ce qui attend cette map : elle s'en va (le tracé du bouton
+ * Play n'a rien donné), inutile de laisser une demande la construire.
+ *
+ * @param {object} course
+ * @returns {boolean} vrai si une attente a été retirée
+ */
+export function cancel(course) {
+  const before = waiters.length;
+  waiters = waiters.filter(function (entry) {
+    return entry.course !== course;
+  });
+  return waiters.length !== before;
 }
 
 /**
@@ -156,6 +175,7 @@ function step() {
   }
 
   if (what === "ground") {
+    current.dress = null;
     const started = generator.start(current.playerId, {
       seed: course.seed,
       size: course.size,
@@ -171,9 +191,12 @@ function step() {
     });
     if (started.ok) return;
   } else {
-    const painted = dress(course, current.playerId);
-    if (painted || paint.isRunning()) return;
-    /* Rien à peindre : on repasse, la map est prête. */
+    /* L'herbe se prépare **un trou par tick** : les opérations d'un trou d'une
+     * map de 256 (son tracé, son green, ses bunkers) coûtent plusieurs
+     * millisecondes, et trois trous d'un coup dans le même tick, c'est le
+     * « World code tick: internalError: Interrupted » qui guette. */
+    const progress = dress(course, current.playerId, current);
+    if (progress === "queued" || paint.isRunning()) return;
     afterTicks(step, 1);
     return;
   }
@@ -196,20 +219,24 @@ function step() {
  * replanter. Les marques reviennent en dernier, comme quand le joueur les a
  * posées.
  */
-function dress(course, playerId) {
+function dress(course, playerId, current) {
   const seed = Number(course.seed);
   const size = Number(course.size) || Number(GEN.size) || 128;
   const generated = course.kind === "generated";
-  const ops = [];
-  /* Les marques (le bloc de départ, le trou) passent à la TOUTE fin : le
-   * tablier d'un trou peut mordre sur le green du précédent, et il ne doit pas
-   * repeindre sa marque. */
-  const markers = [];
   const holes = Array.isArray(course.holes) ? course.holes : [];
   const plan = generated ? planForSeed(seed, size, store.courseSpot(course)) : null;
-  for (let i = 0; i < holes.length; i++) {
-    const hole = holes[i];
-    if (!hole || !hole.tee || !hole.hole) continue;
+
+  let state = current && current.dress;
+  if (!state) {
+    state = { index: 0, ops: [], markers: [], holes: holes, plan: plan };
+    if (current) current.dress = state;
+  }
+
+  /* Un trou par appel : l'appelant repasse au tick suivant. */
+  if (state.index < state.holes.length) {
+    const hole = state.holes[state.index];
+    state.index++;
+    if (!hole || !hole.tee || !hole.hole) return "hole";
     const list = marks.holeOperations(seed, hole.tee, hole.hole, course.mode, {
       size: size,
       generated: generated,
@@ -219,18 +246,27 @@ function dress(course, playerId) {
       holes: holes,
     });
     for (let j = 0; j < list.length; j++) {
-      if (list[j].kind === "marker") markers.push(list[j]);
-      else ops.push(list[j]);
+      /* Les marques (le bloc de départ, le trou) passent à la TOUTE fin : le
+       * tablier d'un trou peut mordre sur le green du précédent, et il ne doit
+       * pas repeindre sa marque. */
+      if (list[j].kind === "marker") state.markers.push(list[j]);
+      else state.ops.push(list[j]);
     }
+    return "hole";
   }
-  for (let i = 0; i < markers.length; i++) ops.push(markers[i]);
 
-  if (!ops.length) {
+  if (current) current.dress = null;
+  if (!state.ops.length) {
     /* Aucun trou à peindre : la map est prête telle quelle. */
     zones.markDressed(course);
-    return false;
+    return "empty";
   }
 
+  const ops = state.ops.concat(state.markers);
+  /* Les colonnes tondues de la map : celles qu'on vient de peindre. Les
+   * recalculer (`marks.mowedColumns`) coûterait le même prix que de les
+   * peindre — autant les prendre au passage. */
+  const mowed = mowedFromOps(ops);
   paint.enqueue(ops, {
     playerId: playerId,
     label: "Rebuild",
@@ -241,12 +277,23 @@ function dress(course, playerId) {
       forest.refresh(plan || planForSeed(seed, size, store.courseSpot(course)), {
         playerId: playerId,
         plant: true,
-        mowed: marks.mowedColumns(course, seed, plan),
+        mowed: mowed,
       });
       afterTicks(step, 1);
     },
   });
-  return true;
+  return "queued";
+}
+
+/** Les colonnes tondues d'une liste d'opérations : celles peintes en fairway. */
+function mowedFromOps(ops) {
+  const cells = new Set();
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    if (!op || op.kind !== "cells" || op.block !== GEN.blocks.fairway) continue;
+    for (let j = 0; j < op.cells.length; j++) cells.add(op.cells[j][0] + ":" + op.cells[j][1]);
+  }
+  return cells;
 }
 
 /** Remise à zéro (tests). */
