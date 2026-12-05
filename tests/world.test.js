@@ -408,6 +408,85 @@ test("the wind pushes the ball in the air, never on the ground", () => {
   assert.equal(world.state.particles.length, before, "particles must stop when the wind is off");
 });
 
+test("practice can have a hole, placed wherever the player wants", () => {
+  const world = createWorld();
+  world.addFloor(-40, 20, -40, 40, 20, "Grass Block");
+  world.addPlayer("p1", "Alice", [0.5, 21, 0.5]);
+  world.callbacks.onPlayerJoin("p1");
+  world.tick(2);
+
+  /* Sans partie, le bouton n'existe pas : c'est un geste de PRATIQUE. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "play.hole").hidden, true, "the hole button must not show outside practice");
+
+  world.buy("p1", "play.practice");
+  world.tick(5);
+  const ball = world.ballOf("p1");
+  assert.ok(ball, "practice did not spawn a ball");
+
+  /* En pratique, le bouton est là — et il n'y a pas encore de trou. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "play.hole").hidden, undefined);
+  assert.equal(world.shopItem("p1", "play.hole").customTitle, "Hole here");
+  assert.equal(world.shopItem("p1", "play.nohole").hidden, true, "there is no hole to remove yet");
+
+  /* Sans trou, la balle ne se rentre nulle part : la pratique est libre. */
+  world.api.setVelocity(ball.id, 0, 0, 0);
+  world.api.setPosition(ball.id, 12.5, 20.6, 0.5);
+  world.tick(2);
+  assert.equal(/Practice hole/.test(world.text()), false, "a practice ball sank with no hole");
+
+  /* Le joueur marche jusqu'où il veut la fin, et pose le trou là — la balle,
+   * elle, est restée 12 blocs derrière. */
+  world.api.setVelocity(ball.id, 0, 0, 0);
+  world.api.setPosition(ball.id, 0.5, 21.6, 0.5);
+  world.api.setPosition("p1", 12.5, 21, 0.5);
+  world.tick(1);
+  world.buy("p1", "play.hole");
+  world.tick(1);
+  assert.match(world.shopText(), /Hole placed · 12 blocks from your ball\./, "no feedback on the placement: " + world.shopText());
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  assert.equal(world.shopItem("p1", "play.hole").customTitle, "Move the hole", "the button does not become a move");
+  assert.equal(world.shopItem("p1", "play.nohole").hidden, undefined, "the hole cannot be removed");
+
+  /* La flèche du trou le montre, et la balle s'y rentre : c'est la fin que le
+   * joueur a choisie, sans départ ni parcours. */
+  const arrow = world.state.directionArrows[world.state.directionArrows.length - 1];
+  assert.equal(arrow.id, "golfrush.hole");
+  assert.deepEqual(Array.from(arrow.position), [12.5, 20.5, 0.5]);
+
+  const live = world.ballOf("p1");
+  world.api.setVelocity(live.id, 0, 0, 0);
+  world.api.setPosition(live.id, 12.5, 20.6, 0.5);
+  world.tick(2);
+  assert.match(world.text(), /Practice hole · in 0 strokes/, "the ball did not go in: " + world.text());
+
+  /* La balle revient aux pieds du joueur, et la pratique continue. */
+  world.tick(45);
+  const back = world.ballOf("p1");
+  assert.ok(back, "no ball after the practice hole");
+  const at = world.api.getPosition(back.id);
+  assert.ok(
+    Math.abs(at[0] - 12.5) < 4 && Math.abs(at[2] - 0.5) < 4,
+    "the ball did not come back to the player: " + at.join(","),
+  );
+  assert.equal(/Round complete|Course complete/.test(world.text()), false, "a practice hole must not end the round");
+
+  /* Retirer le trou : la flèche s'en va, la balle redevient libre. */
+  world.callbacks.onPlayerToggledShopMenu("p1", true);
+  world.buy("p1", "play.nohole");
+  assert.match(world.shopText(), /Hole removed\./);
+  assert.equal(world.shopItem("p1", "play.hole").customTitle, "Hole here");
+  assert.equal(world.shopItem("p1", "play.nohole").hidden, true);
+  const free = world.ballOf("p1");
+  const before = (world.text().match(/Practice hole · in/g) || []).length;
+  world.api.setVelocity(free.id, 0, 0, 0);
+  world.api.setPosition(free.id, 12.5, 20.6, 0.5);
+  world.tick(2);
+  const after = (world.text().match(/Practice hole · in/g) || []).length;
+  assert.equal(after, before, "the hole still captures after being removed");
+});
+
 test("the right panel has a big title, a grey hint, then the round", () => {
   const world = createWorld();
   world.addFloor(-20, 20, -20, 40, 20, "Grass Block");
@@ -443,10 +522,12 @@ test("the right panel has a big title, a grey hint, then the round", () => {
   assert.equal(hint.style.color, MESSAGES.colours.dim, "the hint must be grey");
   assert.equal(parseFloat(hint.style.fontSize), sizes[1], "the hint must be body-sized, not title-sized");
 
-  /* En manche : la map, le trou, les coups — et plus d'indication. */
+  /* En manche : la map, le trou, les coups — et plus d'indication. La pratique,
+   * elle, n'a pas de trou : elle dit de le poser. */
   world.callbacks.playerCommand("p1", "/gr practice");
   world.tick(5);
-  assert.match(flatten(panel()), /Hole 1\/1 · 0 strokes/);
+  assert.match(flatten(panel()), /Practice/);
+  assert.match(flatten(panel()), /Place the hole from the Shop/);
   assert.equal(/Open the shop and start a course/.test(flatten(panel())), false, "the hint stayed in a round");
 
   /* Un coup : le score du panneau suit, sans qu'on rouvre quoi que ce soit. */
@@ -457,13 +538,13 @@ test("the right panel has a big title, a grey hint, then the round", () => {
   world.callbacks.onPlayerClick("p1", false, 0, 0, 0, "Air", null);
   world.state.clock += 900;
   world.callbacks.onPlayerClickUp("p1");
-  assert.match(flatten(panel()), /Hole 1\/1 · 1 stroke\b/, "the panel did not follow the stroke: " + flatten(panel()));
+  assert.match(flatten(panel()), /1 stroke · place the hole/, "the panel did not follow the stroke: " + flatten(panel()));
 
   /* Sortie de manche : l'indication grise revient. */
   world.callbacks.playerCommand("p1", "/gr stop");
   world.tick(2);
   assert.match(flatten(panel()), /Open the shop and start a course\./);
-  assert.equal(/Hole 1\/1/.test(flatten(panel())), false, "the round stayed on the panel");
+  assert.equal(/Practice/.test(flatten(panel())), false, "the round stayed on the panel");
 });
 
 test("each club gives its own power and arc", () => {

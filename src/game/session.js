@@ -66,11 +66,15 @@ hud.setRoundProvider(function (playerId) {
   const holes = holeCount(session.course);
   if (!holes) return null;
   const sum = totals(session.round, session.course, 0);
+  /* La pratique n'a pas de parcours : le panneau n'affiche un trou que si le
+   * joueur en a posé un (voir `placePracticeHole`). */
+  const practice = !!session.tutorial;
   return {
     name: session.course.name,
     hole: (Number(session.round.holeIndex) || 0) + 1,
-    holes: holes,
+    holes: practice ? (session.practiceHole ? 1 : 0) : holes,
     strokes: sum.strokes,
+    practice: practice,
   };
 });
 
@@ -208,6 +212,66 @@ export function start(playerId, courseRef, nowMs, options) {
 function refreshSidebar(session) {
   if (!session || !session.playerId) return;
   hud.showSidebar(session.playerId, wind.state());
+}
+
+/**
+ * PRATIQUE : poser un trou là où le joueur se tient.
+ *
+ * La pratique n'a pas de départ : la balle naît aux pieds du joueur, et il
+ * joue où il veut. Il lui manquait une FIN. Ce geste la donne — le bloc sous
+ * ses pieds devient le trou, la flèche le montre, et la balle s'y rentre comme
+ * sur une map. Il peut le déplacer autant de fois qu'il veut : le compte des
+ * coups repart de zéro à chaque pose, et la balle reste où elle est.
+ *
+ * @returns {{ok:boolean, reason?:string, hole?:number[]}}
+ */
+export function placePracticeHole(playerId) {
+  const session = sessions.get(playerId);
+  if (!session || !session.tutorial) return { ok: false, reason: "not practice" };
+  const hole = currentHole(session.round, session.course);
+  if (!hole) return { ok: false, reason: "no hole" };
+  const standing = course.standingSurface(playerId, 6);
+  if (!standing) return { ok: false, reason: "no ground" };
+
+  hole.hole = [standing[0], standing[1], standing[2]];
+  session.practiceHole = true;
+  /* Nouveau trou, nouveau compte : les coups d'avant visaient autre chose. */
+  session.round.current = 0;
+  session.lastSafe = null;
+
+  const centre = course.holeCentre(hole);
+  if (centre) {
+    hud.directionArrow(playerId, hud.HOLE_ARROW_ID, centre, "Hole", identity.colourOf(playerId), false);
+  }
+  refreshArrow(session);
+  refreshSidebar(session);
+  /* Pas de ligne dans le chat : le clic vient du Shop, la réponse aussi (le
+   * retour d'un bouton ne noie pas les coups). */
+  return { ok: true, hole: hole.hole, distance: distanceToBall(session, centre || hole.hole) };
+}
+
+/**
+ * La distance entre la BALLE et un point : c'est la seule qui compte pour un
+ * trou de pratique (« 12 blocks from your ball »), pas celle du joueur.
+ */
+function distanceToBall(session, point) {
+  if (!point || !session.ballId) return null;
+  let pos = null;
+  try {
+    pos = api.getPosition(session.ballId);
+  } catch (_) {}
+  if (!pos) return null;
+  return Math.round(distanceXZ(pos, point));
+}
+
+/** PRATIQUE : retirer le trou posé (la balle redevient une balle libre). */
+export function clearPracticeHole(playerId) {
+  const session = sessions.get(playerId);
+  if (!session || !session.tutorial || !session.practiceHole) return { ok: false, reason: "no hole" };
+  session.practiceHole = false;
+  hud.clearDirectionArrow(playerId, hud.HOLE_ARROW_ID);
+  refreshSidebar(session);
+  return { ok: true };
 }
 
 /** Abandonne la partie (et supprime la balle). */
@@ -708,8 +772,12 @@ function tickSession(session, nowMs) {
   }
 
   /* Le trou, avant tout le reste : une balle qui arrive doucement dedans ne
-   * doit pas être déclarée « arrêtée » à côté. */
-  if (centre && !session.tutorial) {
+   * doit pas être déclarée « arrêtée » à côté.
+   *
+   * En PRATIQUE, il n'y a pas de trou… sauf si le joueur en a posé un
+   * (`placePracticeHole`) : là, la balle se rentre exactement comme ailleurs,
+   * sans départ et sans parcours — c'est le joueur qui a choisi la fin. */
+  if (centre && (!session.tutorial || session.practiceHole)) {
     const distance = distance3(pos, centre);
     if (distance <= Math.max(0.5, Number(config.captureRadius) || 1.8) && speed <= Math.max(0.5, Number(config.captureSpeed) || 3.5)) {
       sink(session, nowMs);
@@ -835,6 +903,10 @@ function rescueFallingPlayers() {
   const config = settings();
   sessions.forEach(function (session) {
     if (session.state !== "playing") return;
+    /* En pratique, il n'y a pas de parcours dont on puisse tomber : le trou
+     * posé par le joueur peut être très haut au-dessus de lui, ce qui ferait
+     * croire à une chute. On ne le ramasse donc jamais en pratique. */
+    if (session.tutorial) return;
     const hole = currentHole(session.round, session.course);
     if (!hole || !Array.isArray(hole.hole)) return;
     let pos = null;
@@ -893,6 +965,10 @@ function penalise(session, kind) {
 }
 
 function sink(session, nowMs) {
+  /* PRATIQUE : pas de parcours à avancer, pas de par à comparer — juste un
+   * trou qui se rentre, un compte, et la balle qui revient aux pieds. */
+  if (session.practiceHole) return sinkPractice(session);
+
   const hole = currentHole(session.round, session.course);
   session.state = "sinking";
   session.holeToken++;
@@ -932,6 +1008,61 @@ function sink(session, nowMs) {
     if (!current || current.holeToken !== token || current.state !== "sinking") return;
     nextHole(current);
   }, 34);
+}
+
+/**
+ * PRATIQUE : la balle est dans le trou posé par le joueur.
+ *
+ * Rien à valider, rien à comparer : on annonce le nombre de coups, on laisse
+ * voir la balle dans le trou (trente-quatre ticks, comme un vrai trou), puis
+ * elle revient **aux pieds du joueur** — il n'y a pas de départ, donc c'est
+ * d'ici qu'il repart, et le trou reste où il l'a mis. Le compte repart de zéro.
+ */
+function sinkPractice(session) {
+  const hole = currentHole(session.round, session.course);
+  const strokes = Math.max(0, Number(session.round.current) || 0);
+  session.state = "sinking";
+  session.holeToken++;
+  hud.clearGroundArrow(session.playerId);
+  const token = session.holeToken;
+
+  const centre = course.holeCentre(hole);
+  if (session.ballId) {
+    try {
+      api.setVelocity(session.ballId, 0, 0, 0);
+      if (centre) api.setPosition(session.ballId, centre[0], centre[1], centre[2]);
+    } catch (_) {}
+  }
+  hud.practiceSunk(session.playerId, strokes);
+
+  afterTicks(function () {
+    const current = sessions.get(session.playerId);
+    if (!current || current.holeToken !== token || current.state !== "sinking") return;
+    current.state = "playing";
+    current.round.current = 0;
+    current.moving = false;
+    current.restTicks = 0;
+    current.cruise = 0;
+    current.roll = null;
+    /* La balle revient aux pieds : en pratique, le joueur est son propre
+     * départ, et il reste où il est. */
+    const feet = ballAtFeet(current);
+    if (feet) {
+      respawnAt(current, feet);
+      current.lastSafe = [feet[0], feet[1], feet[2]];
+    } else {
+      respawnAt(current, null);
+    }
+    refreshSidebar(current);
+  }, 34);
+}
+
+/** Un point d'air autour des pieds du joueur : là où la balle de pratique naît. */
+function ballAtFeet(session) {
+  const standing = course.standingSurface(session.playerId, 6);
+  if (!standing) return null;
+  const fake = { tee: standing, hole: standing, par: 0 };
+  return course.randomBallSpawn(fake, Number(settings().ballSpawnRadius) || 0);
 }
 
 function nextHole(session) {

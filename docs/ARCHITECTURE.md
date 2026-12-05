@@ -233,7 +233,20 @@ src/game/store.js        base du lobby, records, classement
 src/game/commands.js     console du propriétaire (plus aucune commande joueur)
 src/worldCode.js         les callbacks Bloxd (seul fichier qui parle au moteur)
 src/utils/               scheduler en ticks, maths, texte
+
+src/openworld/config.js  le monde ouvert : seed, spawn, relief, eau, forêt, budget
+src/openworld/terrain.js le terrain du monde ouvert, PUR (aucune api) : hauteur,
+                         colonne (bloc, eau, plante), arbres et leur découpage
+src/openworld/openWorld.js  ses callbacks Bloxd : chunks autour des joueurs,
+                         plancher du spawn, sauvetage des chutes
 ```
+
+**Deux World Codes, deux entrées.** `npm run build` en produit deux fichiers
+séparés, et le build valide chacun pour lui-même (callbacks attendus, appels
+d'API indispensables, limite de 512 000 caractères) : `src/worldCode.js` →
+`world-code/worldCode.js` (le jeu) et `src/openworld/openWorld.js` →
+`world-code/openWorld.js` (le monde ouvert). Ils ne partagent que
+`src/core/gen.js` (le bruit) — jamais un état, jamais une base.
 
 ## 9 bis. Zones procédurales
 
@@ -725,6 +738,38 @@ départ avant de vérifier le bloc et de téléporter ; `spawnBall` attend le ch
 du trou avant de chercher de l'air. Sans ça, `getBlock` répond `"Unloaded"`, qui
 n'est pas `"Air"`, et la balle refuserait de naître.
 
+## 9 bis 4. La pratique a un trou (si on le pose)
+
+La pratique (`/gr practice`, `Play → Practice`) n'a **pas de départ** : la balle
+naît aux pieds du joueur et il joue d'où il veut. `session.js` la fait tourner
+en mode `tutorial`, qui **désactive la capture** — une balle de pratique n'a
+nulle part où se rentrer, et c'est voulu.
+
+Le joueur peut pourtant décider **où elle finit** :
+
+```
+shop    play.hole    « Hole here » → le bloc sous les pieds devient le trou
+                     (visible seulement pendant une manche de pratique)
+        play.nohole  « Remove the hole » → retour à une balle libre
+session placePracticeHole(joueur)  hole.hole = bloc sous le joueur,
+                                   practiceHole = true, round.current = 0,
+                                   flèche d'écran vers le trou
+        clearPracticeHole(joueur)  practiceHole = false, flèche effacée
+capture if (centre && (!session.tutorial || session.practiceHole))
+```
+
+Un trou rentré en pratique ne passe **pas** par `nextHole` : il n'y a ni par, ni
+trou suivant, ni manche de validation. `sinkPractice` annonce
+`Practice hole · in N strokes`, laisse la balle dans le trou le temps qu'on la
+voie (34 ticks), puis **la remet aux pieds du joueur** (`round.current = 0`,
+`ballAtFeet` = `randomBallSpawn` autour de son bloc) : il n'y a pas de départ,
+donc c'est d'ici qu'il repart, et le trou reste où il l'a mis. La pratique ne
+s'arrête jamais toute seule.
+
+`rescueFallingPlayers` **ignore les manches de pratique** : un trou posé très
+haut au-dessus du joueur ferait croire à une chute, et le ramènerait à sa balle
+sans raison.
+
 ## 9 ter. Le Shop
 
 Aucune commande : le joueur clique des articles de shop. Un article sans `cost`
@@ -987,6 +1032,81 @@ l'arrivée d'un joueur (sinon il ne verrait rien). `hud.showWind` compose les
 parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
 `hud.clearRightInfo` rend le panneau au moteur quand le joueur s'en va.
 
+## 9 quinquies. Le monde ouvert (`openWorld.js`)
+
+Un **second World Code**, indépendant du jeu : un terrain à parcourir, et rien
+d'autre. Il ne lit ni le Shop, ni la base du lobby, ni une balle — il ne
+connaît que des blocs, des joueurs et son seed.
+
+```
+config.js    OPEN = { seed, spawn: [20, 10, 20], groundY: 9, flat, blend,
+             amplitude, peak, peakFrom, scale, detail, sea, beach, rock, snow,
+             treeGap, forestFrom, treeChance, trunk, fill, chunk,
+             radiusChunks, blocksPerTick, keepChunks }
+terrain.js   heightAt(x, z)      ─► le Y du bloc de surface (plaine du spawn incluse)
+             columnAt(x, z)      ─► { y, top, water, plant } : bloc, eau, végétation
+             treesNear(x0, z0, x1, z1) ─► les arbres dont le feuillage peut toucher
+             treeBlocks(arbre, rect)   ─► ses blocs, DÉCOUPÉS au rectangle
+openWorld.js tick / onPlayerJoin / onPlayerLeave / onPlayerAttemptChangeBlock
+```
+
+**Rien n'est stocké : tout est calculé.** `heightAt` est une fonction pure de
+`(x, z)` et du seed — pas de `Math.random`, pas de table, pas de sauvegarde.
+C'est ce qui permet de générer par morceaux, dans n'importe quel ordre, et de
+retrouver exactement le même monde des mois plus tard.
+
+```
+relief      hills = fractalNoise(seed, scale, 2 octaves)
+            étiré autour de 0.5 (× 2) : sans ça, toutes les octaves moyennées
+            restent entre 0.4 et 0.6 et le monde entier est une plaine
+            base = groundY + (hills - 0.5) × 2 × amplitude     → 1 … 17
+crêtes      ridge = fractalNoise(seed + 101, scale × 2.6, 3)
+            rise = clamp01((ridge - peakFrom) / (1 - peakFrom))
+            hauteur += rise^1.5 × peak                         → jusqu'à 28
+plaine      d ≤ flat → groundY ; d ≥ blend → relief ; entre les deux, smoothstep
+eau         y ≤ sea → sable + eau jusqu'à `sea` ; y ≤ sea + beach → plage
+roche/neige y ≥ groundY + rock → Stone ; y ≥ groundY + snow → Snowy Messy Stone
+```
+
+**La plaine du spawn** (`flat` 18 blocs, `blend` 56) est ce qui rend l'arrivée
+sûre : le bloc sous [20, 10, 20] est en y = 9, et dans un rayon de 18 blocs il
+n'y a **ni pente, ni eau, ni arbre**. Le raccord se fait en smoothstep, donc
+jamais plus de deux blocs entre deux colonnes voisines.
+
+**Le terrain sort par chunks, autour des joueurs** : chaque tick, les chunks
+dans un carré de `2 × radiusChunks + 1` autour de chaque joueur sont mis dans
+une file (les plus proches devant), et un chunk à la fois est écrit, colonnes
+d'abord puis arbres, sous un budget de `blocksPerTick` (1 200).
+
+```
+un chunk de 32 × 32   ≈ 1 024 colonnes × 4 blocs (setBlockRect pour le sol)
+                        + l'eau + les plantes
+                      + les arbres (1 par case de 7 × 7, découpés aux bords)
+                      ≈ 5 000 blocs → 4 à 5 ticks
+en attente            un chunk non chargé sort de la boucle du tick : `getBlock`
+                      l'a demandé, il arrive au tick suivant (même règle que
+                      `src/game/chunks.js`, d'où un petit chargeur local — le
+                      monde ouvert n'importe rien de `src/game/`)
+mémoire               `built` retient les clés « cx,cz » déjà construites ;
+                      au-delà de `keepChunks`, les plus anciennes sont oubliées
+                      (elles se referont si quelqu'un y retourne)
+```
+
+**Le spawn ne tombe jamais.** Trois garde-fous, dans cet ordre :
+
+1. `onPlayerJoin` pose le joueur **pile** en [20, 10, 20] et le met sous
+   surveillance (`held`) ;
+2. tant que le bloc du spawn ne répond pas, un **plancher de secours**
+   (`PAD` = 4 blocs) est retenté à chaque tick — mais seulement quand la lecture
+   est possible : écrire dans un chunk non chargé ne fait rien, en silence, donc
+   on ne tente l'écriture qu'une fois le chunk là ;
+3. `held` le retient quelques ticks (re-téléportation s'il tombe), et
+   `rescueFalling` ramène au spawn quiconque passe sous y = −8.
+
+**On ne perce pas le décor** : le sol est une coquille de `fill` (3) blocs, et
+`onPlayerAttemptChangeBlock` répond `preventChange`. Sans ça, un joueur qui
+creuse sous lui disparaît dans le vide.
+
 ## 10. Tests
 
 - `tests/gen.test.js` (23 cas) : la zone sans monde Bloxd — même seed = mêmes
@@ -1118,10 +1238,27 @@ parties (`{ str, style:{ color } }`, un `\n` fait la ligne suivante) et
   qui **efface** l'ancien chemin (ses colonnes redeviennent du rough avec
   l'herbe repoussée dessus) et le refait à l'identique quand on y revient, le
   retracé de **tous** les trous, et une zone neuve qui part en Normal Line.
-- `tests/world.test.js` (25 cas) : charge **le bundle généré** dans un contexte
+- `tests/openWorld.test.js` (8 cas) : le monde ouvert, à part. Le terrain pur
+  (le spawn est **exactement** plat en [20, 10, 20] et le bloc du sol en y = 9,
+  le raccord ne fait pas de marche, deux lectures d'une colonne sont identiques,
+  le monde n'est pas plat, l'eau ne dépasse jamais son niveau, rien ne pousse
+  dans l'eau ni sur la plage ni dans la plaine du spawn, les arbres restent à
+  distance du spawn et **aucun bloc d'un arbre ne sort du rectangle demandé**),
+  puis le bundle dans le banc d'essai (le joueur est posé pile en [20, 10, 20]
+  avant même que le sol existe, il a du sol sous les pieds vingt ticks plus
+  tard, le terrain est là dans toutes les directions à 250 ticks, **aucune
+  écriture perdue** dans un chunk non chargé, le monde continue de se
+  construire à 200 blocs, deux mondes du même seed sont identiques au bloc
+  près, le décor refuse d'être creusé et un joueur passé sous le monde revient
+  au spawn).
+- `tests/world.test.js` (28 cas) : charge **le bundle généré** dans un contexte
   `vm` avec une fausse `api` et une horloge contrôlée, puis vérifie que la balle
   est bien blanche avec son nametag coloré et sa flèche au sol, que la pratique
-  **n'écrit aucun bloc**, joue un trou complet (construction en
+  **n'écrit aucun bloc**, qu'un trou posé en pratique est bien celui posé
+  (`Play → Hole here` : le bloc sous les pieds, la flèche, le compte repart à
+  zéro), que la balle s'y rentre (`Practice hole · in N strokes`) sans finir la
+  manche et que la balle revient aux pieds du joueur, qu'un second trou se pose
+  ailleurs et se retire, joue un trou complet (construction en
   marchant → départ sur la plaque → charge → coup → trou → fin), une frappe sur
   la balle d'un autre joueur, une pénalité d'eau, le spawn aléatoire toujours
   dans l'air, qu'un coup ne téléporte **jamais** le joueur, que la fin de
@@ -1207,4 +1344,5 @@ README.
   réglage ne concerne **pas** la construction : les boutons de Create écrivent
   par l'API du monde, jamais par la main du joueur. N'importe qui construit donc
   sa map, protéger le décor ou non.
-- **512 000 caractères** de World Code : le bundle actuel fait ~126 600.
+- **512 000 caractères** de World Code : le bundle du jeu fait ~207 000, celui
+  du monde ouvert ~11 000. Les deux sont vérifiés au build.

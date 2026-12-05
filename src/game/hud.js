@@ -108,6 +108,22 @@ function roundParts(playerId) {
   }
   const strokes = Number(round.strokes) || 0;
   const holes = Number(round.holes) || 0;
+  /* La pratique n'a pas de parcours : pas de « Hole 1/1 » qui ne veut rien
+   * dire — le trou du joueur, ou l'invitation à le poser. */
+  if (round.practice) {
+    return [
+      text("Practice", COLOURS.title, { fontSize: BODY_SIZE }),
+      holes
+        ? text("Hole · " + strokes + (strokes === 1 ? " stroke" : " strokes"), COLOURS.stroke, { fontSize: BODY_SIZE })
+        : strokes > 0
+          ? text(
+              strokes + (strokes === 1 ? " stroke" : " strokes") + " · place the hole",
+              COLOURS.dim,
+              { fontSize: BODY_SIZE },
+            )
+          : text("Place the hole from the Shop.", COLOURS.dim, { fontSize: BODY_SIZE }),
+    ];
+  }
   const hole = Math.min(Number(round.hole) || 1, holes || 1);
   return [
     text(round.name, COLOURS.title, { fontSize: BODY_SIZE }),
@@ -304,6 +320,23 @@ export function tutorialStart(playerId) {
     text("Practice mode ", COLOURS.title),
     text("· follow the arrow to your ball, hold left click, release to shoot.", COLOURS.info),
   ]);
+}
+
+/**
+ * PRATIQUE : la balle est entrée dans le trou posé par le joueur. Une ligne
+ * dans le chat, un mot au milieu de l'écran, et le compte — rien de plus : il
+ * n'y a pas de par à comparer, ni de trou suivant.
+ */
+export function practiceSunk(playerId, strokes) {
+  const count = Math.max(0, Number(strokes) || 0);
+  const label = count + " stroke" + (count === 1 ? "" : "s");
+  say(playerId, [
+    bold("Practice hole · in " + label, COLOURS.good),
+    text(" · the ball comes back to you.", COLOURS.info),
+  ]);
+  flying(playerId, [{ str: "IN!", style: { color: COLOURS.good, fontWeight: "bold" } }], 1400);
+  sound(playerId, "exp_levelup", 1, 1);
+  return true;
 }
 
 export function tutorialRest(playerId, strokes) {

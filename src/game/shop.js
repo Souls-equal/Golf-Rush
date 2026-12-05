@@ -577,6 +577,30 @@ export function refresh(playerId) {
   putFor(playerId, PLAY, "play.generated", generatedSpec());
   putFor(playerId, PLAY, "play.practice", practiceSpec());
   putCases(playerId);
+
+  /* --- Practice : poser le trou, et le retirer ------------------------- *
+   * La pratique n'a pas de départ : c'est le joueur qui choisit où elle
+   * finit. Ces deux cases n'existent que pendant une manche de pratique —
+   * ailleurs, le trou vient de la map. */
+  const practising = inRound && !!session.get(playerId).tutorial;
+  const practiceHole = practising && !!session.get(playerId).practiceHole;
+  putFor(playerId, PLAY, "play.hole", {
+    image: "Finish Block",
+    title: practiceHole ? "Move the hole" : "Hole here",
+    description: "Put the hole where you stand: practice ends there.",
+    buy: "Place",
+    priority: 1750,
+    hidden: !practising,
+  });
+  putFor(playerId, PLAY, "play.nohole", {
+    image: "Wrench",
+    title: "Remove the hole",
+    description: "Back to a free ball, with no place to end.",
+    buy: "Remove",
+    priority: 1740,
+    hidden: !practiceHole,
+  });
+
   putFor(playerId, PLAY, "play.again", {
     image: "Iron Hoe",
     title: "Play again",
@@ -669,6 +693,12 @@ export function onBought(playerId, categoryKey, itemKey, purchaseInput) {
       break;
     case "play.practice":
       actions.practice(playerId);
+      break;
+    case "play.hole":
+      actions.placeHoleHere(playerId);
+      break;
+    case "play.nohole":
+      actions.removePracticeHole(playerId);
       break;
     case "util.ball":
       actions.bringBall(playerId);
